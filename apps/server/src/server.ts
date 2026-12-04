@@ -298,7 +298,15 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             text?: string;
             emoji?: string;
             label?: string;
-            chaosKind?: 'slap' | 'tile_bonk' | 'boba' | 'duck' | 'table_slam';
+            chaosKind?:
+              | 'slap'
+              | 'tile_bonk'
+              | 'slipper'
+              | 'pie'
+              | 'tomato'
+              | 'boba'
+              | 'duck'
+              | 'table_slam';
             targetSeat?: SeatIndex | null;
             tileKind?: TileKind;
           };

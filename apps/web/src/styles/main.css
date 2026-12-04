@@ -3927,6 +3927,31 @@ input:focus-visible {
   text-align: center;
   font-size: 12.5px;
   color: #c2bab0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.mj-watch-tap-play {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: fit-content;
+  height: fit-content;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 224, 180, 0.5);
+  background: rgba(20, 16, 14, 0.86);
+  color: #fffaf4;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
 }
 
 /* ==========================================================================
@@ -4632,6 +4657,18 @@ input:focus-visible {
   cursor: not-allowed;
 }
 
+.mj-chaos-btn.is-armed {
+  border-color: #ffd166;
+  background: rgba(235, 118, 52, 0.34);
+  box-shadow: 0 0 0 1.5px rgba(255, 209, 102, 0.48);
+  color: #fffaf4;
+}
+
+.mj-chaos-btn.is-slap.is-armed {
+  background: linear-gradient(180deg, #e05a2b 0%, #b83422 100%);
+  border-color: #ffd166;
+}
+
 .mj-chaos-btn.is-yeet:not(:disabled) {
   background: linear-gradient(180deg, #d85a2b 0%, #b53524 100%);
   border-color: rgba(255, 224, 180, 0.4);
@@ -4641,6 +4678,81 @@ input:focus-visible {
   background: transparent;
   color: var(--text-muted);
   border-color: var(--border-subtle);
+}
+
+.mj-chaos-combo {
+  display: inline-block;
+  align-self: center;
+  padding: 2px 9px;
+  margin-bottom: 2px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ff3b30 0%, #ff9500 100%);
+  color: #fffaf4;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  box-shadow: 0 3px 10px rgba(255, 59, 48, 0.45);
+}
+
+/* Hilarious Non-Blocking POV Screen Splats when Hit in VR Chaos Mode! */
+.mj-pov-splat {
+  position: absolute;
+  inset: 0;
+  z-index: 21;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: povSplatHit 2.15s cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
+}
+
+.mj-pov-splat__svg {
+  width: min(76%, 410px);
+  height: auto;
+  filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.42));
+}
+
+.mj-pov-splat__stamp {
+  padding: 12px 24px;
+  border-radius: 14px;
+  border: 3px solid #ffd166;
+  background: rgba(196, 36, 26, 0.88);
+  color: #fffaf4;
+  font-size: clamp(26px, 5vw, 42px);
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  transform: rotate(-8deg);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+}
+
+.mj-pov-splat--slipper .mj-pov-splat__stamp {
+  background: rgba(24, 102, 224, 0.9);
+  border-color: #fffaf4;
+}
+
+@keyframes povSplatHit {
+  0% {
+    opacity: 0;
+    transform: scale(1.75) rotate(-10deg);
+  }
+  10% {
+    opacity: 0.96;
+    transform: scale(1.02) rotate(3deg);
+  }
+  20% {
+    opacity: 0.95;
+    transform: scale(1) rotate(0deg);
+  }
+  72% {
+    opacity: 0.88;
+    transform: translateY(14px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(38px) scale(0.96);
+  }
 }
 
 .mj-chaos-banner {
@@ -4876,14 +4988,28 @@ input:focus-visible {
 
   .mj-chaos-bar {
     padding: 5px 7px;
-    gap: 6px;
+    gap: 5px;
     justify-content: center;
+  }
+
+  .mj-chaos-btns {
+    width: 100%;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 1px;
+  }
+
+  .mj-chaos-btns::-webkit-scrollbar {
+    display: none;
   }
 
   .mj-chaos-btn {
     height: 32px;
     padding: 0 9px;
     font-size: 12px;
+    flex-shrink: 0;
   }
 
   .mj-chaos-target-btn {

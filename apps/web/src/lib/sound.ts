@@ -318,6 +318,96 @@ class MahjongSoundEngine {
     osc.stop(now + 0.14);
   }
 
+  /** VR Chaos: Wet cartoon tomato/cream-pie SPLAT! */
+  playSplat(): void {
+    this.haptic([18, 12, 22]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const bufferSize = Math.floor(ctx.sampleRate * 0.16);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i += 1) {
+      const t = i / bufferSize;
+      const env = Math.pow(1 - t, 1.8) * (0.65 + 0.35 * Math.sin(t * 70));
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1250, now);
+    filter.frequency.exponentialRampToValueAtTime(340, now + 0.15);
+    filter.Q.setValueAtTime(1.8, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.45, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+
+    const squelch = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    squelch.type = 'sawtooth';
+    squelch.frequency.setValueAtTime(220, now);
+    squelch.frequency.exponentialRampToValueAtTime(62, now + 0.13);
+    sGain.gain.setValueAtTime(0.16, now);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    squelch.connect(sGain);
+    sGain.connect(ctx.destination);
+    squelch.start(now);
+    squelch.stop(now + 0.15);
+  }
+
+  /** VR Chaos: Asian Mom Flying Slipper (拖鞋) boomerang WHACK! */
+  playSlipperWhack(): void {
+    this.haptic([30, 15, 25]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Crisp rubber sandal slap crack
+    const bufferSize = Math.floor(ctx.sampleRate * 0.09);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i += 1) {
+      const env = Math.pow(1 - i / bufferSize, 2.8);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(2200, now);
+    hp.Q.setValueAtTime(1.4, now);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.62, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    noise.connect(hp);
+    hp.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+
+    // Rubber recoil twang
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(95, now + 0.12);
+    oGain.gain.setValueAtTime(0.32, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(oGain);
+    oGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
   /** VR Chaos: Heavy cartoon table slam + tile rattle */
   playTableSlam(): void {
     this.haptic([35, 25, 20]);

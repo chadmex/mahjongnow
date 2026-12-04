@@ -112,6 +112,7 @@ function MahjongNowApp() {
 
   const tabDj = useTabMusicStream({
     roomCode,
+    connectionState,
     localGuestId: roomState?.viewerGuestId ?? null,
     music: roomState?.music ?? null,
     sendMusicSet,
@@ -123,6 +124,7 @@ function MahjongNowApp() {
 
   const screenShare = useWatchTogether({
     roomCode,
+    connectionState,
     localGuestId: roomState?.viewerGuestId ?? null,
     watch: roomState?.watch ?? null,
     sendWatchSet,

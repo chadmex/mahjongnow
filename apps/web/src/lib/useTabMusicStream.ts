@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RoomMusicState } from '@mahjongnow/engine';
-import type { IncomingMusicSignal, RoomMediaHandlers } from './useRoomSocket';
+import type { ConnectionState, IncomingMusicSignal, RoomMediaHandlers } from './useRoomSocket';
 
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
 export interface UseTabMusicStreamOptions {
   roomCode: string | null;
+  connectionState: ConnectionState;
   localGuestId: string | null;
   music: RoomMusicState | null;
   sendMusicSet: (input: { source?: 'tab_stream'; title?: string }) => void;
@@ -18,13 +21,18 @@ export interface UseTabMusicStreamOptions {
   setMediaHandlers: (handlers: Partial<RoomMediaHandlers>) => void;
 }
 
+interface DjPeerSlot {
+  pc: RTCPeerConnection;
+  pendingIce: RTCIceCandidateInit[];
+}
+
 /**
  * 1-to-many WebRTC Tab Audio DJ streamer.
- * Lets any player share their Spotify Web, YouTube, Apple Music, or SoundCloud browser tab audio
- * directly to everyone at the table in real-time stereo — zero copyright embed blocks!
+ * Includes ICE candidate buffering, safe host confirmation, and automatic listener retry.
  */
 export function useTabMusicStream({
   roomCode,
+  connectionState,
   localGuestId,
   music,
   sendMusicSet,
@@ -39,10 +47,15 @@ export function useTabMusicStream({
   const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false);
 
   const djStreamRef = useRef<MediaStream | null>(null);
-  const djPeersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const djConfirmedByRoomRef = useRef(false);
+  const djPeersRef = useRef<Map<string, DjPeerSlot>>(new Map());
   const listenerPcRef = useRef<RTCPeerConnection | null>(null);
+  const listenerPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const listenerAudioRef = useRef<HTMLAudioElement | null>(null);
+  const isListeningRef = useRef(false);
   const volumeRef = useRef<{ vol: number; muted: boolean }>({ vol: 0.55, muted: false });
+
+  isListeningRef.current = isListening;
 
   const cleanupListener = useCallback(() => {
     if (listenerPcRef.current) {
@@ -53,6 +66,7 @@ export function useTabMusicStream({
       }
       listenerPcRef.current = null;
     }
+    listenerPendingIceRef.current = [];
     if (listenerAudioRef.current) {
       try {
         listenerAudioRef.current.pause();
@@ -66,27 +80,31 @@ export function useTabMusicStream({
     setNeedsAudioUnlock(false);
   }, []);
 
-  const cleanupDj = useCallback((notifyRoom: boolean) => {
-    for (const pc of djPeersRef.current.values()) {
-      try {
-        pc.close();
-      } catch {
-        // ignore
+  const cleanupDj = useCallback(
+    (notifyRoom: boolean) => {
+      for (const slot of djPeersRef.current.values()) {
+        try {
+          slot.pc.close();
+        } catch {
+          // ignore
+        }
       }
-    }
-    djPeersRef.current.clear();
+      djPeersRef.current.clear();
 
-    if (djStreamRef.current) {
-      for (const track of djStreamRef.current.getTracks()) {
-        track.stop();
+      if (djStreamRef.current) {
+        for (const track of djStreamRef.current.getTracks()) {
+          track.stop();
+        }
+        djStreamRef.current = null;
       }
-      djStreamRef.current = null;
-    }
-    setIsDj(false);
-    if (notifyRoom) {
-      sendMusicControl('stop');
-    }
-  }, [sendMusicControl]);
+      djConfirmedByRoomRef.current = false;
+      setIsDj(false);
+      if (notifyRoom) {
+        sendMusicControl('stop');
+      }
+    },
+    [sendMusicControl],
+  );
 
   const setListenerVolume = useCallback((vol: number, muted: boolean) => {
     volumeRef.current = { vol: Math.max(0, Math.min(1, vol)), muted };
@@ -105,7 +123,6 @@ export function useTabMusicStream({
     }
   }, []);
 
-  // Create DJ -> Listener WebRTC offer when a listener requests the stream
   const sendOfferToListener = useCallback(
     async (listenerGuestId: string) => {
       const stream = djStreamRef.current;
@@ -114,14 +131,15 @@ export function useTabMusicStream({
       const existing = djPeersRef.current.get(listenerGuestId);
       if (existing) {
         try {
-          existing.close();
+          existing.pc.close();
         } catch {
           // ignore
         }
       }
 
       const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-      djPeersRef.current.set(listenerGuestId, pc);
+      const slot: DjPeerSlot = { pc, pendingIce: [] };
+      djPeersRef.current.set(listenerGuestId, slot);
 
       for (const track of stream.getAudioTracks()) {
         pc.addTrack(track, stream);
@@ -135,7 +153,9 @@ export function useTabMusicStream({
 
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-          djPeersRef.current.delete(listenerGuestId);
+          if (djPeersRef.current.get(listenerGuestId)?.pc === pc) {
+            djPeersRef.current.delete(listenerGuestId);
+          }
         }
       };
 
@@ -144,17 +164,17 @@ export function useTabMusicStream({
         await pc.setLocalDescription(offer);
         sendMusicSignal(listenerGuestId, { kind: 'offer', sdp: offer });
       } catch {
-        djPeersRef.current.delete(listenerGuestId);
+        if (djPeersRef.current.get(listenerGuestId)?.pc === pc) {
+          djPeersRef.current.delete(listenerGuestId);
+        }
       }
     },
     [sendMusicSignal],
   );
 
-  // Handle incoming music_signal WebRTC messages
   useEffect(() => {
     setMediaHandlers({
       onMusicSignal: async ({ fromGuestId, signal }) => {
-        // DJ receives stream request / answer / ICE from a listener
         if (signal.kind === 'request_stream') {
           if (djStreamRef.current) {
             await sendOfferToListener(fromGuestId);
@@ -163,10 +183,13 @@ export function useTabMusicStream({
         }
 
         if (signal.kind === 'answer' && signal.sdp) {
-          const pc = djPeersRef.current.get(fromGuestId);
-          if (pc && pc.signalingState === 'have-local-offer') {
+          const slot = djPeersRef.current.get(fromGuestId);
+          if (slot && slot.pc.signalingState === 'have-local-offer') {
             try {
-              await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+              await slot.pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+              for (const c of slot.pendingIce.splice(0)) {
+                await slot.pc.addIceCandidate(new RTCIceCandidate(c));
+              }
             } catch {
               // ignore
             }
@@ -175,30 +198,39 @@ export function useTabMusicStream({
         }
 
         if (signal.kind === 'ice' && signal.candidate) {
-          const djPc = djPeersRef.current.get(fromGuestId);
-          if (djPc) {
-            try {
-              await djPc.addIceCandidate(new RTCIceCandidate(signal.candidate));
-            } catch {
-              // ignore
+          const djSlot = djPeersRef.current.get(fromGuestId);
+          if (djSlot) {
+            if (djSlot.pc.remoteDescription) {
+              try {
+                await djSlot.pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+              } catch {
+                // ignore
+              }
+            } else {
+              djSlot.pendingIce.push(signal.candidate);
             }
             return;
           }
-          if (listenerPcRef.current) {
-            try {
-              await listenerPcRef.current.addIceCandidate(new RTCIceCandidate(signal.candidate));
-            } catch {
-              // ignore
+          const listenerPc = listenerPcRef.current;
+          if (listenerPc) {
+            if (listenerPc.remoteDescription) {
+              try {
+                await listenerPc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+              } catch {
+                // ignore
+              }
+            } else {
+              listenerPendingIceRef.current.push(signal.candidate);
             }
           }
           return;
         }
 
-        // Listener receives offer from the active DJ
         if (signal.kind === 'offer' && signal.sdp) {
           cleanupListener();
           const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
           listenerPcRef.current = pc;
+          listenerPendingIceRef.current = [];
 
           const audioEl = document.createElement('audio');
           audioEl.autoplay = true;
@@ -214,8 +246,7 @@ export function useTabMusicStream({
           };
 
           pc.ontrack = (ev) => {
-            const remoteStream = ev.streams[0];
-            if (!remoteStream) return;
+            const remoteStream = ev.streams[0] ?? new MediaStream([ev.track]);
             audioEl.srcObject = remoteStream;
             setIsListening(true);
             void audioEl.play().catch(() => {
@@ -225,6 +256,9 @@ export function useTabMusicStream({
 
           try {
             await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+            for (const c of listenerPendingIceRef.current.splice(0)) {
+              await pc.addIceCandidate(new RTCIceCandidate(c));
+            }
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
             sendMusicSignal(fromGuestId, { kind: 'answer', sdp: answer });
@@ -236,24 +270,42 @@ export function useTabMusicStream({
     });
   }, [cleanupListener, sendMusicSignal, sendOfferToListener, setMediaHandlers]);
 
-  // Whenever room music switches to/from tab_stream, automatically request stream or clean up
   useEffect(() => {
-    if (!music || music.source !== 'tab_stream' || !music.djGuestId) {
-      cleanupListener();
-      if (isDj) {
-        cleanupDj(false);
-      }
+    const isRoomTabStream = music?.source === 'tab_stream' && Boolean(music.djGuestId);
+
+    if (isRoomTabStream && localGuestId && music?.djGuestId === localGuestId) {
+      djConfirmedByRoomRef.current = true;
       return;
     }
 
-    if (localGuestId && music.djGuestId !== localGuestId) {
-      // Request live stereo audio stream from the active DJ
+    if (djStreamRef.current) {
+      const anotherDjTookOver =
+        isRoomTabStream && localGuestId && music?.djGuestId !== localGuestId;
+      if (!isRoomTabStream && djConfirmedByRoomRef.current) {
+        cleanupDj(false);
+      } else if (anotherDjTookOver) {
+        cleanupDj(false);
+      }
+    }
+
+    if (!isRoomTabStream) {
+      cleanupListener();
+      return;
+    }
+
+    if (localGuestId && music?.djGuestId !== localGuestId && connectionState === 'connected') {
       sendMusicStreamRequest();
+      const retryTimer = window.setInterval(() => {
+        if (!isListeningRef.current) {
+          sendMusicStreamRequest();
+        }
+      }, 2800);
+      return () => window.clearInterval(retryTimer);
     }
   }, [
     cleanupDj,
     cleanupListener,
-    isDj,
+    connectionState,
     localGuestId,
     music?.source,
     music?.djGuestId,
@@ -261,7 +313,6 @@ export function useTabMusicStream({
     sendMusicStreamRequest,
   ]);
 
-  // Clean up on room change / unmount
   useEffect(() => {
     return () => {
       cleanupListener();
@@ -288,7 +339,6 @@ export function useTabMusicStream({
         } as MediaTrackConstraints,
       });
 
-      // Immediately stop video track so we ONLY stream lightweight stereo audio!
       for (const vTrack of displayStream.getVideoTracks()) {
         vTrack.stop();
         displayStream.removeTrack(vTrack);
@@ -304,6 +354,10 @@ export function useTabMusicStream({
 
       const audioTrack = audioTracks[0]!;
       const label = audioTrack.label?.trim();
+      if (djStreamRef.current) {
+        for (const t of djStreamRef.current.getTracks()) t.stop();
+      }
+      djConfirmedByRoomRef.current = false;
       djStreamRef.current = displayStream;
       setIsDj(true);
 
@@ -317,7 +371,6 @@ export function useTabMusicStream({
       });
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'NotAllowedError') {
-        // User cancelled browser picker cleanly
         return;
       }
       setStreamError('Could not start tab audio capture. Try Chrome or Edge and share a browser tab.');

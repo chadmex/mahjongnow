@@ -26,9 +26,11 @@ export interface TableWatchPanelProps {
     isHostingScreen: boolean;
     localStream: MediaStream | null;
     remoteStream: MediaStream | null;
+    viewerStatus: 'idle' | 'requesting' | 'connecting' | 'live';
     screenError: string | null;
     startScreenShare: () => Promise<void>;
     stopScreenShare: () => void;
+    reconnectScreen: () => void;
     clearScreenError: () => void;
   };
 }
@@ -68,6 +70,7 @@ export function TableWatchPanel({
   const [pipSize, setPipSize] = useState<PipSize>('md');
   const [urlInput, setUrlInput] = useState('');
   const [muted, setMuted] = useState(false);
+  const [needsVideoTap, setNeedsVideoTap] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number }>({ x: 18, y: 66 });
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -89,17 +92,23 @@ export function TableWatchPanel({
     }
   }, [watch.source, watch.url, watch.hostGuestId]);
 
-  // Attach WebRTC MediaStream to <video>
+  // Attach WebRTC MediaStream to <video> with mobile autoplay fallback
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
     if (activeStream) {
       el.srcObject = activeStream;
-      // Mute local preview for the host so they never get audio feedback echo!
       el.muted = screenShare.isHostingScreen || muted;
-      void el.play().catch(() => {});
+      setNeedsVideoTap(false);
+      void el.play().catch(() => {
+        // Browsers often block unmuted autoplay for remote streams — fall back cleanly to muted + tap-to-unmute!
+        el.muted = true;
+        setMuted(true);
+        void el.play().catch(() => setNeedsVideoTap(true));
+      });
     } else {
       el.srcObject = null;
+      setNeedsVideoTap(false);
     }
   }, [activeStream, screenShare.isHostingScreen, muted]);
 
@@ -422,17 +431,48 @@ export function TableWatchPanel({
           <div className="mj-watch-pip__stage">
             {watch.source === 'screen_share' ? (
               activeStream ? (
-                <video
-                  ref={videoRef}
-                  className="mj-watch-video"
-                  autoPlay
-                  playsInline
-                  controls={!screenShare.isHostingScreen}
-                  muted={screenShare.isHostingScreen || muted}
-                />
+                <>
+                  <video
+                    ref={videoRef}
+                    className="mj-watch-video"
+                    autoPlay
+                    playsInline
+                    controls={!screenShare.isHostingScreen}
+                    muted={screenShare.isHostingScreen || muted}
+                  />
+                  {needsVideoTap && (
+                    <button
+                      type="button"
+                      className="mj-watch-tap-play"
+                      onClick={() => {
+                        const el = videoRef.current;
+                        if (el) {
+                          el.muted = false;
+                          setMuted(false);
+                          void el.play().then(() => setNeedsVideoTap(false)).catch(() => {});
+                        }
+                      }}
+                    >
+                      <Play size={16} />
+                      <span>Tap to Play Screen</span>
+                    </button>
+                  )}
+                </>
               ) : (
                 <div className="mj-watch-connecting">
-                  Connecting to {watch.updatedBy}’s live screen…
+                  <span>
+                    {screenShare.viewerStatus === 'connecting'
+                      ? `Handshaking video with ${watch.updatedBy}…`
+                      : `Connecting to ${watch.updatedBy}’s live screen…`}
+                  </span>
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn--secondary mj-btn--sm"
+                    onClick={screenShare.reconnectScreen}
+                  >
+                    <RefreshCw size={12} />
+                    <span>Retry Stream</span>
+                  </button>
                 </div>
               )
             ) : ytEmbedUrl ? (

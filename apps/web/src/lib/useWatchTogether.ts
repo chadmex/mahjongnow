@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RoomWatchState } from '@mahjongnow/engine';
-import type { IncomingMusicSignal, RoomMediaHandlers } from './useRoomSocket';
+import type { ConnectionState, IncomingMusicSignal, RoomMediaHandlers } from './useRoomSocket';
 
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
 export interface UseWatchTogetherOptions {
   roomCode: string | null;
+  connectionState: ConnectionState;
   localGuestId: string | null;
   watch: RoomWatchState | null;
   sendWatchSet: (input: { source?: 'screen_share'; title?: string }) => void;
@@ -18,11 +21,18 @@ export interface UseWatchTogetherOptions {
   setMediaHandlers: (handlers: Partial<RoomMediaHandlers>) => void;
 }
 
+interface HostPeerSlot {
+  pc: RTCPeerConnection;
+  pendingIce: RTCIceCandidateInit[];
+}
+
 /**
  * 1-to-many WebRTC Live Screen / Tab Video + Audio broadcaster for Watch Together.
+ * Includes ICE candidate buffering, automatic retry when WS connects, and safe host lifecycle.
  */
 export function useWatchTogether({
   roomCode,
+  connectionState,
   localGuestId,
   watch,
   sendWatchSet,
@@ -35,10 +45,18 @@ export function useWatchTogether({
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [screenError, setScreenError] = useState<string | null>(null);
+  const [viewerStatus, setViewerStatus] = useState<'idle' | 'requesting' | 'connecting' | 'live'>(
+    'idle',
+  );
 
   const hostStreamRef = useRef<MediaStream | null>(null);
-  const hostPeersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const hostTitleRef = useRef<string | undefined>(undefined);
+  const hostConfirmedByRoomRef = useRef(false);
+  const hostPeersRef = useRef<Map<string, HostPeerSlot>>(new Map());
   const viewerPcRef = useRef<RTCPeerConnection | null>(null);
+  const viewerPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const viewerMediaStreamRef = useRef<MediaStream | null>(null);
+  const viewerOfferStartedAtRef = useRef<number>(0);
 
   const cleanupViewer = useCallback(() => {
     if (viewerPcRef.current) {
@@ -49,14 +67,17 @@ export function useWatchTogether({
       }
       viewerPcRef.current = null;
     }
+    viewerPendingIceRef.current = [];
+    viewerMediaStreamRef.current = null;
     setRemoteStream(null);
+    setViewerStatus('idle');
   }, []);
 
   const cleanupHost = useCallback(
     (notifyRoom: boolean) => {
-      for (const pc of hostPeersRef.current.values()) {
+      for (const slot of hostPeersRef.current.values()) {
         try {
-          pc.close();
+          slot.pc.close();
         } catch {
           // ignore
         }
@@ -69,6 +90,7 @@ export function useWatchTogether({
         }
         hostStreamRef.current = null;
       }
+      hostConfirmedByRoomRef.current = false;
       setLocalStream(null);
       setIsHostingScreen(false);
       if (notifyRoom) {
@@ -86,14 +108,15 @@ export function useWatchTogether({
       const existing = hostPeersRef.current.get(viewerGuestId);
       if (existing) {
         try {
-          existing.close();
+          existing.pc.close();
         } catch {
           // ignore
         }
       }
 
       const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-      hostPeersRef.current.set(viewerGuestId, pc);
+      const slot: HostPeerSlot = { pc, pendingIce: [] };
+      hostPeersRef.current.set(viewerGuestId, slot);
 
       for (const track of stream.getTracks()) {
         pc.addTrack(track, stream);
@@ -107,7 +130,9 @@ export function useWatchTogether({
 
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-          hostPeersRef.current.delete(viewerGuestId);
+          if (hostPeersRef.current.get(viewerGuestId)?.pc === pc) {
+            hostPeersRef.current.delete(viewerGuestId);
+          }
         }
       };
 
@@ -116,7 +141,9 @@ export function useWatchTogether({
         await pc.setLocalDescription(offer);
         sendWatchSignal(viewerGuestId, { kind: 'offer', sdp: offer });
       } catch {
-        hostPeersRef.current.delete(viewerGuestId);
+        if (hostPeersRef.current.get(viewerGuestId)?.pc === pc) {
+          hostPeersRef.current.delete(viewerGuestId);
+        }
       }
     },
     [sendWatchSignal],
@@ -133,32 +160,45 @@ export function useWatchTogether({
         }
 
         if (signal.kind === 'answer' && signal.sdp) {
-          const pc = hostPeersRef.current.get(fromGuestId);
-          if (pc && pc.signalingState === 'have-local-offer') {
+          const slot = hostPeersRef.current.get(fromGuestId);
+          if (slot && slot.pc.signalingState === 'have-local-offer') {
             try {
-              await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+              await slot.pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+              for (const c of slot.pendingIce.splice(0)) {
+                await slot.pc.addIceCandidate(new RTCIceCandidate(c));
+              }
             } catch {
-              // ignore
+              // ignore transient renegotiation errors
             }
           }
           return;
         }
 
         if (signal.kind === 'ice' && signal.candidate) {
-          const hostPc = hostPeersRef.current.get(fromGuestId);
-          if (hostPc) {
-            try {
-              await hostPc.addIceCandidate(new RTCIceCandidate(signal.candidate));
-            } catch {
-              // ignore
+          const hostSlot = hostPeersRef.current.get(fromGuestId);
+          if (hostSlot) {
+            if (hostSlot.pc.remoteDescription) {
+              try {
+                await hostSlot.pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+              } catch {
+                // ignore
+              }
+            } else {
+              hostSlot.pendingIce.push(signal.candidate);
             }
             return;
           }
-          if (viewerPcRef.current) {
-            try {
-              await viewerPcRef.current.addIceCandidate(new RTCIceCandidate(signal.candidate));
-            } catch {
-              // ignore
+
+          const viewerPc = viewerPcRef.current;
+          if (viewerPc) {
+            if (viewerPc.remoteDescription) {
+              try {
+                await viewerPc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+              } catch {
+                // ignore
+              }
+            } else {
+              viewerPendingIceRef.current.push(signal.candidate);
             }
           }
           return;
@@ -166,8 +206,13 @@ export function useWatchTogether({
 
         if (signal.kind === 'offer' && signal.sdp) {
           cleanupViewer();
+          setViewerStatus('connecting');
+          viewerOfferStartedAtRef.current = Date.now();
           const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+          const assembledStream = new MediaStream();
           viewerPcRef.current = pc;
+          viewerMediaStreamRef.current = assembledStream;
+          viewerPendingIceRef.current = [];
 
           pc.onicecandidate = (ev) => {
             if (ev.candidate) {
@@ -176,14 +221,44 @@ export function useWatchTogether({
           };
 
           pc.ontrack = (ev) => {
-            const incoming = ev.streams[0];
-            if (incoming) {
-              setRemoteStream(incoming);
+            const incomingStream = ev.streams[0];
+            if (incomingStream) {
+              for (const t of incomingStream.getTracks()) {
+                if (!assembledStream.getTracks().some((existing) => existing.id === t.id)) {
+                  assembledStream.addTrack(t);
+                }
+              }
+            } else if (!assembledStream.getTracks().some((existing) => existing.id === ev.track.id)) {
+              assembledStream.addTrack(ev.track);
+            }
+            // Clone into fresh MediaStream reference so React & <video> always re-bind cleanly!
+            setRemoteStream(new MediaStream(assembledStream.getTracks()));
+          };
+
+          pc.oniceconnectionstatechange = () => {
+            if (viewerPcRef.current !== pc) return;
+            if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+              setViewerStatus('live');
+            } else if (pc.iceConnectionState === 'failed') {
+              setViewerStatus('requesting');
+              sendWatchStreamRequest();
+            }
+          };
+
+          pc.onconnectionstatechange = () => {
+            if (viewerPcRef.current !== pc) return;
+            if (pc.connectionState === 'connected') {
+              setViewerStatus('live');
+            } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+              setViewerStatus('requesting');
             }
           };
 
           try {
             await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+            for (const c of viewerPendingIceRef.current.splice(0)) {
+              await pc.addIceCandidate(new RTCIceCandidate(c));
+            }
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
             sendWatchSignal(fromGuestId, { kind: 'answer', sdp: answer });
@@ -193,26 +268,72 @@ export function useWatchTogether({
         }
       },
     });
-  }, [cleanupViewer, sendOfferToViewer, sendWatchSignal, setMediaHandlers]);
+  }, [cleanupViewer, sendOfferToViewer, sendWatchSignal, sendWatchStreamRequest, setMediaHandlers]);
 
-  // Automatically request screen stream when another player starts screen sharing
+  // Synchronize host & viewer lifecycle cleanly WITHOUT murdering a newly started local stream!
   useEffect(() => {
-    if (!watch || watch.source !== 'screen_share' || !watch.hostGuestId) {
-      cleanupViewer();
-      if (isHostingScreen) {
-        cleanupHost(false);
-      }
+    const isRoomSharing = watch?.source === 'screen_share' && Boolean(watch.hostGuestId);
+
+    // If room confirms WE are the active host, mark confirmed so a later external stop cleans us up
+    if (isRoomSharing && localGuestId && watch?.hostGuestId === localGuestId) {
+      hostConfirmedByRoomRef.current = true;
       return;
     }
 
-    if (localGuestId && watch.hostGuestId !== localGuestId) {
+    // Only tear down our local host stream if the room previously confirmed us OR another host took over
+    if (hostStreamRef.current) {
+      const anotherHostTookOver =
+        isRoomSharing && localGuestId && watch?.hostGuestId !== localGuestId;
+      if (!isRoomSharing && hostConfirmedByRoomRef.current) {
+        cleanupHost(false);
+      } else if (anotherHostTookOver) {
+        cleanupHost(false);
+      } else if (!isRoomSharing && !hostConfirmedByRoomRef.current && connectionState === 'connected') {
+        // If WS reconnected right as host started capturing, re-announce screen_share to the room
+        sendWatchSet({ source: 'screen_share', title: hostTitleRef.current });
+      }
+    }
+
+    if (!isRoomSharing) {
+      cleanupViewer();
+      return;
+    }
+
+    // Viewer path: wait until WebSocket is actually connected, then request + retry safely if stalled/failed!
+    if (localGuestId && watch?.hostGuestId !== localGuestId && connectionState === 'connected') {
+      setViewerStatus((prev) => (prev === 'live' ? prev : 'requesting'));
       sendWatchStreamRequest();
+
+      const retryTimer = window.setInterval(() => {
+        const pc = viewerPcRef.current;
+        if (!pc) {
+          sendWatchStreamRequest();
+          return;
+        }
+        const connected =
+          pc.connectionState === 'connected' ||
+          pc.iceConnectionState === 'connected' ||
+          pc.iceConnectionState === 'completed';
+        if (connected) return;
+
+        const failed =
+          pc.connectionState === 'failed' ||
+          pc.connectionState === 'closed' ||
+          pc.iceConnectionState === 'failed';
+        const stalled = Date.now() - viewerOfferStartedAtRef.current > 9000;
+        if (failed || stalled) {
+          sendWatchStreamRequest();
+        }
+      }, 3000);
+
+      return () => window.clearInterval(retryTimer);
     }
   }, [
     cleanupHost,
     cleanupViewer,
-    isHostingScreen,
+    connectionState,
     localGuestId,
+    sendWatchSet,
     sendWatchStreamRequest,
     watch?.source,
     watch?.hostGuestId,
@@ -250,6 +371,11 @@ export function useWatchTogether({
         return;
       }
 
+      // Clean up any previous local stream without stopping the new one
+      if (hostStreamRef.current) {
+        for (const t of hostStreamRef.current.getTracks()) t.stop();
+      }
+      hostConfirmedByRoomRef.current = false;
       hostStreamRef.current = stream;
       setLocalStream(stream);
       setIsHostingScreen(true);
@@ -259,9 +385,11 @@ export function useWatchTogether({
       };
 
       const label = videoTrack.label?.trim();
+      const title = label ? `Live Screen · ${label.slice(0, 38)}` : undefined;
+      hostTitleRef.current = title;
       sendWatchSet({
         source: 'screen_share',
-        title: label ? `Live Screen · ${label.slice(0, 38)}` : undefined,
+        title,
       });
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'NotAllowedError') {
@@ -275,15 +403,25 @@ export function useWatchTogether({
     cleanupHost(true);
   }, [cleanupHost]);
 
+  const reconnectScreen = useCallback(() => {
+    if (watch?.source === 'screen_share' && localGuestId && watch.hostGuestId !== localGuestId) {
+      cleanupViewer();
+      setViewerStatus('requesting');
+      sendWatchStreamRequest();
+    }
+  }, [cleanupViewer, localGuestId, sendWatchStreamRequest, watch?.hostGuestId, watch?.source]);
+
   const clearScreenError = useCallback(() => setScreenError(null), []);
 
   return {
     isHostingScreen,
     localStream,
     remoteStream,
+    viewerStatus,
     screenError,
     startScreenShare,
     stopScreenShare,
+    reconnectScreen,
     clearScreenError,
   };
 }

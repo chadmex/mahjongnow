@@ -33,7 +33,15 @@ export interface IncomingTableReaction {
   label: string;
 }
 
-export type ChaosEventKind = 'slap' | 'tile_bonk' | 'boba' | 'duck' | 'table_slam';
+export type ChaosEventKind =
+  | 'slap'
+  | 'tile_bonk'
+  | 'slipper'
+  | 'pie'
+  | 'tomato'
+  | 'boba'
+  | 'duck'
+  | 'table_slam';
 
 export interface IncomingChaosEvent {
   id: number;

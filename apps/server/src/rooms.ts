@@ -1186,19 +1186,36 @@ export class RoomManager {
     return true;
   }
 
-  /** Ephemeral VR Chaos slapstick shenanigans (slap, tile bonk, flying boba/duck, table slam) */
+  /** Ephemeral VR Chaos slapstick shenanigans (slap, tile bonk, slipper, pie, tomato, boba, duck, table slam) */
   broadcastChaosEvent(
     code: string,
     sender: GuestSession,
     input: {
-      kind: 'slap' | 'tile_bonk' | 'boba' | 'duck' | 'table_slam';
+      kind:
+        | 'slap'
+        | 'tile_bonk'
+        | 'slipper'
+        | 'pie'
+        | 'tomato'
+        | 'boba'
+        | 'duck'
+        | 'table_slam';
       targetSeat: SeatIndex | null;
       tileKind?: TileKind;
     },
   ): boolean {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return false;
-    const validKinds = new Set(['slap', 'tile_bonk', 'boba', 'duck', 'table_slam']);
+    const validKinds = new Set([
+      'slap',
+      'tile_bonk',
+      'slipper',
+      'pie',
+      'tomato',
+      'boba',
+      'duck',
+      'table_slam',
+    ]);
     if (!validKinds.has(input.kind)) return false;
 
     const fromSeat = this.findSeatForGuest(room, sender.guestId);
