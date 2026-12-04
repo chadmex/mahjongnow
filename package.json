@@ -2,6 +2,7 @@
   "name": "mahjongnow",
   "version": "1.0.0",
   "private": true,
+  "packageManager": "pnpm@10.28.2",
   "description": "MahjongNOW — instant free-play Hong Kong Mahjong in the browser",
   "scripts": {
     "dev": "pnpm --parallel --stream -r dev",

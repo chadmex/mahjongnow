@@ -4,11 +4,11 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @mahjongnow/engine build && pnpm --filter @mahjongnow/server build
+    buildCommand: pnpm install --prod=false --frozen-lockfile && pnpm --filter @mahjongnow/engine build && pnpm --filter @mahjongnow/server build
     startCommand: pnpm --filter @mahjongnow/server start
     healthCheckPath: /api/health
     envVars:
-      - key: NODE_ENV
-        value: production
+      - key: NODE_VERSION
+        value: 22.14.0
       - key: HOST
         value: 0.0.0.0
