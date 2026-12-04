@@ -276,23 +276,6 @@ export function LandingView({
               <Users size={16} />
               <span>{busyMode === 'private' ? 'Opening Table…' : 'Create Private Table'}</span>
             </button>
-
-            {themeId !== 'vr-chaos' && (
-              <button
-                type="button"
-                className="mj-btn mj-btn--chaos mj-btn--xl"
-                disabled={busyMode !== null}
-                onClick={() => {
-                  setThemeId('vr-chaos');
-                  soundEngine.playSlap();
-                  void onPlaySolo();
-                }}
-                title="Jump straight into PokerStars-VR style slapstick Mahjong!"
-              >
-                <Hand size={16} />
-                <span>Play VR Chaos</span>
-              </button>
-            )}
           </div>
 
           {/* Quiet utility row: Seat Name + Join by Room Code */}

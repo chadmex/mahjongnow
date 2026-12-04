@@ -20,6 +20,24 @@ interface DjPeerSlot {
   pendingIce: RTCIceCandidateInit[];
 }
 
+function getOrCreateMediaAudioRack(): HTMLElement | null {
+  if (typeof document === 'undefined' || !document.body) return null;
+  let rack = document.getElementById('mj-voice-audio-rack');
+  if (!rack) {
+    rack = document.createElement('div');
+    rack.id = 'mj-voice-audio-rack';
+    rack.setAttribute('aria-hidden', 'true');
+    rack.style.position = 'fixed';
+    rack.style.width = '0';
+    rack.style.height = '0';
+    rack.style.overflow = 'hidden';
+    rack.style.opacity = '0';
+    rack.style.pointerEvents = 'none';
+    document.body.appendChild(rack);
+  }
+  return rack;
+}
+
 /**
  * 1-to-many WebRTC Tab Audio DJ streamer.
  * Includes ICE candidate buffering, safe host confirmation, and automatic listener retry.
@@ -72,6 +90,7 @@ export function useTabMusicStream({
       try {
         listenerAudioRef.current.pause();
         listenerAudioRef.current.srcObject = null;
+        listenerAudioRef.current.remove();
       } catch {
         // ignore
       }
@@ -117,12 +136,28 @@ export function useTabMusicStream({
 
   const unlockListenerAudio = useCallback(() => {
     if (listenerAudioRef.current) {
+      listenerAudioRef.current.volume = volumeRef.current.vol;
+      listenerAudioRef.current.muted = volumeRef.current.muted;
       void listenerAudioRef.current
         .play()
         .then(() => setNeedsAudioUnlock(false))
         .catch(() => {});
     }
   }, []);
+
+  // Auto-unlock Tab DJ audio on the listener's very next tap anywhere if mobile browser blocked autoplay!
+  useEffect(() => {
+    if (!needsAudioUnlock) return;
+    const onGesture = () => unlockListenerAudio();
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('touchstart', onGesture, { passive: true });
+    window.addEventListener('keydown', onGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('touchstart', onGesture);
+      window.removeEventListener('keydown', onGesture);
+    };
+  }, [needsAudioUnlock, unlockListenerAudio]);
 
   const sendOfferToListener = useCallback(
     async (listenerGuestId: string) => {
@@ -189,7 +224,11 @@ export function useTabMusicStream({
             try {
               await slot.pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
               for (const c of slot.pendingIce.splice(0)) {
-                await slot.pc.addIceCandidate(new RTCIceCandidate(c));
+                try {
+                  await slot.pc.addIceCandidate(new RTCIceCandidate(c));
+                } catch {
+                  // ignore stale candidate
+                }
               }
             } catch {
               // ignore
@@ -236,8 +275,10 @@ export function useTabMusicStream({
           const audioEl = document.createElement('audio');
           audioEl.autoplay = true;
           audioEl.setAttribute('playsinline', 'true');
+          audioEl.setAttribute('webkit-playsinline', 'true');
           audioEl.volume = volumeRef.current.vol;
           audioEl.muted = volumeRef.current.muted;
+          getOrCreateMediaAudioRack()?.appendChild(audioEl);
           listenerAudioRef.current = audioEl;
 
           pc.onicecandidate = (ev) => {
@@ -247,29 +288,66 @@ export function useTabMusicStream({
           };
 
           pc.ontrack = (ev) => {
+            if (listenerPcRef.current !== pc) return;
             const remoteStream = ev.streams[0] ?? new MediaStream([ev.track]);
             audioEl.srcObject = remoteStream;
-            setIsListening(true);
-            void audioEl.play().catch(() => {
-              setNeedsAudioUnlock(true);
-            });
+            void audioEl
+              .play()
+              .then(() => setNeedsAudioUnlock(false))
+              .catch(() => {
+                setNeedsAudioUnlock(true);
+              });
           };
+
+          const updateListenerState = () => {
+            if (listenerPcRef.current !== pc) return;
+            const connected =
+              pc.connectionState === 'connected' ||
+              pc.iceConnectionState === 'connected' ||
+              pc.iceConnectionState === 'completed';
+            const failed =
+              pc.connectionState === 'failed' ||
+              pc.connectionState === 'closed' ||
+              pc.iceConnectionState === 'failed';
+            if (connected) {
+              setIsListening(true);
+              if (audioEl.srcObject && audioEl.paused && !audioEl.muted) {
+                void audioEl
+                  .play()
+                  .then(() => setNeedsAudioUnlock(false))
+                  .catch(() => setNeedsAudioUnlock(true));
+              }
+            } else if (failed) {
+              setIsListening(false);
+              sendMusicStreamRequest();
+            }
+          };
+          pc.onconnectionstatechange = updateListenerState;
+          pc.oniceconnectionstatechange = updateListenerState;
 
           try {
             await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
             for (const c of listenerPendingIceRef.current.splice(0)) {
-              await pc.addIceCandidate(new RTCIceCandidate(c));
+              try {
+                await pc.addIceCandidate(new RTCIceCandidate(c));
+              } catch {
+                // ignore stale candidate
+              }
             }
+            if (listenerPcRef.current !== pc) return;
             const answer = await pc.createAnswer();
+            if (listenerPcRef.current !== pc) return;
             await pc.setLocalDescription(answer);
             sendMusicSignal(fromGuestId, { kind: 'answer', sdp: answer });
           } catch {
-            cleanupListener();
+            if (listenerPcRef.current === pc) {
+              cleanupListener();
+            }
           }
         }
       },
     });
-  }, [cleanupListener, sendMusicSignal, sendOfferToListener, setMediaHandlers]);
+  }, [cleanupListener, sendMusicSignal, sendMusicStreamRequest, sendOfferToListener, setMediaHandlers]);
 
   useEffect(() => {
     const isRoomTabStream = music?.source === 'tab_stream' && Boolean(music.djGuestId);

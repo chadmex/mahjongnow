@@ -96,6 +96,8 @@ export function TableMusicPanel({
 
   const scIframeRef = useRef<HTMLIFrameElement | null>(null);
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const localVolRef = useRef({ vol: localVolume, muted: localMuted });
+  localVolRef.current = { vol: localVolume, muted: localMuted };
 
   const soundCloudEmbedSrc = useMemo(() => {
     if (music.source !== 'soundcloud' || !music.url) return null;
@@ -173,11 +175,12 @@ export function TableMusicPanel({
     };
   }, []);
 
-  // Sync SoundCloud Widget play / pause / seek / local volume
+  // Sync SoundCloud Widget play / pause / seek (decoupled from volume slider to prevent stutter!)
   useEffect(() => {
     if (music.source !== 'soundcloud') return;
     const applySync = () => {
-      sendScCommand('setVolume', localMuted ? 0 : Math.round(localVolume * 100));
+      const { vol, muted } = localVolRef.current;
+      sendScCommand('setVolume', muted ? 0 : Math.round(vol * 100));
       const targetMs = Math.round(getLivePositionSec(music) * 1000);
       if (targetMs > 1500) {
         sendScCommand('seekTo', targetMs);
@@ -187,13 +190,20 @@ export function TableMusicPanel({
     applySync();
     const retry = window.setTimeout(applySync, 900);
     return () => window.clearTimeout(retry);
-  }, [music.source, music.url, music.isPlaying, music.version, localVolume, localMuted]);
+  }, [music.source, music.url, music.isPlaying, music.version]);
 
-  // Sync YouTube IFrame play / pause / seek / local volume
+  // Smooth volume-only update for SoundCloud (zero seekTo!)
+  useEffect(() => {
+    if (music.source !== 'soundcloud') return;
+    sendScCommand('setVolume', localMuted ? 0 : Math.round(localVolume * 100));
+  }, [music.source, localVolume, localMuted]);
+
+  // Sync YouTube IFrame play / pause / seek (decoupled from volume slider!)
   useEffect(() => {
     if (music.source !== 'youtube' || !youtubeVideoId) return;
     const applySync = () => {
-      sendYtCommand('setVolume', [localMuted ? 0 : Math.round(localVolume * 100)]);
+      const { vol, muted } = localVolRef.current;
+      sendYtCommand('setVolume', [muted ? 0 : Math.round(vol * 100)]);
       const targetSec = getLivePositionSec(music);
       if (targetSec > 2) {
         sendYtCommand('seekTo', [targetSec, true]);
@@ -203,7 +213,13 @@ export function TableMusicPanel({
     applySync();
     const retry = window.setTimeout(applySync, 1000);
     return () => window.clearTimeout(retry);
-  }, [music.source, youtubeVideoId, music.isPlaying, music.version, localVolume, localMuted]);
+  }, [music.source, youtubeVideoId, music.isPlaying, music.version]);
+
+  // Smooth volume-only update for YouTube (zero seekTo!)
+  useEffect(() => {
+    if (music.source !== 'youtube' || !youtubeVideoId) return;
+    sendYtCommand('setVolume', [localMuted ? 0 : Math.round(localVolume * 100)]);
+  }, [music.source, youtubeVideoId, localVolume, localMuted]);
 
   const handleSubmitUrl = (e: React.FormEvent) => {
     e.preventDefault();
@@ -249,23 +265,37 @@ export function TableMusicPanel({
     <div className="mj-media-anchor">
       <button
         type="button"
-        className={`mj-media-pill ${hasTrack && music.isPlaying ? 'is-live' : ''} ${open ? 'is-open' : ''}`}
-        onClick={() => setOpen((o) => !o)}
+        className={`mj-media-pill ${hasTrack && music.isPlaying ? 'is-live' : ''} ${tabDj.needsAudioUnlock ? 'is-warn' : ''} ${open ? 'is-open' : ''}`}
+        onClick={() => {
+          if (music.source === 'tab_stream' && !tabDj.isDj && tabDj.needsAudioUnlock) {
+            tabDj.unlockListenerAudio();
+            return;
+          }
+          setOpen((o) => !o);
+        }}
         aria-expanded={open}
         aria-label="Table Music Player"
-        title={hasTrack ? `Table Music: ${music.title}` : 'Shared Table Music (Spotify / SoundCloud / Live DJ)'}
+        title={
+          tabDj.needsAudioUnlock
+            ? 'Tap to unlock live DJ audio'
+            : hasTrack
+              ? `Table Music: ${music.title}`
+              : 'Shared Table Music (Spotify / SoundCloud / Live DJ)'
+        }
       >
         <Music size={14} />
         <span className="mj-media-pill__label">
-          {music.source === 'tab_stream'
-            ? 'Live DJ'
-            : music.source === 'spotify_jam'
-              ? 'Spotify Jam'
-              : hasTrack
-                ? music.isPlaying
-                  ? 'Music'
-                  : 'Paused'
-                : 'Music'}
+          {tabDj.needsAudioUnlock
+            ? 'Tap DJ'
+            : music.source === 'tab_stream'
+              ? 'Live DJ'
+              : music.source === 'spotify_jam'
+                ? 'Spotify Jam'
+                : hasTrack
+                  ? music.isPlaying
+                    ? 'Music'
+                    : 'Paused'
+                  : 'Music'}
         </span>
         {hasTrack && music.isPlaying && (
           <span className="mj-eq-bars" aria-hidden="true">
@@ -507,7 +537,15 @@ export function TableMusicPanel({
                   key={tr.url}
                   type="button"
                   className={`mj-radio-btn ${active ? 'is-active' : ''}`}
-                  onClick={() => onSetMusic({ url: tr.url, title: tr.title })}
+                  onClick={() => {
+                    if (active) {
+                      onControlMusic('pause');
+                    } else if (music.source === 'soundcloud' && music.url === tr.url) {
+                      onControlMusic('play');
+                    } else {
+                      onSetMusic({ url: tr.url, title: tr.title });
+                    }
+                  }}
                 >
                   <div>
                     <strong>{tr.title}</strong>
@@ -534,7 +572,15 @@ export function TableMusicPanel({
                   key={st.id}
                   type="button"
                   className={`mj-radio-btn ${active ? 'is-active' : ''}`}
-                  onClick={() => onSetMusic({ presetId: st.id, title: st.title })}
+                  onClick={() => {
+                    if (active) {
+                      onControlMusic('pause');
+                    } else if (music.source === 'ambient' && music.presetId === st.id) {
+                      onControlMusic('play');
+                    } else {
+                      onSetMusic({ presetId: st.id, title: st.title });
+                    }
+                  }}
                 >
                   <div>
                     <strong>{st.title}</strong>

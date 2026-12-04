@@ -515,4 +515,159 @@ describe('Hong Kong 136-Tile & Multi-Ruleset Engine', () => {
       expect(['win', 'draw']).toContain(state.result!.type);
     }
   });
+
+  it('computes authentic Riichi Fu (4-Han 40+ fu Mangan), voids Riichi stick on declaration Ron, and records fromSeat on Chow/Pong', () => {
+    // 1. 4-Han 40+ fu closed Ron (Riichi + Tanyao + Dora x2 + closed Ron 40 fu) -> Mangan (8,000 non-dealer!)
+    const manganHand = makeTiles(
+      ['2m', '2m', '2m', '3p', '4p', '5p', '6s', '7s', '8s', '4m', '5m', '6m', '7p', '7p'],
+      0,
+    );
+    const ev = evaluateWinningHand({
+      rulesetId: 'riichi',
+      concealed: manganHand,
+      melds: [],
+      winningTile: manganHand[13]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'ron',
+      isReplacementDraw: false,
+      isLastTile: false,
+      isRiichi: true,
+      doraIndicators: ['1m'], // 2m x3 = 3 Dora? Let's use 5p indicator -> 6p? Better: 6p -> 7p (2 Dora!)
+    });
+    expect(ev).not.toBeNull();
+    expect(ev!.basePoints).toBeGreaterThanOrEqual(8000);
+
+    // Honba adds +300 per honba on Ron!
+    const deltasWithHonba = calculateScoreDeltas(1, 'ron', 0, 8000, {
+      rulesetId: 'riichi',
+      dealerSeat: 0,
+      honbaCount: 2,
+    });
+    expect(deltasWithHonba[1]).toBe(8600);
+    expect(deltasWithHonba[0]).toBe(-8600);
+
+    // 2. Ron on Riichi declaration discard MUST void the 1,000-pt Riichi bet!
+    const riichiRonHand = makeCustomHand({
+      rulesetId: 'riichi',
+      activeSeat: 0,
+      phase: 'discard',
+      players: {
+        0: makeSeat(
+          0,
+          // Seat 0 can declare Riichi by discarding 6m (holding 123m 456p 789s 23s + 55p)
+          makeTiles(['6m', '1m', '2m', '3m', '4p', '5p', '6p', '7s', '8s', '9s', '2s', '3s', '5p', '5p'], 0),
+          { drawnTileId: 0 },
+        ),
+        1: makeSeat(
+          1,
+          // Seat 1 has closed Tanyao waiting on 6m!
+          makeTiles(['2m', '3m', '4m', '4m', '5m', '3p', '4p', '5p', '6s', '7s', '8s', '5s', '5s'], 20),
+        ),
+        2: makeSeat(2, makeTiles(['1m', '9m', '1p', '9p', '1s', '9s', 'E', 'S', 'W', 'N', 'C', 'F', 'B'], 40)),
+        3: makeSeat(3, makeTiles(['1m', '9m', '1p', '9p', '1s', '9s', 'E', 'S', 'W', 'N', 'C', 'F', 'B'], 60)),
+      },
+    });
+    let st = applyAction(riichiRonHand, 0, { type: 'riichi', tileId: 0 }, 2000);
+    expect(st.phase).toBe('claim');
+    expect(st.riichiSticksOnTable).toBe(0); // Not yet deposited!
+    st = applyAction(st, 1, { type: 'win_ron' }, 2100);
+    expect(st.phase).toBe('finished');
+    expect(st.players[0].isRiichi).toBe(false);
+    expect(st.riichiSticksOnTable).toBe(0);
+
+    // 3. Pong/Chow records fromSeat on history entry so VR Chaos targets the exact discarder!
+    const pongHand = makeCustomHand({
+      rulesetId: 'hk-136-v1',
+      activeSeat: 0,
+      phase: 'discard',
+      players: {
+        0: makeSeat(0, makeTiles(['C', '1p', '2p', '4p', '6p', '8p', '1s', '3s', '5s', '7s', '9s', 'N', 'W', 'S'], 0), { drawnTileId: 0 }),
+        1: makeSeat(1, makeTiles(['1m', '2m', '7p', '8p', '9p', '1s', '2s', '3s', '4s', '5s', '6s', 'E', 'S'], 20)),
+        2: makeSeat(2, makeTiles(['C', 'C', '7p', '8p', '9p', '1s', '2s', '3s', '4s', '5s', '6s', 'E', 'S'], 40)),
+        3: makeSeat(3, makeTiles(['1m', '2m', '7p', '8p', '9p', '1s', '2s', '3s', '4s', '5s', '6s', 'E', 'S'], 60)),
+      },
+    });
+    let pState = applyAction(pongHand, 0, { type: 'discard', tileId: 0 }, 3000);
+    pState = applyAction(pState, 2, { type: 'pong' }, 3100);
+    const pongEv = [...pState.history].reverse().find((h) => h.kind === 'pong');
+    expect(pongEv).toBeDefined();
+    expect(pongEv!.seat).toBe(2);
+    expect(pongEv!.fromSeat).toBe(0);
+  });
+
+  it('awards HK Classic Big Three Dragons limit hand, MCR 1-open+1-closed Kong = 6 Fan, and enforces ORAMA 5-pt minimum', () => {
+    // HK Classic Big Three Dragons -> 10 Fan limit!
+    const dragons = makeTiles(
+      ['C', 'C', 'C', 'F', 'F', 'F', 'B', 'B', 'B', '1m', '2m', '3m', '5p', '5p'],
+      0,
+    );
+    const hkLimit = evaluateWinningHand({
+      rulesetId: 'hk-136-v1',
+      concealed: dragons,
+      melds: [],
+      winningTile: dragons[13]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'ron',
+      isReplacementDraw: false,
+      isLastTile: false,
+    });
+    expect(hkLimit).not.toBeNull();
+    expect(hkLimit!.cappedFan).toBeGreaterThanOrEqual(8);
+    expect(hkLimit!.fans.some((f) => f.code === 'big_three_dragons')).toBe(true);
+
+    // MCR 1 Exposed Kong + 1 Concealed Kong = 6 Fan + Concealed/Self-Draw -> valid 8+ Fan!
+    const expKong: Meld = {
+      type: 'kong_exposed',
+      tiles: makeTiles(['2m', '2m', '2m', '2m'], 100),
+      fromSeat: 1,
+      claimedTileId: 103,
+    };
+    const conKong: Meld = {
+      type: 'kong_concealed',
+      tiles: makeTiles(['5p', '5p', '5p', '5p'], 200),
+      fromSeat: null,
+      claimedTileId: null,
+    };
+    const mcrRest = makeTiles(['3s', '4s', '5s', '6m', '7m', '8m', '4p', '4p'], 0);
+    const mcrMixedKongs = evaluateWinningHand({
+      rulesetId: 'mcr',
+      concealed: mcrRest,
+      melds: [expKong, conKong],
+      winningTile: mcrRest[7]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'tsumo',
+      isReplacementDraw: false,
+      isLastTile: false,
+    });
+    expect(mcrMixedKongs).not.toBeNull();
+    expect(mcrMixedKongs!.fans.some((f) => f.code === 'mcr_mixed_two_kongs')).toBe(true);
+
+    // ORAMA 18: 3-point open hand (< 5 min) MUST be rejected now that free +2 Clean Hand is removed!
+    const openPong: Meld = {
+      type: 'pong',
+      tiles: makeTiles(['C', 'C', 'C'], 300),
+      fromSeat: 1,
+      claimedTileId: 302,
+    };
+    const weakOrama = makeTiles(['1m', '2m', '3m', '4p', '5p', '6p', '7s', '8s', '9s', '5m', '5m'], 0);
+    const oramaRejected = evaluateWinningHand({
+      rulesetId: 'orama-18',
+      concealed: weakOrama,
+      melds: [openPong],
+      winningTile: weakOrama[10]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'ron',
+      isReplacementDraw: false,
+      isLastTile: false,
+    });
+    expect(oramaRejected).toBeNull();
+  });
 });

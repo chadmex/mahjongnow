@@ -9,9 +9,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { isValidRulesetId } from '@mahjongnow/engine';
 import type { AmbientPresetId, PlayerAction, RulesetId, SeatIndex, TileKind } from '@mahjongnow/engine';
 import { RoomManager } from './rooms.js';
-import type { RoomManagerOptions } from './rooms.js';
+import type { RoomManagerOptions, ServerChaosKind } from './rooms.js';
 import { SessionStore } from './sessions.js';
 import type { GuestSession } from './sessions.js';
+import type { VrAvatarStyle } from '@mahjongnow/engine';
 
 export const SESSION_COOKIE_NAME = 'mahjongnow_sid';
 export const SESSION_HEADER_NAME = 'x-mahjongnow-session';
@@ -70,11 +71,18 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
 }> {
   const app = Fastify({ logger: false, trustProxy: true });
   const sessions = new SessionStore();
-  const rooms = new RoomManager(options.roomManagerOptions);
+  const rooms = new RoomManager({
+    ...options.roomManagerOptions,
+    lookupGuestName: (guestId) => sessions.getByGuestId(guestId)?.name ?? null,
+  });
   const allowedOrigins = parseAllowedOrigins(options.corsOrigins);
+  const sessionGcTimer = setInterval(() => {
+    sessions.pruneStale(24 * 60 * 60 * 1000);
+  }, 30 * 60 * 1000);
+  sessionGcTimer.unref?.();
 
   await app.register(cookie);
-  await app.register(websocket);
+  await app.register(websocket, { options: { maxPayload: 65536 } });
 
   // Clean CORS with credentials support for Vercel frontend -> Render/Railway game server
   app.addHook('onRequest', async (request, reply) => {
@@ -136,6 +144,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       try {
         const res = await fetch(
           `https://${encodeURIComponent(meteredDomain)}/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredKey)}`,
+          { signal: AbortSignal.timeout(4000) },
         );
         if (res.ok) {
           const data = (await res.json()) as unknown;
@@ -164,19 +173,24 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     return {
       guestId: session.guestId,
       name: session.name,
+      avatarStyle: session.avatarStyle,
       wsToken: session.token,
     };
   });
 
-  app.patch<{ Body: { name?: string } }>('/api/session', async (request, reply) => {
+  app.patch<{ Body: { name?: string; avatarStyle?: VrAvatarStyle } }>('/api/session', async (request, reply) => {
     const session = resolveSession(request, reply);
     if (typeof request.body?.name === 'string') {
       sessions.updateName(session.token, request.body.name);
-      rooms.updateGuestNameAcrossRooms(session);
     }
+    if (request.body?.avatarStyle) {
+      sessions.updateAvatarStyle(session.token, request.body.avatarStyle);
+    }
+    rooms.updateGuestNameAcrossRooms(session);
     return {
       guestId: session.guestId,
       name: session.name,
+      avatarStyle: session.avatarStyle,
       wsToken: session.token,
     };
   });
@@ -358,6 +372,20 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
         return;
       }
 
+      // Lightweight per-socket sliding-window rate limiter (protects Render from message floods!)
+      const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+      const checkRate = (bucket: string, limitPerSec: number): boolean => {
+        const now = Date.now();
+        const cur = rateBuckets.get(bucket);
+        if (!cur || now >= cur.resetAt) {
+          rateBuckets.set(bucket, { count: 1, resetAt: now + 1000 });
+          return true;
+        }
+        if (cur.count >= limitPerSec) return false;
+        cur.count += 1;
+        return true;
+      };
+
       socket.on('message', (rawData: Buffer | ArrayBuffer | Buffer[]) => {
         try {
           const parsed = JSON.parse(rawData.toString()) as {
@@ -379,22 +407,40 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             text?: string;
             emoji?: string;
             label?: string;
-            chaosKind?:
-              | 'slap'
-              | 'tile_bonk'
-              | 'slipper'
-              | 'pie'
-              | 'tomato'
-              | 'coffee'
-              | 'boba'
-              | 'duck'
-              | 'table_slam';
+            chaosKind?: ServerChaosKind;
             targetSeat?: SeatIndex | null;
             tileKind?: TileKind;
+            stingerId?: string;
+            comboCount?: number;
+            avatarStyle?: VrAvatarStyle;
           };
 
           if (parsed.type === 'ping') {
             socket.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+            return;
+          }
+
+          if (parsed.type === 'voice_audio') {
+            if (!checkRate('voice_audio', 28)) return;
+            if (typeof parsed.data === 'string') {
+              rooms.relayVoiceAudio(roomCode, session, parsed.data, parsed.sr);
+            }
+            return;
+          }
+
+          if (
+            parsed.type === 'voice_signal' ||
+            parsed.type === 'watch_signal' ||
+            parsed.type === 'music_signal'
+          ) {
+            if (!checkRate('rtc_signal', 45)) return;
+          } else if (!checkRate('general', 16)) {
+            return;
+          }
+
+          if (parsed.type === 'avatar_set' && parsed.avatarStyle) {
+            sessions.updateAvatarStyle(session.token, parsed.avatarStyle);
+            rooms.updateGuestNameAcrossRooms(session);
             return;
           }
 
@@ -487,6 +533,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
                   ? parsed.targetSeat
                   : null,
               tileKind: parsed.tileKind,
+              stingerId: parsed.stingerId,
+              comboCount: parsed.comboCount,
             });
             return;
           }
@@ -533,10 +581,6 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             rooms.relayVoiceSignal(roomCode, session, parsed.toGuestId, parsed.signal);
             return;
           }
-
-          if (parsed.type === 'voice_audio' && typeof parsed.data === 'string') {
-            rooms.relayVoiceAudio(roomCode, session, parsed.data, parsed.sr);
-          }
         } catch {
           socket.send(JSON.stringify({ type: 'error', error: 'Malformed WebSocket message.' }));
         }
@@ -567,6 +611,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
   }
 
   app.addHook('onClose', async () => {
+    clearInterval(sessionGcTimer);
     rooms.dispose();
   });
 

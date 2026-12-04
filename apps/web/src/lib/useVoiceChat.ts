@@ -77,7 +77,10 @@ export function useVoiceChat({
   const localZeroGainRef = useRef<GainNode | null>(null);
   const relayGainsRef = useRef<Map<string, { gain: GainNode; nextPlayAt: number }>>(new Map());
   const relaySpeakingUntilRef = useRef<Map<string, number>>(new Map());
+  const peerFirstSeenAtRef = useRef<Map<string, number>>(new Map());
   const joinedVoiceAtRef = useRef<number>(0);
+  const joinSeqRef = useRef<number>(0);
+  const unmountedRef = useRef<boolean>(false);
   const lastLocalSpeechAtRef = useRef<number>(0);
   const peersRef = useRef<Map<string, PeerEntry>>(new Map());
   const iceServersRef = useRef<RTCIceServer[]>(getIceServersSync());
@@ -196,6 +199,7 @@ export function useVoiceChat({
           relayGainsRef.current.delete(remoteGuestId);
         }
         relaySpeakingUntilRef.current.delete(remoteGuestId);
+        peerFirstSeenAtRef.current.delete(remoteGuestId);
       }
 
       const entry = peersRef.current.get(remoteGuestId);
@@ -250,6 +254,9 @@ export function useVoiceChat({
         hasRemoteTrack: false,
       };
       peersRef.current.set(remoteGuestId, entry);
+      if (!peerFirstSeenAtRef.current.has(remoteGuestId)) {
+        peerFirstSeenAtRef.current.set(remoteGuestId, Date.now());
+      }
       setPeerState(remoteGuestId, 'connecting');
 
       // Attach local mic tracks
@@ -727,10 +734,12 @@ export function useVoiceChat({
   }, [inVoice, setPeerState]);
 
   const leaveVoice = useCallback(() => {
+    joinSeqRef.current += 1;
     inVoiceRef.current = false;
     for (const peerId of Array.from(peersRef.current.keys())) {
       closePeer(peerId);
     }
+    peerFirstSeenAtRef.current.clear();
     try {
       localProcessorRef.current?.disconnect();
       localZeroGainRef.current?.disconnect();
@@ -772,9 +781,12 @@ export function useVoiceChat({
     sendVoiceLeave();
   }, [closePeer, sendVoiceLeave]);
 
-  // Auto-leave voice cleanly when switching or exiting room
+  // Auto-leave voice cleanly when switching or exiting room or unmounting
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
+      joinSeqRef.current += 1;
       if (inVoiceRef.current) {
         leaveVoice();
       }
@@ -790,6 +802,10 @@ export function useVoiceChat({
       return;
     }
 
+    // Unlock AudioContext SYNCHRONOUSLY inside the user's tap gesture (critical on iOS Safari!)
+    const gestureCtx = ensureAudioCtx();
+    const myJoinSeq = ++joinSeqRef.current;
+
     setJoining(true);
     try {
       // Ensure TURN/STUN servers are freshly loaded before creating peers
@@ -804,14 +820,34 @@ export function useVoiceChat({
           video: false,
         }),
       ]);
+
+      // Guard against component unmount or room switch while permission dialog was open
+      if (unmountedRef.current || myJoinSeq !== joinSeqRef.current) {
+        for (const t of stream.getTracks()) t.stop();
+        return;
+      }
+
       iceServersRef.current = servers;
       localStreamRef.current = stream;
 
-      // Setup local speaking analyser + automatic 16kHz µ-law WebSocket Voice Relay fallback
+      // Detect Bluetooth disconnect / OS mic revocation cleanly instead of silent dead mic
+      for (const track of stream.getAudioTracks()) {
+        track.onended = () => {
+          if (localStreamRef.current === stream && inVoiceRef.current) {
+            setVoiceError('Microphone disconnected (Bluetooth or OS revoked input). Tap Voice to rejoin.');
+            leaveVoice();
+          }
+        };
+      }
+
+      // Setup local speaking analyser + automatic µ-law WebSocket Voice Relay fallback
       // (zero local speaker echo via zeroGain; activates automatically if P2P ICE is blocked by 4G CGNAT!)
-      const ctx = ensureAudioCtx();
+      const ctx = gestureCtx ?? ensureAudioCtx();
       joinedVoiceAtRef.current = Date.now();
       if (ctx) {
+        if (ctx.state === 'suspended') {
+          void ctx.resume().catch(() => {});
+        }
         try {
           const src = ctx.createMediaStreamSource(stream);
           const analyser = ctx.createAnalyser();
@@ -824,10 +860,12 @@ export function useVoiceChat({
           const zeroGain = ctx.createGain();
           zeroGain.gain.value = 0;
 
-          // Buffer ~85ms chunks (2 x 2048 @ 48kHz -> ~1365 µ-law bytes @ 16kHz)
+          // Respect hardware sample rate (e.g. 8kHz Bluetooth HFP) so we NEVER upsample/chipmunk audio!
+          const relayTargetSr = Math.min(16000, Math.max(8000, Math.round(ctx.sampleRate)));
+          // Buffer ~85ms chunks
           let pcmChunks: Float32Array[] = [];
           let totalSamples = 0;
-          const targetChunkSamples = Math.max(2048, Math.round(ctx.sampleRate * 0.085));
+          const targetChunkSamples = Math.max(1024, Math.round(ctx.sampleRate * 0.085));
 
           processor.onaudioprocess = (ev) => {
             if (!inVoiceRef.current || isMutedRef.current) {
@@ -840,18 +878,18 @@ export function useVoiceChat({
             const remotes = voiceParticipantsRef.current.filter((p) => p.guestId !== myId);
             if (remotes.length === 0) return;
 
-            // Give direct P2P WebRTC 2.5s to connect first; if ANY remote peer still isn't WebRTC-live,
-            // automatically stream lightweight 16kHz µ-law packets over our room WebSocket!
+            // Give direct P2P WebRTC 2.5s on first sight; NEVER reset clock when watchdog retries P2P!
             const now = Date.now();
             const anyPeerNeedsRelay = remotes.some((vp) => {
               const entry = peersRef.current.get(vp.guestId);
-              if (!entry) return now - joinedVoiceAtRef.current > 2500;
+              const firstSeen = peerFirstSeenAtRef.current.get(vp.guestId) ?? joinedVoiceAtRef.current;
+              if (!entry) return now - firstSeen > 2500;
               const p2pLive =
                 entry.pc.connectionState === 'connected' ||
                 entry.pc.iceConnectionState === 'connected' ||
                 entry.pc.iceConnectionState === 'completed';
               if (p2pLive) return false;
-              return now - entry.createdAt > 2500;
+              return now - firstSeen > 2500;
             });
 
             if (!anyPeerNeedsRelay) {
@@ -877,13 +915,13 @@ export function useVoiceChat({
             pcmChunks = [];
             totalSamples = 0;
 
-            const { bytes, rms } = encodeFloatToUlaw(merged, ctx.sampleRate, 16000);
+            const { bytes, rms } = encodeFloatToUlaw(merged, ctx.sampleRate, relayTargetSr);
             if (rms > 0.0065) {
               lastLocalSpeechAtRef.current = now;
             }
             // Transmit only while speaking (plus 450ms natural hangover so words never clip!)
             if (now - lastLocalSpeechAtRef.current <= 450) {
-              sendVoiceAudio(ulawToBase64(bytes), 16000);
+              sendVoiceAudio(ulawToBase64(bytes), relayTargetSr);
             }
           };
 
@@ -905,15 +943,18 @@ export function useVoiceChat({
       setAudioBlocked(false);
       sendVoiceJoin(false);
     } catch (err: unknown) {
+      if (unmountedRef.current || myJoinSeq !== joinSeqRef.current) return;
       const msg =
         err instanceof Error && err.name === 'NotAllowedError'
           ? 'Microphone permission denied — allow mic access in your browser settings to join voice.'
           : 'Could not access your microphone. Check your audio input device.';
       setVoiceError(msg);
     } finally {
-      setJoining(false);
+      if (!unmountedRef.current) {
+        setJoining(false);
+      }
     }
-  }, [ensureAudioCtx, joining, sendVoiceAudio, sendVoiceJoin]);
+  }, [ensureAudioCtx, joining, leaveVoice, sendVoiceAudio, sendVoiceJoin]);
 
   const toggleMute = useCallback(() => {
     if (!inVoiceRef.current || !localStreamRef.current) return;

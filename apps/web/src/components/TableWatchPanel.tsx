@@ -67,14 +67,19 @@ export function TableWatchPanel({
 }: TableWatchPanelProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
-  const [pipSize, setPipSize] = useState<PipSize>('md');
+  const [pipSize, setPipSize] = useState<PipSize>(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 680 ? 'sm' : 'md',
+  );
   const [urlInput, setUrlInput] = useState('');
   const [muted, setMuted] = useState(false);
   const [needsVideoTap, setNeedsVideoTap] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number }>({ x: 18, y: 66 });
 
+  const pipRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const ytRef = useRef<HTMLIFrameElement | null>(null);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
     null,
   );
@@ -92,25 +97,70 @@ export function TableWatchPanel({
     }
   }, [watch.source, watch.url, watch.hostGuestId]);
 
-  // Attach WebRTC MediaStream to <video> with mobile autoplay fallback
+  // Bind WebRTC MediaStream to <video> ONLY when stream or host role changes (never on mute toggle!)
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
     if (activeStream) {
-      el.srcObject = activeStream;
-      el.muted = screenShare.isHostingScreen || muted;
+      if (el.srcObject !== activeStream) {
+        el.srcObject = activeStream;
+      }
+      el.muted = screenShare.isHostingScreen || mutedRef.current;
       setNeedsVideoTap(false);
-      void el.play().catch(() => {
+      void el.play().catch((err: unknown) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
         // Browsers often block unmuted autoplay for remote streams — fall back cleanly to muted + tap-to-unmute!
         el.muted = true;
         setMuted(true);
-        void el.play().catch(() => setNeedsVideoTap(true));
+        void el.play().catch((e2: unknown) => {
+          if (e2 instanceof Error && e2.name === 'AbortError') return;
+          setNeedsVideoTap(true);
+        });
       });
     } else {
       el.srcObject = null;
       setNeedsVideoTap(false);
     }
-  }, [activeStream, screenShare.isHostingScreen, muted]);
+  }, [activeStream, screenShare.isHostingScreen]);
+
+  // Separate effect for toggling local mute without reloading <video> or fighting AbortError!
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !activeStream) return;
+    el.muted = screenShare.isHostingScreen || muted;
+    if (el.paused) {
+      void el.play().catch((err: unknown) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        if (!el.muted) {
+          el.muted = true;
+          setMuted(true);
+        }
+      });
+    }
+  }, [muted, screenShare.isHostingScreen, activeStream]);
+
+  // Re-ensure video keeps playing smoothly if restored from minimized
+  useEffect(() => {
+    if (!minimized && activeStream && videoRef.current && videoRef.current.paused) {
+      void videoRef.current.play().catch(() => {});
+    }
+  }, [minimized, activeStream]);
+
+  // Clamp PiP position inside viewport on resize / size cycle
+  useEffect(() => {
+    const clampPos = () => {
+      const rect = pipRef.current?.getBoundingClientRect();
+      const w = rect?.width || 240;
+      const h = rect?.height || 160;
+      setPos((p) => ({
+        x: Math.max(8, Math.min(Math.max(8, window.innerWidth - w - 8), p.x)),
+        y: Math.max(54, Math.min(Math.max(54, window.innerHeight - h - 8), p.y)),
+      }));
+    };
+    clampPos();
+    window.addEventListener('resize', clampPos);
+    return () => window.removeEventListener('resize', clampPos);
+  }, [pipSize, active, minimized]);
 
   const ytVideoId = useMemo(
     () => (watch.source === 'youtube' ? extractYouTubeId(watch.url) : null),
@@ -143,13 +193,18 @@ export function TableWatchPanel({
     const sync = () => {
       const target = getLiveWatchPosSec(watch);
       if (target > 2) sendYtCmd('seekTo', [target, true]);
-      sendYtCmd(muted ? 'mute' : 'unMute');
+      sendYtCmd(mutedRef.current ? 'mute' : 'unMute');
       sendYtCmd(watch.isPlaying ? 'playVideo' : 'pauseVideo');
     };
     sync();
     const t = window.setTimeout(sync, 950);
     return () => window.clearTimeout(t);
-  }, [watch.source, ytVideoId, watch.isPlaying, watch.version, muted]);
+  }, [watch.source, ytVideoId, watch.isPlaying, watch.version]);
+
+  useEffect(() => {
+    if (watch.source !== 'youtube' || !ytVideoId) return;
+    sendYtCmd(muted ? 'mute' : 'unMute');
+  }, [watch.source, ytVideoId, muted]);
 
   const handleSubmitYoutube = (e: React.FormEvent) => {
     e.preventDefault();
@@ -172,8 +227,13 @@ export function TableWatchPanel({
 
   const handleDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current) return;
-    const nx = Math.max(8, Math.min(window.innerWidth - 240, dragRef.current.origX + (e.clientX - dragRef.current.startX)));
-    const ny = Math.max(54, Math.min(window.innerHeight - 160, dragRef.current.origY + (e.clientY - dragRef.current.startY)));
+    const rect = pipRef.current?.getBoundingClientRect();
+    const w = rect?.width || 240;
+    const h = rect?.height || 160;
+    const maxX = Math.max(8, window.innerWidth - w - 8);
+    const maxY = Math.max(54, window.innerHeight - h - 8);
+    const nx = Math.max(8, Math.min(maxX, dragRef.current.origX + (e.clientX - dragRef.current.startX)));
+    const ny = Math.max(54, Math.min(maxY, dragRef.current.origY + (e.clientY - dragRef.current.startY)));
     setPos({ x: nx, y: ny });
   };
 
@@ -333,13 +393,15 @@ export function TableWatchPanel({
         </div>
       )}
 
-      {/* Draggable Floating PiP Watch Together Theater */}
-      {active && !minimized && (
+      {/* Draggable Floating PiP Watch Together Theater — stay mounted in DOM while minimized so <video> / YouTube NEVER lose stream or restart! */}
+      {active && (
         <div
-          className={`mj-watch-pip mj-watch-pip--${pipSize}`}
+          ref={pipRef}
+          className={`mj-watch-pip mj-watch-pip--${pipSize} ${minimized ? 'is-hidden-keep-audio' : ''}`}
           style={{ left: pos.x, top: pos.y }}
           role="region"
           aria-label="Watch Together Theater"
+          aria-hidden={minimized}
         >
           <div
             className="mj-watch-pip__bar"
@@ -417,11 +479,21 @@ export function TableWatchPanel({
                 type="button"
                 className="mj-pip-btn is-close"
                 onClick={() => {
-                  if (screenShare.isHostingScreen) screenShare.stopScreenShare();
-                  else onControlWatch('stop');
+                  if (screenShare.isHostingScreen) {
+                    screenShare.stopScreenShare();
+                  } else {
+                    // Viewers closing their PiP hide it locally instead of nuking the stream for everyone!
+                    setMinimized(true);
+                  }
                 }}
-                title="Close Watch Together for everyone"
-                aria-label="Stop Watch Together"
+                title={
+                  screenShare.isHostingScreen
+                    ? 'Stop Screen Share for everyone'
+                    : 'Hide Theater (open Watch menu to End for Table)'
+                }
+                aria-label={
+                  screenShare.isHostingScreen ? 'Stop Screen Share' : 'Hide Watch Together window'
+                }
               >
                 <X size={12} />
               </button>

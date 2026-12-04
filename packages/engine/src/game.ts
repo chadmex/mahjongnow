@@ -42,6 +42,7 @@ export interface CreateHandOptions {
   handNumber?: number;
   prevalentWind?: WindCode;
   carryoverRiichiSticks?: number;
+  honbaCount?: number;
   rng?: () => number;
   customWall?: TileInstance[];
   now?: number;
@@ -69,6 +70,7 @@ function makePlayerState(
     melds: [],
     discards: [],
     isRiichi: false,
+    isDoubleRiichi: false,
     riichiTurn: null,
     ippatsuEligible: false,
     tempFuriten: false,
@@ -115,6 +117,7 @@ export function createInitialHand(options: CreateHandOptions = {}): HandState {
   const handNumber = options.handNumber ?? 1;
   const prevalentWind = options.prevalentWind ?? 'E';
   const riichiSticksOnTable = rulesetId === 'riichi' ? (options.carryoverRiichiSticks ?? 0) : 0;
+  const honbaCount = rulesetId === 'riichi' ? (options.honbaCount ?? 0) : 0;
 
   const history = addHistory(
     [],
@@ -141,6 +144,7 @@ export function createInitialHand(options: CreateHandOptions = {}): HandState {
     doraIndicators,
     uraDoraIndicators,
     riichiSticksOnTable,
+    honbaCount,
     hadAnyCall: false,
     drawCountBySeat: { 0: 1, 1: 0, 2: 0, 3: 0 },
     players,
@@ -216,6 +220,7 @@ function buildEvalInput(
   winningTileInConcealed: boolean,
 ) {
   const player = state.players[seat];
+  const isRepl = winMethod === 'tsumo' && state.lastDrawWasReplacement;
   return {
     rulesetId: state.rulesetId,
     concealed: player.concealed,
@@ -225,11 +230,15 @@ function buildEvalInput(
     seatWind: SEAT_WINDS[seat],
     prevalentWind: state.prevalentWind,
     winMethod,
-    isReplacementDraw: winMethod === 'tsumo' && state.lastDrawWasReplacement,
-    isLastTile: state.wall.length === 0,
+    isReplacementDraw: isRepl,
+    isLastTile: state.wall.length === 0 && !isRepl,
     isRiichi: player.isRiichi,
-    isDoubleRiichi: player.isRiichi && player.riichiTurn === 1 && !state.hadAnyCall,
+    isDoubleRiichi: Boolean(player.isDoubleRiichi),
     isIppatsu: player.isRiichi && player.ippatsuEligible,
+    isFirstUninterruptedDraw:
+      !state.hadAnyCall &&
+      (state.drawCountBySeat[seat] ?? 0) === 1 &&
+      player.discards.length === 0,
     doraIndicators: state.doraIndicators.map((d) => d.kind),
     uraDoraIndicators: state.uraDoraIndicators.map((d) => d.kind),
   };
@@ -265,8 +274,8 @@ export function getLegalClaimActionsForSeat(
     }
   }
 
-  // Players in Riichi cannot call Exposed Kong, Pong, or Chow!
-  if (claimKind === 'discard' && !player.isRiichi) {
+  // Players in Riichi cannot call Exposed Kong, Pong, or Chow — and no Pon/Chi on final live tile!
+  if (claimKind === 'discard' && !player.isRiichi && state.wall.length > 0) {
     const matching = player.concealed.filter((t) => t.kind === tile.kind);
     const totalKongs = ([0, 1, 2, 3] as SeatIndex[]).reduce<number>(
       (sum, s) =>
@@ -618,14 +627,17 @@ function applyRiichiDepositDeltas(
 function finishAsDraw(state: HandState, now: number): HandState {
   let scoreDeltas: Record<SeatIndex, number> = { 0: 0, 1: 0, 2: 0, 3: 0 };
   let tenpaiSeats: SeatIndex[] | undefined;
+  let tenpaiHands: Partial<Record<SeatIndex, TileKind[]>> | undefined;
   let summary = 'Exhaustive Draw — no tiles remain in the wall.';
 
   if (state.rulesetId === 'riichi') {
     tenpaiSeats = [];
+    tenpaiHands = {};
     for (const s of [0, 1, 2, 3] as SeatIndex[]) {
       const p = state.players[s];
       if (getWaitingTiles(p.concealed, p.melds.length, 'riichi').length > 0) {
         tenpaiSeats.push(s);
+        tenpaiHands[s] = p.concealed.map((t) => t.kind);
       }
     }
     const n = tenpaiSeats.length;
@@ -664,6 +676,7 @@ function finishAsDraw(state: HandState, now: number): HandState {
       type: 'draw',
       reason: 'wall_exhausted',
       tenpaiSeats,
+      tenpaiHands,
       scoreDeltas,
       summary,
     },
@@ -740,13 +753,38 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
   // Everyone passed
   if (activeChoices.length === 0) {
     if (pc.kind === 'robbing_kong') {
-      return drawNextTurnTile({ ...stateAfterPassCheck, pendingClaim: null }, pc.fromSeat, true, now);
+      // Added Kan survived Robbing-the-Kong -> NOW reveal Kan Dora & draw replacement tile!
+      const { doraIndicators, uraDoraIndicators } = revealNextKanDora(stateAfterPassCheck);
+      return drawNextTurnTile(
+        { ...stateAfterPassCheck, doraIndicators, uraDoraIndicators, pendingClaim: null },
+        pc.fromSeat,
+        true,
+        now,
+      );
     }
-    if (stateAfterPassCheck.wall.length === 0) {
-      return finishAsDraw({ ...stateAfterPassCheck, pendingClaim: null }, now);
+
+    // If this discard was a pending Riichi declaration that passed without Ron, commit the 1,000-pt Riichi stick!
+    let settled = stateAfterPassCheck;
+    if (pc.isRiichiDeclaration) {
+      const committedPlayers = clonePlayers(settled.players);
+      const decl = committedPlayers[pc.fromSeat];
+      decl.isRiichi = true;
+      decl.riichiTurn = settled.drawCountBySeat[pc.fromSeat] ?? 1;
+      decl.isDoubleRiichi = !settled.hadAnyCall && decl.riichiTurn === 1;
+      decl.ippatsuEligible = true;
+      decl.tempFuriten = false;
+      settled = {
+        ...settled,
+        players: committedPlayers,
+        riichiSticksOnTable: settled.riichiSticksOnTable + 1,
+      };
+    }
+
+    if (settled.wall.length === 0) {
+      return finishAsDraw({ ...settled, pendingClaim: null }, now);
     }
     return drawNextTurnTile(
-      { ...stateAfterPassCheck, pendingClaim: null },
+      { ...settled, pendingClaim: null },
       nextSeat(pc.fromSeat),
       false,
       now,
@@ -783,6 +821,7 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
         totalFan: evaluated.totalFan,
         dealerSeat: state.dealerSeat,
         riichiSticksOnTable: state.riichiSticksOnTable,
+        honbaCount: state.honbaCount,
       },
     );
     const scoreDeltas = applyRiichiDepositDeltas(stateAfterPassCheck, rawDeltas);
@@ -797,6 +836,7 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
       {
         turnNumber: state.turnNumber,
         seat: winner.seat,
+        fromSeat: pc.fromSeat,
         kind: 'win',
         text: summary,
         tileKind: pc.tile.kind,
@@ -844,6 +884,16 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
 
   // Mark discard as claimed in discarder's discard river + cancel Ippatsu for all seats
   const players = clonePlayers(stateAfterPassCheck.players);
+  let committedRiichiSticks = stateAfterPassCheck.riichiSticksOnTable;
+  if (pc.isRiichiDeclaration) {
+    // Discard was claimed by Pon/Chi/Kan (not Ron) -> Riichi declaration still succeeds, but Ippatsu is broken below!
+    const decl = players[pc.fromSeat];
+    decl.isRiichi = true;
+    decl.riichiTurn = stateAfterPassCheck.drawCountBySeat[pc.fromSeat] ?? 1;
+    decl.isDoubleRiichi = !stateAfterPassCheck.hadAnyCall && decl.riichiTurn === 1;
+    decl.tempFuriten = false;
+    committedRiichiSticks += 1;
+  }
   clearAllIppatsu(players);
   const discarderDiscards = players[pc.fromSeat].discards;
   const lastDisc = discarderDiscards[discarderDiscards.length - 1];
@@ -855,6 +905,8 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
   }
 
   const claimer = players[winner.seat];
+  // Temporary furiten clears upon making a call
+  claimer.tempFuriten = false;
 
   // 2. Exposed Kong
   if (winner.action.type === 'kong_exposed') {
@@ -876,6 +928,7 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
       {
         turnNumber: state.turnNumber + 1,
         seat: winner.seat,
+        fromSeat: pc.fromSeat,
         kind: 'kong',
         text: `${seatLabel} claimed ${state.rulesetId === 'riichi' ? 'Kan' : 'Kong'} on ${formatTileName(pc.tile.kind)}.`,
         tileKind: pc.tile.kind,
@@ -888,6 +941,7 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
       activeSeat: winner.seat,
       turnNumber: state.turnNumber + 1,
       hadAnyCall: true,
+      riichiSticksOnTable: committedRiichiSticks,
       doraIndicators,
       uraDoraIndicators,
       players,
@@ -918,6 +972,7 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
       {
         turnNumber: state.turnNumber + 1,
         seat: winner.seat,
+        fromSeat: pc.fromSeat,
         kind: 'pong',
         text: `${seatLabel} claimed ${state.rulesetId === 'riichi' ? 'Pon' : 'Pong'} on ${formatTileName(pc.tile.kind)}.`,
         tileKind: pc.tile.kind,
@@ -931,6 +986,7 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
       activeSeat: winner.seat,
       turnNumber: state.turnNumber + 1,
       hadAnyCall: true,
+      riichiSticksOnTable: committedRiichiSticks,
       players,
       pendingClaim: null,
       lastDrawWasReplacement: false,
@@ -960,6 +1016,7 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
       {
         turnNumber: state.turnNumber + 1,
         seat: winner.seat,
+        fromSeat: pc.fromSeat,
         kind: 'chow',
         text: `${seatLabel} claimed ${state.rulesetId === 'riichi' ? 'Chi' : 'Chow'} (${meldTiles.map((t) => t.kind).join(' ')}).`,
         tileKind: pc.tile.kind,
@@ -973,6 +1030,7 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
       activeSeat: winner.seat,
       turnNumber: state.turnNumber + 1,
       hadAnyCall: true,
+      riichiSticksOnTable: committedRiichiSticks,
       players,
       pendingClaim: null,
       lastDrawWasReplacement: false,
@@ -1040,6 +1098,7 @@ export function applyAction(
         totalFan: evaluated.totalFan,
         dealerSeat: state.dealerSeat,
         riichiSticksOnTable: state.riichiSticksOnTable,
+        honbaCount: state.honbaCount,
       });
       const scoreDeltas = applyRiichiDepositDeltas(state, rawDeltas);
       const summary = `${seatLabel} won by Self-Draw on ${formatTileName(winningTile.kind)} (${evaluated.cappedFan} ${evaluated.unitLabel}).`;
@@ -1147,7 +1206,6 @@ export function applyAction(
         tiles: sortTiles([...existingPong.tiles, tile]),
       };
 
-      const { doraIndicators, uraDoraIndicators } = revealNextKanDora(state);
       const history = addHistory(
         state.history,
         {
@@ -1160,11 +1218,10 @@ export function applyAction(
         now,
       );
 
+      // Do NOT reveal Kan Dora before checking Robbing-the-Kong (Chankan)!
       const intermediate: HandState = {
         ...state,
         hadAnyCall: true,
-        doraIndicators,
-        uraDoraIndicators,
         players,
         history,
         version: state.version + 1,
@@ -1195,7 +1252,13 @@ export function applyAction(
         };
       }
 
-      return drawNextTurnTile(intermediate, seat, true, now);
+      const { doraIndicators, uraDoraIndicators } = revealNextKanDora(intermediate);
+      return drawNextTurnTile(
+        { ...intermediate, doraIndicators, uraDoraIndicators },
+        seat,
+        true,
+        now,
+      );
     }
 
     // 4. Discard OR Riichi Declaration Discard
@@ -1205,12 +1268,7 @@ export function applyAction(
       player.concealed = sortTiles(player.concealed.filter((t) => t.id !== action.tileId));
       player.drawnTileId = null;
 
-      if (isRiichiDecl) {
-        player.isRiichi = true;
-        player.riichiTurn = state.drawCountBySeat[seat] ?? 1;
-        player.ippatsuEligible = true;
-        player.tempFuriten = false;
-      } else if (player.isRiichi) {
+      if (!isRiichiDecl && player.isRiichi) {
         // Player discarded without winning after their Riichi draw -> Ippatsu window expires
         player.ippatsuEligible = false;
       }
@@ -1221,10 +1279,6 @@ export function applyAction(
         claimedBy: null,
         isRiichiDeclaration: isRiichiDecl || undefined,
       });
-
-      const riichiSticksOnTable = isRiichiDecl
-        ? state.riichiSticksOnTable + 1
-        : state.riichiSticksOnTable;
 
       const history = addHistory(
         state.history,
@@ -1240,9 +1294,9 @@ export function applyAction(
         now,
       );
 
-      const postDiscard: HandState = {
+      // Keep Riichi stick pending until claim window clears without Ron (so Ron voids the 1,000-pt bet!)
+      const preClaimState: HandState = {
         ...state,
-        riichiSticksOnTable,
         players,
         lastDiscard: { seat, tile, turnNumber: state.turnNumber },
         lastDrawWasReplacement: false,
@@ -1253,7 +1307,7 @@ export function applyAction(
       const eligibleSeats: SeatIndex[] = [];
       for (const other of [0, 1, 2, 3] as SeatIndex[]) {
         if (other === seat) continue;
-        const opts = getLegalClaimActionsForSeat(postDiscard, other, tile, seat, 'discard');
+        const opts = getLegalClaimActionsForSeat(preClaimState, other, tile, seat, 'discard');
         if (opts.length > 0) {
           eligibleSeats.push(other);
         }
@@ -1261,17 +1315,35 @@ export function applyAction(
 
       if (eligibleSeats.length > 0) {
         return {
-          ...postDiscard,
+          ...preClaimState,
           phase: 'claim',
           pendingClaim: {
             kind: 'discard',
             tile,
             fromSeat: seat,
+            isRiichiDeclaration: isRiichiDecl || undefined,
             eligibleSeats,
             responses: {},
             openedAt: now,
             deadlineAt: now + CLAIM_WINDOW_MS,
           },
+        };
+      }
+
+      // No claims -> commit Riichi status & 1,000-pt stick immediately!
+      let postDiscard = preClaimState;
+      if (isRiichiDecl) {
+        const committedPlayers = clonePlayers(postDiscard.players);
+        const decl = committedPlayers[seat];
+        decl.isRiichi = true;
+        decl.riichiTurn = state.drawCountBySeat[seat] ?? 1;
+        decl.isDoubleRiichi = !state.hadAnyCall && decl.riichiTurn === 1;
+        decl.ippatsuEligible = true;
+        decl.tempFuriten = false;
+        postDiscard = {
+          ...postDiscard,
+          players: committedPlayers,
+          riichiSticksOnTable: state.riichiSticksOnTable + 1,
         };
       }
 
@@ -1353,6 +1425,7 @@ export function projectClientHandState(
     wallInitialCount: state.wallInitialCount,
     doraIndicators: state.doraIndicators.map((d) => d.kind),
     riichiSticksOnTable: state.riichiSticksOnTable,
+    honbaCount: state.honbaCount,
     players,
     pendingClaim,
     lastDiscard: state.lastDiscard,

@@ -12,8 +12,10 @@ import {
 } from '@mahjongnow/engine';
 import type {
   AmbientPresetId,
+  ChaosSeatStats,
   ChatMessage,
   ClientRoomState,
+  HandLedgerEntry,
   HandState,
   MusicSource,
   PlayerAction,
@@ -26,11 +28,19 @@ import type {
   SeatParticipant,
   TileKind,
   VoiceParticipant,
+  VrAvatarStyle,
   WindCode,
 } from '@mahjongnow/engine';
+import { generateDefaultAvatarStyle } from './sessions.js';
 import type { GuestSession } from './sessions.js';
 
 const BOT_NAMES = ['Bot Mei', 'Bot Kenji', 'Bot Siu', 'Bot Lin'];
+const BOT_AVATARS: VrAvatarStyle[] = [
+  { hat: 'propeller', face: 'shades', shirtHex: '#e04538' },
+  { hat: 'straw', face: 'stache', shirtHex: '#1a996e' },
+  { hat: 'cone', face: 'googly', shirtHex: '#7a4be0' },
+  { hat: 'frog', face: 'clown', shirtHex: '#d97706' },
+];
 
 interface SeatSlot {
   seat: SeatIndex;
@@ -39,6 +49,7 @@ interface SeatSlot {
   name: string;
   isHost: boolean;
   score: number;
+  avatarStyle?: VrAvatarStyle;
 }
 
 const AMBIENT_TITLES: Record<AmbientPresetId, string> = {
@@ -168,11 +179,17 @@ function parseMusicUrl(rawUrl: string): { source: MusicSource; url: string; fall
     const parts = parsed.pathname.split('/').filter(Boolean);
     const titlePart = parts
       .slice(0, 2)
-      .map((seg) =>
-        decodeURIComponent(seg)
+      .map((seg) => {
+        let decoded = seg;
+        try {
+          decoded = decodeURIComponent(seg);
+        } catch {
+          // ignore malformed percent-encoding
+        }
+        return decoded
           .replace(/[-_]+/g, ' ')
-          .replace(/\b\w/g, (c) => c.toUpperCase()),
-      )
+          .replace(/\b\w/g, (c) => c.toUpperCase());
+      })
       .join(' — ');
     return {
       source: 'soundcloud',
@@ -198,6 +215,14 @@ interface VoicePeerSlot {
   muted: boolean;
 }
 
+interface ChaosTracker {
+  hitsDealt: number;
+  hitsTaken: number;
+  parries: number;
+  tableFlips: number;
+  maxCombo: number;
+}
+
 interface RoomRecord {
   code: string;
   mode: RoomMode;
@@ -207,8 +232,13 @@ interface RoomRecord {
   seats: Record<SeatIndex, SeatSlot>;
   hand: HandState | null;
   handCount: number;
+  dealerRotations: number;
   prevalentWindIndex: number;
   carryoverRiichiSticks: number;
+  honbaCount: number;
+  matchComplete: boolean;
+  handLedger: HandLedgerEntry[];
+  chaosStatsByKey: Map<string, ChaosTracker>;
   music: RoomMusicState;
   watch: RoomWatchState;
   voicePeers: Map<string, VoicePeerSlot>;
@@ -218,9 +248,10 @@ interface RoomRecord {
   appliedActionIds: Set<string>;
   /** Connected websockets keyed by socket, storing viewer guestId */
   sockets: Map<WebSocket, string>;
-  /** Active timers for bot pacing and claim expiration */
+  /** Active timers for bot pacing, claim expiration, and host disconnect grace periods */
   botTimer: ReturnType<typeof setTimeout> | null;
   claimTimer: ReturnType<typeof setTimeout> | null;
+  disconnectGraceTimers: Map<string, ReturnType<typeof setTimeout>>;
   createdAt: number;
   updatedAt: number;
 }
@@ -235,7 +266,25 @@ export interface RoomActionResult {
 export interface RoomManagerOptions {
   botDelayMs?: number;
   claimTimeoutMs?: number;
+  lookupGuestName?: (guestId: string) => string | null;
 }
+
+export type ServerChaosKind =
+  | 'slap'
+  | 'tile_bonk'
+  | 'slipper'
+  | 'pie'
+  | 'tomato'
+  | 'coffee'
+  | 'boba'
+  | 'duck'
+  | 'plunger'
+  | 'cash'
+  | 'chicken'
+  | 'parry'
+  | 'table_slam'
+  | 'table_flip'
+  | 'stinger';
 
 function generateRoomCode(): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -250,10 +299,18 @@ export class RoomManager {
   private readonly rooms = new Map<string, RoomRecord>();
   private readonly botDelayMs: number;
   private readonly claimTimeoutMs: number | undefined;
+  private readonly lookupGuestName: ((guestId: string) => string | null) | undefined;
+  private readonly gcTimer: ReturnType<typeof setInterval>;
 
   constructor(options: RoomManagerOptions = {}) {
     this.botDelayMs = options.botDelayMs ?? 450;
     this.claimTimeoutMs = options.claimTimeoutMs;
+    this.lookupGuestName = options.lookupGuestName;
+    // Periodically evict idle rooms (2h TTL) so Render memory stays bounded!
+    this.gcTimer = setInterval(() => {
+      this.pruneIdleRooms(2 * 60 * 60 * 1000);
+    }, 10 * 60 * 1000);
+    this.gcTimer.unref?.();
   }
 
   private clearTimers(room: RoomRecord): void {
@@ -267,9 +324,27 @@ export class RoomManager {
     }
   }
 
+  pruneIdleRooms(maxIdleMs: number): number {
+    const cutoff = Date.now() - maxIdleMs;
+    let removed = 0;
+    for (const [code, room] of this.rooms.entries()) {
+      if (room.sockets.size === 0 && room.updatedAt < cutoff) {
+        this.clearTimers(room);
+        for (const t of room.disconnectGraceTimers.values()) clearTimeout(t);
+        room.disconnectGraceTimers.clear();
+        this.rooms.delete(code);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
   dispose(): void {
+    clearInterval(this.gcTimer);
     for (const room of this.rooms.values()) {
       this.clearTimers(room);
+      for (const t of room.disconnectGraceTimers.values()) clearTimeout(t);
+      room.disconnectGraceTimers.clear();
       for (const ws of room.sockets.keys()) {
         try {
           ws.close();
@@ -298,6 +373,7 @@ export class RoomManager {
         name: host.name,
         isHost: true,
         score: startingScore,
+        avatarStyle: host.avatarStyle ?? generateDefaultAvatarStyle(0),
       },
       1: {
         seat: 1,
@@ -306,6 +382,7 @@ export class RoomManager {
         name: mode === 'solo' ? BOT_NAMES[0]! : 'Open Seat',
         isHost: false,
         score: startingScore,
+        avatarStyle: mode === 'solo' ? BOT_AVATARS[0] : undefined,
       },
       2: {
         seat: 2,
@@ -314,6 +391,7 @@ export class RoomManager {
         name: mode === 'solo' ? BOT_NAMES[1]! : 'Open Seat',
         isHost: false,
         score: startingScore,
+        avatarStyle: mode === 'solo' ? BOT_AVATARS[1] : undefined,
       },
       3: {
         seat: 3,
@@ -322,6 +400,7 @@ export class RoomManager {
         name: mode === 'solo' ? BOT_NAMES[2]! : 'Open Seat',
         isHost: false,
         score: startingScore,
+        avatarStyle: mode === 'solo' ? BOT_AVATARS[2] : undefined,
       },
     };
 
@@ -334,8 +413,13 @@ export class RoomManager {
       seats,
       hand: null,
       handCount: 0,
+      dealerRotations: 0,
       prevalentWindIndex: 0,
       carryoverRiichiSticks: 0,
+      honbaCount: 0,
+      matchComplete: false,
+      handLedger: [],
+      chaosStatsByKey: new Map(),
       music: createDefaultRoomMusicState(now),
       watch: createEmptyWatchState(),
       voicePeers: new Map(),
@@ -345,6 +429,7 @@ export class RoomManager {
       sockets: new Map(),
       botTimer: null,
       claimTimer: null,
+      disconnectGraceTimers: new Map(),
       createdAt: now,
       updatedAt: now,
     };
@@ -397,9 +482,20 @@ export class RoomManager {
     let changed = false;
     for (const seat of [0, 1, 2, 3] as SeatIndex[]) {
       const slot = room.seats[seat];
-      if (slot.kind === 'human' && slot.guestId === guest.guestId && slot.name !== guest.name) {
-        slot.name = guest.name;
-        changed = true;
+      if (slot.kind === 'human' && slot.guestId === guest.guestId) {
+        if (slot.name !== guest.name) {
+          slot.name = guest.name;
+          changed = true;
+        }
+        if (
+          guest.avatarStyle &&
+          (slot.avatarStyle?.hat !== guest.avatarStyle.hat ||
+            slot.avatarStyle?.face !== guest.avatarStyle.face ||
+            slot.avatarStyle?.shirtHex !== guest.avatarStyle.shirtHex)
+        ) {
+          slot.avatarStyle = { ...guest.avatarStyle };
+          changed = true;
+        }
       }
     }
     const voicePeer = room.voicePeers.get(guest.guestId);
@@ -408,6 +504,25 @@ export class RoomManager {
       changed = true;
     }
     return changed;
+  }
+
+  /** Strictly require the caller to hold a seat in this room before mutating media, voice, chat, or chaos */
+  private isRoomParticipant(room: RoomRecord, guestId: string): boolean {
+    return this.findSeatForGuest(room, guestId) !== null;
+  }
+
+  private getSlotChaosKey(slot: SeatSlot): string {
+    return slot.guestId ?? `bot:${slot.name}`;
+  }
+
+  private ensureChaosTracker(room: RoomRecord, slot: SeatSlot): ChaosTracker {
+    const key = this.getSlotChaosKey(slot);
+    let tracker = room.chaosStatsByKey.get(key);
+    if (!tracker) {
+      tracker = { hitsDealt: 0, hitsTaken: 0, parries: 0, tableFlips: 0, maxCombo: 0 };
+      room.chaosStatsByKey.set(key, tracker);
+    }
+    return tracker;
   }
 
   private findSeatForGuest(room: RoomRecord, guestId: string): SeatIndex | null {
@@ -482,6 +597,7 @@ export class RoomManager {
       name: guest.name,
       isHost: false,
       score: getRulesetMeta(room.rulesetId).startingScore,
+      avatarStyle: guest.avatarStyle ?? generateDefaultAvatarStyle(targetSeat),
     };
     room.updatedAt = Date.now();
 
@@ -513,6 +629,7 @@ export class RoomManager {
           name: BOT_NAMES[botIdx % BOT_NAMES.length]!,
           isHost: false,
           score: startingScore,
+          avatarStyle: BOT_AVATARS[botIdx % BOT_AVATARS.length],
         };
         botIdx += 1;
       }
@@ -535,9 +652,43 @@ export class RoomManager {
       return { ok: false, error: 'The current hand is still in progress.' };
     }
 
-    // Rotate seats counter-clockwise unless East (seat 0) won
-    const eastRetains =
-      room.hand?.result?.type === 'win' && room.hand.result.winner === 0;
+    // If ORAMA 8-hand match completed, reset scores & ledger cleanly for a fresh match!
+    if (room.matchComplete) {
+      const startingScore = getRulesetMeta(room.rulesetId).startingScore;
+      for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+        room.seats[s].score = startingScore;
+      }
+      room.handCount = 0;
+      room.dealerRotations = 0;
+      room.prevalentWindIndex = 0;
+      room.carryoverRiichiSticks = 0;
+      room.honbaCount = 0;
+      room.matchComplete = false;
+      room.handLedger = [];
+      room.chaosStatsByKey.clear();
+      this.dealNewHand(room);
+      this.broadcastRoom(room);
+      return { ok: true, state: this.projectRoomForGuest(room, requester) };
+    }
+
+    // Authentic ruleset-specific dealer retention, Honba repeats & true wind rotation!
+    const res = room.hand?.result;
+    let eastRetains = false;
+    if (room.hand && res) {
+      if (room.rulesetId === 'riichi') {
+        const eastWon = res.type === 'win' && res.winner === 0;
+        const eastTenpaiDraw = res.type === 'draw' && Boolean(res.tenpaiSeats?.includes(0));
+        eastRetains = eastWon || eastTenpaiDraw;
+        room.honbaCount = eastRetains || res.type === 'draw' ? room.honbaCount + 1 : 0;
+      } else if (room.rulesetId === 'mcr' || room.rulesetId === 'orama-18') {
+        // MCR & ORAMA rotate dealer every hand cleanly
+        eastRetains = false;
+      } else {
+        // HK Classic & HK New 18: dealer retains on East win
+        eastRetains = res.type === 'win' && res.winner === 0;
+      }
+    }
+
     if (room.hand && !eastRetains) {
       const prev = room.seats;
       const rotated: Record<SeatIndex, SeatSlot> = {
@@ -547,9 +698,8 @@ export class RoomManager {
         3: { ...prev[0], seat: 3 },
       };
       room.seats = rotated;
-      if (room.handCount % 4 === 0) {
-        room.prevalentWindIndex = (room.prevalentWindIndex + 1) % 4;
-      }
+      room.dealerRotations += 1;
+      room.prevalentWindIndex = Math.floor(room.dealerRotations / 4) % 4;
     }
 
     this.dealNewHand(room);
@@ -566,6 +716,7 @@ export class RoomManager {
       handNumber: room.handCount,
       prevalentWind,
       carryoverRiichiSticks: room.carryoverRiichiSticks,
+      honbaCount: room.honbaCount,
       now: Date.now(),
     });
     room.status = 'playing';
@@ -640,6 +791,37 @@ export class RoomManager {
         if (room.rulesetId === 'riichi') {
           room.carryoverRiichiSticks =
             nextHand.result.type === 'draw' ? nextHand.riichiSticksOnTable : 0;
+        }
+
+        // Record entry into the session Score Ledger
+        const res = nextHand.result;
+        const ledgerEntry: HandLedgerEntry = {
+          handNumber: nextHand.handNumber,
+          prevalentWind: nextHand.prevalentWind,
+          outcome: res.type,
+          winnerName: res.type === 'win' ? room.seats[res.winner].name : null,
+          loserName:
+            res.type === 'win' && res.fromSeat !== null ? room.seats[res.fromSeat].name : null,
+          method: res.type === 'win' ? res.winMethod : 'draw',
+          scoreLabel:
+            res.type === 'win'
+              ? `${res.cappedFan} ${res.unitLabel}${res.tierLabel ? ` · ${res.tierLabel}` : ''}`
+              : 'Draw',
+          deltas: ([0, 1, 2, 3] as SeatIndex[]).map((s) => ({
+            name: room.seats[s].name,
+            delta: res.scoreDeltas[s],
+            total: room.seats[s].score,
+          })),
+        };
+        room.handLedger =
+          room.handLedger.length >= 40
+            ? [...room.handLedger.slice(room.handLedger.length - 39), ledgerEntry]
+            : [...room.handLedger, ledgerEntry];
+
+        // Enforce target match length (e.g. Indonesia ORAMA 18 = 8 hands!)
+        const targetHands = getRulesetMeta(room.rulesetId).roundTargetHands;
+        if (targetHands !== null && room.handCount >= targetHands) {
+          room.matchComplete = true;
         }
       }
     } else {
@@ -728,6 +910,12 @@ export class RoomManager {
   attachSocket(code: string, ws: WebSocket, guest: GuestSession): boolean {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return false;
+    // Cancel any pending host disconnect grace timer if this guest reconnected within 7s!
+    const grace = room.disconnectGraceTimers.get(guest.guestId);
+    if (grace) {
+      clearTimeout(grace);
+      room.disconnectGraceTimers.delete(guest.guestId);
+    }
     this.syncGuestNameInRoom(room, guest);
     room.sockets.set(ws, guest.guestId);
     // Send personalized snapshot to this client and update presence for others
@@ -740,22 +928,34 @@ export class RoomManager {
     if (!room) return;
     const guestId = room.sockets.get(ws);
     if (room.sockets.delete(ws)) {
-      // If this guest has no other sockets in the room, cleanly remove them from voice chat & tab DJ
       if (guestId && !this.isGuestConnected(room, guestId)) {
+        // Voice leaves promptly so peer UI updates cleanly
         if (room.voicePeers.delete(guestId)) {
           this.broadcastJson(room, { type: 'voice_peer_left', guestId });
         }
-        if (room.music.source === 'tab_stream' && room.music.djGuestId === guestId) {
-          room.music = {
-            ...createEmptyMusicState(),
-            version: room.music.version + 1,
-          };
-        }
-        if (room.watch.source === 'screen_share' && room.watch.hostGuestId === guestId) {
-          room.watch = {
-            ...createEmptyWatchState(),
-            version: room.watch.version + 1,
-          };
+        // Give active Screen Share / Tab DJ hosts a 7s grace window to survive momentary 4G blips!
+        const hostsMedia =
+          (room.music.source === 'tab_stream' && room.music.djGuestId === guestId) ||
+          (room.watch.source === 'screen_share' && room.watch.hostGuestId === guestId);
+        if (hostsMedia) {
+          const existingGrace = room.disconnectGraceTimers.get(guestId);
+          if (existingGrace) clearTimeout(existingGrace);
+          const timer = setTimeout(() => {
+            room.disconnectGraceTimers.delete(guestId);
+            const cur = this.rooms.get(room.code);
+            if (!cur || this.isGuestConnected(cur, guestId)) return;
+            let cleared = false;
+            if (cur.music.source === 'tab_stream' && cur.music.djGuestId === guestId) {
+              cur.music = { ...createEmptyMusicState(), version: cur.music.version + 1 };
+              cleared = true;
+            }
+            if (cur.watch.source === 'screen_share' && cur.watch.hostGuestId === guestId) {
+              cur.watch = { ...createEmptyWatchState(), version: cur.watch.version + 1 };
+              cleared = true;
+            }
+            if (cleared) this.broadcastRoom(cur);
+          }, 7000);
+          room.disconnectGraceTimers.set(guestId, timer);
         }
       }
       this.broadcastRoom(room);
@@ -775,6 +975,9 @@ export class RoomManager {
   ): { ok: boolean; error?: string; state?: ClientRoomState } {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return { ok: false, error: 'Table not found.' };
+    if (!this.isRoomParticipant(room, actor.guestId)) {
+      return { ok: false, error: 'Only seated players can change table music.' };
+    }
 
     const now = Date.now();
 
@@ -847,6 +1050,9 @@ export class RoomManager {
   ): { ok: boolean; error?: string; state?: ClientRoomState } {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return { ok: false, error: 'Table not found.' };
+    if (!this.isRoomParticipant(room, actor.guestId)) {
+      return { ok: false, error: 'Only seated players can control table music.' };
+    }
 
     const now = Date.now();
     const cur = room.music;
@@ -897,7 +1103,7 @@ export class RoomManager {
 
   joinVoice(code: string, guest: GuestSession, muted = false): boolean {
     const room = this.rooms.get(code.toUpperCase());
-    if (!room) return false;
+    if (!room || !this.isRoomParticipant(room, guest.guestId)) return false;
     room.voicePeers.set(guest.guestId, {
       guestId: guest.guestId,
       name: guest.name,
@@ -1004,7 +1210,11 @@ export class RoomManager {
     signal: unknown,
   ): boolean {
     const room = this.rooms.get(code.toUpperCase());
-    if (!room) return false;
+    if (!room || !this.isRoomParticipant(room, fromGuest.guestId)) return false;
+    const sigKind = (signal as { kind?: string } | null)?.kind;
+    if (sigKind === 'offer' && room.music.djGuestId !== fromGuest.guestId) {
+      return false;
+    }
     const payload = JSON.stringify({
       type: 'music_signal',
       fromGuestId: fromGuest.guestId,
@@ -1041,6 +1251,9 @@ export class RoomManager {
   ): { ok: boolean; error?: string; state?: ClientRoomState } {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return { ok: false, error: 'Table not found.' };
+    if (!this.isRoomParticipant(room, actor.guestId)) {
+      return { ok: false, error: 'Only seated players can start Watch Together.' };
+    }
 
     const now = Date.now();
     if (input.source === 'screen_share') {
@@ -1095,6 +1308,9 @@ export class RoomManager {
   ): { ok: boolean; error?: string; state?: ClientRoomState } {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return { ok: false, error: 'Table not found.' };
+    if (!this.isRoomParticipant(room, actor.guestId)) {
+      return { ok: false, error: 'Only seated players can control Watch Together.' };
+    }
 
     const now = Date.now();
     const cur = room.watch;
@@ -1151,7 +1367,11 @@ export class RoomManager {
     signal: unknown,
   ): boolean {
     const room = this.rooms.get(code.toUpperCase());
-    if (!room) return false;
+    if (!room || !this.isRoomParticipant(room, fromGuest.guestId)) return false;
+    const sigKind = (signal as { kind?: string } | null)?.kind;
+    if (sigKind === 'offer' && room.watch.hostGuestId !== fromGuest.guestId) {
+      return false;
+    }
     const payload = JSON.stringify({
       type: 'watch_signal',
       fromGuestId: fromGuest.guestId,
@@ -1182,7 +1402,7 @@ export class RoomManager {
   /** Ephemeral Table Chat message */
   addChatMessage(code: string, sender: GuestSession, rawText: string): boolean {
     const room = this.rooms.get(code.toUpperCase());
-    if (!room) return false;
+    if (!room || !this.isRoomParticipant(room, sender.guestId)) return false;
     const text = rawText.trim().slice(0, 200);
     if (!text) return false;
 
@@ -1207,7 +1427,7 @@ export class RoomManager {
   /** Ephemeral quick Mahjong reaction bubble above player seat */
   broadcastReaction(code: string, sender: GuestSession, emoji: string, label: string): boolean {
     const room = this.rooms.get(code.toUpperCase());
-    if (!room) return false;
+    if (!room || !this.isRoomParticipant(room, sender.guestId)) return false;
     const cleanEmoji = emoji.trim().slice(0, 8);
     const cleanLabel = label.trim().slice(0, 24);
     if (!cleanEmoji && !cleanLabel) return false;
@@ -1223,28 +1443,21 @@ export class RoomManager {
     return true;
   }
 
-  /** Ephemeral VR Chaos slapstick shenanigans (slap, tile bonk, slipper, pie, tomato, coffee, boba, duck, table slam) */
+  /** Ephemeral VR Chaos slapstick shenanigans + Room Chaos Awards tracking */
   broadcastChaosEvent(
     code: string,
     sender: GuestSession,
     input: {
-      kind:
-        | 'slap'
-        | 'tile_bonk'
-        | 'slipper'
-        | 'pie'
-        | 'tomato'
-        | 'coffee'
-        | 'boba'
-        | 'duck'
-        | 'table_slam';
+      kind: ServerChaosKind;
       targetSeat: SeatIndex | null;
       tileKind?: TileKind;
+      stingerId?: string;
+      comboCount?: number;
     },
   ): boolean {
     const room = this.rooms.get(code.toUpperCase());
-    if (!room) return false;
-    const validKinds = new Set([
+    if (!room || !this.isRoomParticipant(room, sender.guestId)) return false;
+    const validKinds = new Set<ServerChaosKind>([
       'slap',
       'tile_bonk',
       'slipper',
@@ -1253,7 +1466,13 @@ export class RoomManager {
       'coffee',
       'boba',
       'duck',
+      'plunger',
+      'cash',
+      'chicken',
+      'parry',
       'table_slam',
+      'table_flip',
+      'stinger',
     ]);
     if (!validKinds.has(input.kind)) return false;
 
@@ -1262,6 +1481,32 @@ export class RoomManager {
       input.targetSeat !== null && [0, 1, 2, 3].includes(input.targetSeat)
         ? input.targetSeat
         : null;
+
+    // Tally hilarious Chaos Superlative Awards per player!
+    if (fromSeat !== null) {
+      const fromTracker = this.ensureChaosTracker(room, room.seats[fromSeat]);
+      if (input.kind === 'table_flip') {
+        fromTracker.tableFlips += 1;
+      } else if (input.kind === 'parry') {
+        fromTracker.parries += 1;
+        fromTracker.hitsDealt += 1;
+      } else if (targetSeat !== null && input.kind !== 'table_slam' && input.kind !== 'stinger' && input.kind !== 'cash') {
+        fromTracker.hitsDealt += 1;
+        if (typeof input.comboCount === 'number' && input.comboCount > fromTracker.maxCombo) {
+          fromTracker.maxCombo = Math.min(99, Math.floor(input.comboCount));
+        }
+      }
+    }
+    if (
+      targetSeat !== null &&
+      input.kind !== 'table_slam' &&
+      input.kind !== 'table_flip' &&
+      input.kind !== 'stinger' &&
+      input.kind !== 'cash'
+    ) {
+      const targetTracker = this.ensureChaosTracker(room, room.seats[targetSeat]);
+      targetTracker.hitsTaken += 1;
+    }
 
     this.broadcastJson(room, {
       type: 'chaos_event',
@@ -1272,6 +1517,8 @@ export class RoomManager {
       targetSeat,
       kind: input.kind,
       tileKind: input.tileKind ?? null,
+      stingerId: typeof input.stingerId === 'string' ? input.stingerId.slice(0, 24) : null,
+      comboCount: typeof input.comboCount === 'number' ? Math.min(99, Math.floor(input.comboCount)) : null,
       timestamp: Date.now(),
     });
     return true;
@@ -1294,7 +1541,9 @@ export class RoomManager {
       if (ws.readyState !== 1) continue; // OPEN
       const guestSeat = this.findSeatForGuest(room, guestId);
       const guestName =
-        guestSeat !== null ? room.seats[guestSeat].name : 'Guest';
+        guestSeat !== null
+          ? room.seats[guestSeat].name
+          : (this.lookupGuestName?.(guestId) ?? 'Guest');
       const payload = {
         type: 'room_state',
         state: this.projectRoomForGuest(room, {
@@ -1302,6 +1551,7 @@ export class RoomManager {
           guestId,
           name: guestName,
           createdAt: 0,
+          lastSeenAt: 0,
         }),
       };
       try {
@@ -1334,8 +1584,23 @@ export class RoomManager {
               : false,
         isHost: slot.isHost,
         score: slot.score,
+        avatarStyle: slot.avatarStyle,
       };
     }
+
+    const chaosStats: ChaosSeatStats[] = ([0, 1, 2, 3] as SeatIndex[]).map((s) => {
+      const slot = room.seats[s];
+      const tracker = room.chaosStatsByKey.get(this.getSlotChaosKey(slot));
+      return {
+        seat: s,
+        name: slot.name,
+        hitsDealt: tracker?.hitsDealt ?? 0,
+        hitsTaken: tracker?.hitsTaken ?? 0,
+        parries: tracker?.parries ?? 0,
+        tableFlips: tracker?.tableFlips ?? 0,
+        maxCombo: tracker?.maxCombo ?? 0,
+      };
+    });
 
     const canJoin = viewerSeat === null && room.status === 'lobby' && emptySeatCount > 0;
     let joinBlockedReason: 'full' | 'started' | null = null;
@@ -1365,6 +1630,10 @@ export class RoomManager {
       rulesetShortName: meta.shortName,
       rulesetName: meta.name,
       roundTargetHands: meta.roundTargetHands,
+      matchComplete: room.matchComplete,
+      honbaCount: room.honbaCount,
+      handLedger: room.handLedger,
+      chaosStats,
       seats,
       viewerSeat,
       viewerIsHost: room.hostGuestId === viewer.guestId,

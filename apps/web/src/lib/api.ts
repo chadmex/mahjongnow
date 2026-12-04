@@ -1,8 +1,9 @@
-import type { ClientRoomState, PlayerAction, RulesetId, SeatIndex } from '@mahjongnow/engine';
+import type { ClientRoomState, PlayerAction, RulesetId, SeatIndex, VrAvatarStyle } from '@mahjongnow/engine';
 
 export interface GuestProfile {
   guestId: string;
   name: string;
+  avatarStyle?: VrAvatarStyle;
   wsToken?: string;
 }
 
@@ -117,8 +118,32 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+let sessionBootstrapPromise: Promise<GuestProfile> | null = null;
+let sessionReady = false;
+
 export function fetchSession(): Promise<GuestProfile> {
-  return requestJson<GuestProfile>('/api/session');
+  if (!sessionBootstrapPromise) {
+    sessionBootstrapPromise = requestJson<GuestProfile>('/api/session')
+      .then((profile) => {
+        sessionReady = true;
+        return profile;
+      })
+      .catch((err) => {
+        sessionBootstrapPromise = null;
+        throw err;
+      });
+  }
+  return sessionBootstrapPromise;
+}
+
+/** Ensures a single guest session cookie/token exists before parallel room fetches fire (fixes invite-link dual-session race!) */
+export async function ensureSession(): Promise<void> {
+  if (sessionReady) return;
+  try {
+    await fetchSession();
+  } catch {
+    // Allow subsequent request to surface network error naturally
+  }
 }
 
 export function updateSessionName(name: string): Promise<GuestProfile> {
@@ -128,15 +153,24 @@ export function updateSessionName(name: string): Promise<GuestProfile> {
   });
 }
 
+export function updateSessionAvatar(avatarStyle: VrAvatarStyle): Promise<GuestProfile> {
+  return requestJson<GuestProfile>('/api/session', {
+    method: 'PATCH',
+    body: JSON.stringify({ avatarStyle }),
+  });
+}
+
 export function createRoom(
   mode: 'solo' | 'private',
   name?: string,
   rulesetId?: RulesetId,
 ): Promise<ClientRoomState> {
-  return requestJson<ClientRoomState>('/api/rooms', {
-    method: 'POST',
-    body: JSON.stringify({ mode, name, rulesetId }),
-  });
+  return ensureSession().then(() =>
+    requestJson<ClientRoomState>('/api/rooms', {
+      method: 'POST',
+      body: JSON.stringify({ mode, name, rulesetId }),
+    }),
+  );
 }
 
 export function updateRoomRuleset(
@@ -150,7 +184,9 @@ export function updateRoomRuleset(
 }
 
 export function fetchRoom(code: string): Promise<ClientRoomState> {
-  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}`);
+  return ensureSession().then(() =>
+    requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}`),
+  );
 }
 
 export function joinRoom(

@@ -1,10 +1,50 @@
 import crypto from 'node:crypto';
+import type { VrAvatarFace, VrAvatarHat, VrAvatarStyle } from '@mahjongnow/engine';
 
 export interface GuestSession {
   token: string;
   guestId: string;
   name: string;
+  avatarStyle?: VrAvatarStyle;
   createdAt: number;
+  lastSeenAt: number;
+}
+
+const VALID_HATS = new Set<VrAvatarHat>([
+  'propeller',
+  'straw',
+  'cone',
+  'dragon_tile',
+  'crown',
+  'frog',
+]);
+const VALID_FACES = new Set<VrAvatarFace>(['shades', 'stache', 'clown', 'googly']);
+const DEFAULT_SHIRTS = ['#e04538', '#1a996e', '#7a4be0', '#d97706', '#2563eb', '#db2777'];
+
+export function sanitizeAvatarStyle(raw: unknown): VrAvatarStyle | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const hat = typeof obj.hat === 'string' && VALID_HATS.has(obj.hat as VrAvatarHat)
+    ? (obj.hat as VrAvatarHat)
+    : 'propeller';
+  const face = typeof obj.face === 'string' && VALID_FACES.has(obj.face as VrAvatarFace)
+    ? (obj.face as VrAvatarFace)
+    : 'googly';
+  const shirtHex =
+    typeof obj.shirtHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(obj.shirtHex)
+      ? obj.shirtHex
+      : DEFAULT_SHIRTS[0]!;
+  return { hat, face, shirtHex };
+}
+
+export function generateDefaultAvatarStyle(seedIdx = crypto.randomInt(6)): VrAvatarStyle {
+  const hats: VrAvatarHat[] = ['propeller', 'straw', 'cone', 'dragon_tile', 'crown', 'frog'];
+  const faces: VrAvatarFace[] = ['shades', 'stache', 'googly', 'clown'];
+  return {
+    hat: hats[Math.abs(seedIdx) % hats.length]!,
+    face: faces[Math.abs(seedIdx) % faces.length]!,
+    shirtHex: DEFAULT_SHIRTS[Math.abs(seedIdx) % DEFAULT_SHIRTS.length]!,
+  };
 }
 
 const ADJECTIVES = [
@@ -59,7 +99,9 @@ export class SessionStore {
 
   getByToken(token: string | undefined): GuestSession | null {
     if (!token) return null;
-    return this.byToken.get(token) ?? null;
+    const session = this.byToken.get(token) ?? null;
+    if (session) session.lastSeenAt = Date.now();
+    return session;
   }
 
   getByGuestId(guestId: string): GuestSession | null {
@@ -70,11 +112,14 @@ export class SessionStore {
     const token = crypto.randomBytes(24).toString('base64url');
     const guestId = `g_${crypto.randomBytes(10).toString('hex')}`;
     const name = preferredName ? sanitizeGuestName(preferredName) : generateGuestName();
+    const now = Date.now();
     const session: GuestSession = {
       token,
       guestId,
       name,
-      createdAt: Date.now(),
+      avatarStyle: generateDefaultAvatarStyle(),
+      createdAt: now,
+      lastSeenAt: now,
     };
     this.byToken.set(token, session);
     this.byGuestId.set(guestId, session);
@@ -93,6 +138,31 @@ export class SessionStore {
     const session = this.byToken.get(token);
     if (!session) return null;
     session.name = sanitizeGuestName(rawName);
+    session.lastSeenAt = Date.now();
     return session;
+  }
+
+  updateAvatarStyle(token: string, rawStyle: unknown): GuestSession | null {
+    const session = this.byToken.get(token);
+    if (!session) return null;
+    const sanitized = sanitizeAvatarStyle(rawStyle);
+    if (sanitized) {
+      session.avatarStyle = sanitized;
+      session.lastSeenAt = Date.now();
+    }
+    return session;
+  }
+
+  pruneStale(maxIdleMs: number): number {
+    const cutoff = Date.now() - maxIdleMs;
+    let removed = 0;
+    for (const [token, s] of this.byToken.entries()) {
+      if (s.lastSeenAt < cutoff) {
+        this.byToken.delete(token);
+        this.byGuestId.delete(s.guestId);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 }

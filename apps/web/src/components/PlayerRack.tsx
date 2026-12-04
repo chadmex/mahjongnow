@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatTileName } from '@mahjongnow/engine';
-import type { TileInstance } from '@mahjongnow/engine';
+import type { TileInstance, TileKind } from '@mahjongnow/engine';
 import { soundEngine } from '../lib/sound';
 import { MahjongTile } from './MahjongTile';
 
@@ -26,6 +26,8 @@ export interface PlayerRackProps {
   riichiAllowedTileIds?: Set<number> | null;
   /** When already locked in Riichi, only this tile (newly drawn) can be discarded */
   lockedTileId?: number | null;
+  /** Guaranteed-safe (Genbutsu) tiles when an opponent is in Riichi */
+  safeTileKinds?: Set<TileKind> | null;
   onSelectTile: (tileId: number | null) => void;
   onHoverTile?: (tileId: number | null) => void;
   onDiscardTile: (tileId: number) => void;
@@ -43,6 +45,7 @@ export function PlayerRack({
   canDiscard,
   riichiAllowedTileIds = null,
   lockedTileId = null,
+  safeTileKinds = null,
   onSelectTile,
   onHoverTile,
   onDiscardTile,
@@ -235,6 +238,7 @@ export function PlayerRack({
     const isLaunching = launchingTileId === tile.id;
     const blocked = isTileBlocked(tile.id);
     const riichiCandidate = Boolean(riichiAllowedTileIds?.has(tile.id));
+    const isSafe = Boolean(safeTileKinds?.has(tile.kind));
 
     let dragStyle: React.CSSProperties | undefined;
     if (isDraggingThis && drag) {
@@ -283,6 +287,11 @@ export function PlayerRack({
         onKeyDown={(e) => handleKeyDown(tile, e)}
       >
         {isDrawn && <span className="mj-drawn-badge">NEW</span>}
+        {isSafe && !isDrawn && (
+          <span className="mj-safe-badge" title="Guaranteed safe (Genbutsu) against Riichi">
+            SAFE
+          </span>
+        )}
         <MahjongTile
           kind={tile.kind}
           size="rack"

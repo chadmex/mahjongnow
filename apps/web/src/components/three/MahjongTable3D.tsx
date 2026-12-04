@@ -1,9 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Bot, Eye, Hand, Mic, MicOff, X } from 'lucide-react';
+import { Bot, Eye, Hand, Mic, MicOff, Sparkles, Volume2, X } from 'lucide-react';
 import { SEAT_WINDS, WIND_LABELS, formatTileName, formatTileShort } from '@mahjongnow/engine';
-import type { ClientRoomState, Meld, SeatIndex, TileInstance, TileKind } from '@mahjongnow/engine';
+import type {
+  ClientRoomState,
+  Meld,
+  SeatIndex,
+  TileInstance,
+  TileKind,
+  VrAvatarHat,
+  VrAvatarFace,
+  VrAvatarStyle,
+} from '@mahjongnow/engine';
 import { MahjongTile } from '../MahjongTile';
 import { useTheme } from '../../theme/ThemeContext';
 import { DEPTH_LEVEL_VARS, FELT_PRESETS, TILE_BACK_PRESETS } from '../../theme/themes';
@@ -37,18 +46,41 @@ interface MahjongTable3DProps {
   selectedTileId: number | null;
   canDiscard: boolean;
   chaosMode?: boolean;
-  latestChaosEvent?: IncomingChaosEvent | null;
+  chaosEvents?: IncomingChaosEvent[];
+  externalFlipNonce?: number;
+  avatarStyle?: VrAvatarStyle;
+  onUpdateAvatarStyle?: (style: VrAvatarStyle) => void;
+  riichiAllowedTileIds?: Set<number> | null;
+  lockedTileId?: number | null;
+  highlightedTileKind?: TileKind | null;
   speakingGuestIds?: Set<string>;
   seatReactions?: Record<string, IncomingTableReaction>;
   onSelectTile: (tileId: number | null) => void;
   onDiscardTile: (tileId: number) => void;
-  onSendChaos?: (kind: ChaosEventKind, targetSeat: SeatIndex | null, tileKind?: TileKind) => void;
+  onSendChaos?: (
+    kind: ChaosEventKind,
+    targetSeat: SeatIndex | null,
+    tileKind?: TileKind,
+    extra?: { stingerId?: string; comboCount?: number },
+  ) => void;
+  onSendReaction?: (emoji: string, label: string) => void;
+  onEnterChaos?: () => void;
   onExitChaos?: () => void;
   onFallbackToClub?: () => void;
 }
 
 type RelSide = 'bottom' | 'right' | 'top' | 'left';
-type ArmedChaosWeapon = 'slap' | 'slipper' | 'pie' | 'tomato' | 'coffee' | 'duck' | 'boba';
+type ArmedChaosWeapon =
+  | 'slap'
+  | 'slipper'
+  | 'pie'
+  | 'tomato'
+  | 'coffee'
+  | 'duck'
+  | 'boba'
+  | 'plunger'
+  | 'cash'
+  | 'chicken';
 
 const WEAPON_EMOJI: Record<ArmedChaosWeapon, string> = {
   slap: '👋',
@@ -58,7 +90,49 @@ const WEAPON_EMOJI: Record<ArmedChaosWeapon, string> = {
   coffee: '☕',
   duck: '🦆',
   boba: '🧋',
+  plunger: '🪠',
+  cash: '💵',
+  chicken: '🐔',
 };
+
+const VR_HAT_OPTIONS: { id: VrAvatarHat; emoji: string; label: string }[] = [
+  { id: 'propeller', emoji: '🧢', label: 'Propeller' },
+  { id: 'straw', emoji: '👒', label: 'Uncle Straw' },
+  { id: 'cone', emoji: '🎉', label: 'Party Cone' },
+  { id: 'dragon_tile', emoji: '🀄', label: 'Giant 中' },
+  { id: 'crown', emoji: '👑', label: 'King Crown' },
+  { id: 'frog', emoji: '🐸', label: 'Frog Hat' },
+];
+
+const VR_FACE_OPTIONS: { id: VrAvatarFace; emoji: string; label: string }[] = [
+  { id: 'shades', emoji: '🕶️', label: 'Boss Shades' },
+  { id: 'stache', emoji: '🥸', label: 'Uncle Stache' },
+  { id: 'clown', emoji: '🤡', label: 'Clown Nose' },
+  { id: 'googly', emoji: '🤪', label: 'Derp Eyes' },
+];
+
+const VR_SHIRT_COLORS = ['#e04538', '#1a996e', '#7a4be0', '#d97706', '#2563eb', '#db2777', '#1f2937'];
+
+const SOUNDBOARD_STINGERS: { id: 'airhorn' | 'trombone' | 'crickets' | 'gong'; emoji: string; label: string }[] = [
+  { id: 'airhorn', emoji: '📢', label: 'Airhorn' },
+  { id: 'trombone', emoji: '🎺', label: 'Sad Horn' },
+  { id: 'crickets', emoji: '🦗', label: 'Crickets' },
+  { id: 'gong', emoji: '🥁', label: 'Gong' },
+];
+
+const QUICK_SHOUTS: { emoji: string; text: string }[] = [
+  { emoji: '🤬', text: 'RIGGED!' },
+  { emoji: '😱', text: 'MY TILE!!' },
+  { emoji: '💸', text: 'PAY UP!' },
+  { emoji: '🛑', text: "DON'T PONG!" },
+];
+
+/** Formats short target chip label so "Bot Mei" shows "Mei" instead of "Bot | Bot | Bot"! */
+function formatShortTargetName(name: string): string {
+  const cleaned = name.replace(/^Bot\s+/i, '').trim();
+  const first = (cleaned || name).split(/\s+/)[0] || name;
+  return first.slice(0, 9);
+}
 
 function getComboLabel(count: number): string {
   if (count >= 10) return `×${count} CALL THE POLICE!! 🚨`;
@@ -69,12 +143,23 @@ function getComboLabel(count: number): string {
   return '×2 DOUBLE HIT!';
 }
 
-function playChaosImpactSound(kind: ChaosEventKind) {
-  if (kind === 'slap') soundEngine.playSlap();
+function playChaosImpactSound(kind: ChaosEventKind, comboCount = 1) {
+  const boost = Math.min(1.45, 1 + Math.max(0, comboCount - 1) * 0.055);
+  if (comboCount >= 10) {
+    soundEngine.playPoliceSiren();
+  }
+  if (kind === 'slap') soundEngine.playSlap(boost);
   else if (kind === 'slipper') soundEngine.playSlipperWhack();
-  else if (kind === 'pie' || kind === 'tomato' || kind === 'coffee') soundEngine.playSplat();
+  else if (kind === 'coffee') soundEngine.playCoffeeSizzle();
+  else if (kind === 'boba') soundEngine.playBobaSplash();
+  else if (kind === 'pie' || kind === 'tomato') soundEngine.playSplat();
   else if (kind === 'duck') soundEngine.playDuckSqueak();
-  else soundEngine.playBonk();
+  else if (kind === 'plunger') soundEngine.playPlungerSchluck();
+  else if (kind === 'cash') soundEngine.playCashCannon();
+  else if (kind === 'chicken') soundEngine.playRubberChicken();
+  else if (kind === 'parry') soundEngine.playParryCrack();
+  else if (kind === 'table_flip') soundEngine.playTableFlipCrash();
+  else soundEngine.playBonk(boost);
 }
 
 interface FlyingTileAnim {
@@ -292,12 +377,13 @@ function getDiscardSlotTransform(
   idx: number,
 ): { pos: THREE.Vector3; rotY: number } {
   const cols = 6;
-  const col = idx % cols;
-  const row = Math.floor(idx / cols);
-  const stepX = TILE_W + 0.025;
-  const stepZ = TILE_D + 0.025;
+  // Authentic parlor rule: 19th+ discard extends along the end of row 3 instead of crashing into the stacked wall!
+  const row = idx >= 18 ? 2 : Math.floor(idx / cols);
+  const col = idx >= 18 ? 6 + (idx - 18) : idx % cols;
+  const stepX = TILE_W + 0.022;
+  const stepZ = TILE_D + 0.02;
   const localX = (col - (cols - 1) / 2) * stepX;
-  const localZ = 1.44 + row * stepZ;
+  const localZ = 1.42 + row * stepZ;
 
   switch (side) {
     case 'bottom':
@@ -340,12 +426,20 @@ export function MahjongTable3D({
   selectedTileId,
   canDiscard,
   chaosMode = false,
-  latestChaosEvent = null,
+  chaosEvents = [],
+  externalFlipNonce = 0,
+  avatarStyle,
+  onUpdateAvatarStyle,
+  riichiAllowedTileIds = null,
+  lockedTileId = null,
+  highlightedTileKind = null,
   speakingGuestIds,
   seatReactions,
   onSelectTile,
   onDiscardTile,
   onSendChaos,
+  onSendReaction,
+  onEnterChaos,
   onExitChaos,
   onFallbackToClub,
 }: MahjongTable3DProps) {
@@ -355,6 +449,21 @@ export function MahjongTable3D({
   const [discardInspectorOpen, setDiscardInspectorOpen] = useState(false);
   const [chaosTargetSide, setChaosTargetSide] = useState<ChaosSide>('top');
   const [armedWeapon, setArmedWeapon] = useState<ArmedChaosWeapon>('slap');
+  const [soundboardOpen, setSoundboardOpen] = useState(false);
+  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+  const [parryWindow, setParryWindow] = useState<{
+    id: number;
+    fromName: string;
+    emoji: string;
+  } | null>(null);
+  const [nonVrBaitToast, setNonVrBaitToast] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
+  const [flipHoldProgress, setFlipHoldProgress] = useState(0);
+  const flipHoldTimerRef = useRef<number | null>(null);
+  const flipHoldIntervalRef = useRef<number | null>(null);
+  const flipTriggeredRef = useRef(false);
   const [chaosBanner, setChaosBanner] = useState<{
     id: number;
     text: string;
@@ -365,9 +474,30 @@ export function MahjongTable3D({
   const [povSplat, setPovSplat] = useState<{
     id: number;
     kind: ChaosEventKind;
+    wipeHits: number;
   } | null>(null);
   const botRetaliateTimerRef = useRef<number | null>(null);
   const comboRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
+  const processedChaosIdsRef = useRef<Set<number>>(new Set());
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 820 : false,
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsMobileViewport(window.innerWidth <= 820);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Dismiss Big Discard Inspector with Escape key
+  useEffect(() => {
+    if (!discardInspectorOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDiscardInspectorOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [discardInspectorOpen]);
 
   // Persistent Three.js refs
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -399,6 +529,8 @@ export function MahjongTable3D({
   const hoveredTileIdRef = useRef<number | null>(null);
   const selectedTileIdRef = useRef<number | null>(selectedTileId);
   const canDiscardRef = useRef<boolean>(canDiscard);
+  const riichiAllowedRef = useRef<Set<number> | null>(riichiAllowedTileIds);
+  const lockedTileIdRef = useRef<number | null>(lockedTileId);
   const chaosModeRef = useRef<boolean>(chaosMode);
   const armedWeaponRef = useRef<ArmedChaosWeapon>(armedWeapon);
   const speakingSidesRef = useRef<Set<ChaosSide>>(new Set());
@@ -407,10 +539,14 @@ export function MahjongTable3D({
   const onDiscardRef = useRef(onDiscardTile);
   const onSendChaosRef = useRef(onSendChaos);
   const triggerLocalChaosRef = useRef<
-    (kind: ChaosEventKind, targetSeat: SeatIndex | null, tileKind?: TileKind | null) => void
+    (
+      kind: ChaosEventKind,
+      targetSeat: SeatIndex | null,
+      tileKind?: TileKind | null,
+      extra?: { stingerId?: string },
+    ) => void
   >(() => {});
   const seatBySideRef = useRef<Record<ChaosSide, SeatIndex>>({ top: 2, left: 3, right: 1 });
-  const lastChaosIdRef = useRef<number>(0);
 
   const targetPitchRef = useRef<number>(DEPTH_LEVEL_VARS[prefs.depthLevel].camPitch);
   const prevHistoryIdRef = useRef<number>(0);
@@ -419,6 +555,8 @@ export function MahjongTable3D({
 
   selectedTileIdRef.current = selectedTileId;
   canDiscardRef.current = canDiscard;
+  riichiAllowedRef.current = riichiAllowedTileIds;
+  lockedTileIdRef.current = lockedTileId;
   chaosModeRef.current = chaosMode;
   armedWeaponRef.current = armedWeapon;
   onSelectRef.current = onSelectTile;
@@ -813,6 +951,12 @@ export function MahjongTable3D({
     const handleCanvasClick = (e: MouseEvent) => {
       const hitId = pickPlayerTileId(e);
       if (hitId !== null) {
+        // Respect Riichi tenpai-only filter & post-Riichi locked draw on 3D clicks too!
+        const allowedSet = riichiAllowedRef.current;
+        if (allowedSet && !allowedSet.has(hitId)) return;
+        const lockedId = lockedTileIdRef.current;
+        if (lockedId !== null && hitId !== lockedId) return;
+
         const isCoarse =
           typeof window.matchMedia === 'function' &&
           window.matchMedia('(pointer: coarse)').matches;
@@ -901,42 +1045,56 @@ export function MahjongTable3D({
 
       const inChaos = chaosModeRef.current;
       const aspect = camera.aspect;
-      const isPortrait = aspect < 0.92;
-      const desiredFov = isPortrait ? (inChaos ? 48 : 42) : inChaos ? 37 : 34;
+      const isPortrait = aspect < 0.96;
+      const isCompactMobile = window.innerWidth <= 820 && isPortrait;
+      const desiredFov = isPortrait ? (inChaos ? 47 : 40) : inChaos ? 37 : 34;
       if (Math.abs(camera.fov - desiredFov) > 0.15) {
         camera.fov += (desiredFov - camera.fov) * 0.12;
         camera.updateProjectionMatrix();
       }
 
       smoothPitch += (targetPitchRef.current - smoothPitch) * 0.1;
-      smoothLookY += ((inChaos ? (isPortrait ? 0.95 : 0.65) : -0.1) - smoothLookY) * 0.1;
-      smoothLookZ += ((inChaos ? (isPortrait ? -0.8 : -0.5) : 0.45) - smoothLookZ) * 0.1;
+      smoothLookY += ((inChaos ? (isPortrait ? 0.92 : 0.65) : -0.05) - smoothLookY) * 0.1;
+      smoothLookZ += ((inChaos ? (isPortrait ? -0.75 : -0.5) : isCompactMobile ? -0.15 : 0.42) - smoothLookZ) * 0.1;
 
-      const baseDist =
-        aspect < 1.0
-          ? (inChaos ? 21.8 : 20.4) / Math.max(0.7, aspect)
-          : inChaos
-            ? 18.2
-            : 16.5;
+      // Smooth continuous aspect-ratio distance curve (ZERO jarring jump at aspect = 1.0!)
+      // Portrait mobile hides the redundant 3D bottom hand so we zoom ~18% closer into the discard rivers!
+      const clampedAspect = Math.max(0.58, Math.min(1.35, aspect));
+      const distScale = clampedAspect < 1.08 ? 1 + (1.08 - clampedAspect) * 0.72 : 1;
+      const mobileZoomBoost = isCompactMobile ? (inChaos ? 0.93 : 0.83) : 1.0;
+      const baseDist = (inChaos ? 18.0 : 16.4) * distScale * mobileZoomBoost;
       const camY = Math.sin(smoothPitch) * baseDist;
-      const camZ = Math.cos(smoothPitch) * baseDist + (inChaos ? 1.7 : 0.9);
+      const camZ = Math.cos(smoothPitch) * baseDist + (inChaos ? 1.65 : isCompactMobile ? 0.25 : 0.88);
 
       let shakeX = 0;
       let shakeY = 0;
+      let povLaunchY = 0;
+      let povRollZ = 0;
+      let tableHopY = 0;
       if (inChaos && chaosSystemRef.current) {
-        const shake = chaosSystemRef.current.update(
+        const fx = chaosSystemRef.current.update(
           now,
           dtSec,
           activeSideRef.current,
           speakingSidesRef.current,
         );
-        shakeX = shake.shakeX;
-        shakeY = shake.shakeY;
+        shakeX = fx.shakeX;
+        shakeY = fx.shakeY;
+        povLaunchY = fx.povLaunchY;
+        povRollZ = fx.povRollZ;
+        tableHopY = fx.tableHopY;
       }
 
-      // Rock-solid fixed camera in normal mode (zero cursor drift!)
-      camera.position.set(shakeX, camY + shakeY, camZ);
-      camera.lookAt(0, smoothLookY, smoothLookZ);
+      // Physical table slam hop on discard tiles & walls!
+      if (discardsGroupRef.current) discardsGroupRef.current.position.y = tableHopY;
+      if (wallGroupRef.current) wallGroupRef.current.position.y = tableHopY * 0.65;
+
+      // Rock-solid fixed camera in normal mode (zero cursor drift!) — momentarily rockets skyward if PENG'd in VR Chaos!
+      camera.position.set(shakeX, camY + shakeY + povLaunchY, camZ);
+      camera.lookAt(0, smoothLookY + povLaunchY * 0.35, smoothLookZ);
+      if (Math.abs(povRollZ) > 0.001) {
+        camera.rotation.z += povRollZ;
+      }
 
       // Gentle pulse on latest discard highlight ring & active turn LED bar
       if (highlightMesh.visible) {
@@ -1193,7 +1351,8 @@ export function MahjongTable3D({
       }
     }
 
-    // D. Rebuild YOUR OWN Standing 3D POV Hand along the Bottom Rail (interactive + face-up toward YOU!)
+    // D. Rebuild YOUR OWN Standing 3D POV Hand along the Bottom Rail
+    // (On portrait mobile <= 820px, hide redundant 3D bottom hand since players use the crisp 2D bottom rack — frees +18% camera zoom for discards!)
     const prevPlayerPositions = new Map(playerTilePositionsRef.current);
     disposeDynamicGroup(playerRackGroup, sharedMats);
     playerTileEntriesRef.current = [];
@@ -1201,7 +1360,7 @@ export function MahjongTable3D({
 
     const myHandView = hand.players[bottomSeat];
     const myConcealed = myHandView.concealed ?? [];
-    if (myConcealed.length > 0) {
+    if (myConcealed.length > 0 && !isMobileViewport) {
       const drawnTile =
         myHandView.drawnTileId !== null
           ? myConcealed.find((t) => t.id === myHandView.drawnTileId) ?? null
@@ -1217,15 +1376,20 @@ export function MahjongTable3D({
       const startX = -totalWidth / 2 - (myHandView.melds.length > 0 ? 0.55 : 0);
       const baseZ = 4.92;
       const baseY = 0.34;
-      const baseRotX = -0.34; // tilted gently back so carved faces read crisply from POV!
+      const baseRotX = -0.34;
 
       const placePlayerTile = (tile: TileInstance, xPos: number, isDrawn: boolean) => {
+        const isDimmedByRiichi = Boolean(
+          (riichiAllowedTileIds && !riichiAllowedTileIds.has(tile.id)) ||
+            (lockedTileId !== null && tile.id !== lockedTileId),
+        );
         const group = createBeveledTileGroup({
           kind: tile.kind,
           faceUp: true,
           standing: 'player',
           mats: sharedMats,
           showIndex: prefs.showTileIndices,
+          dimmed: isDimmedByRiichi,
           maxAnisotropy: maxAniso,
           tileId: tile.id,
         });
@@ -1275,15 +1439,19 @@ export function MahjongTable3D({
       for (let idx = 0; idx < discards.length; idx += 1) {
         const entry = discards[idx]!;
         const tf = getDiscardSlotTransform(side, idx);
+        const isHighlightedWait = highlightedTileKind !== null && entry.tile.kind === highlightedTileKind;
         const tile = createBeveledTileGroup({
           kind: entry.tile.kind,
           faceUp: true,
           mats: sharedMats,
           showIndex: prefs.showTileIndices,
-          dimmed: entry.claimedBy !== null,
+          dimmed: entry.claimedBy !== null && !isHighlightedWait,
           maxAnisotropy: maxAniso,
         });
         tile.position.copy(tf.pos);
+        if (isHighlightedWait) {
+          tile.position.y = 0.08;
+        }
         // Sideways tile for Riichi declaration discard!
         tile.rotation.y = entry.isRiichiDeclaration ? tf.rotY + Math.PI / 2 : tf.rotY;
         discardsGroup.add(tile);
@@ -1295,7 +1463,7 @@ export function MahjongTable3D({
       }
     }
 
-    // E2. Render 3D 1,000-pt Riichi Sticks on the felt for any seat in Riichi
+    // E2. Render 3D 1,000-pt Riichi Sticks snugly against the center compass bezel (z = ±1.09, zero overlap with discard row 1!)
     const riichiGroup = riichiSticksGroupRef.current;
     if (riichiGroup) {
       disposeDynamicGroup(riichiGroup, sharedMats);
@@ -1303,23 +1471,23 @@ export function MahjongTable3D({
         if (!hand.players[seat].isRiichi) continue;
         const stickGroup = new THREE.Group();
         const bar = new THREE.Mesh(
-          new THREE.BoxGeometry(1.12, 0.055, 0.13),
+          new THREE.BoxGeometry(1.06, 0.055, 0.1),
           new THREE.MeshStandardMaterial({ color: 0xfaf6ec, roughness: 0.28 }),
         );
         const dot = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.042, 0.042, 0.062, 12),
+          new THREE.CylinderGeometry(0.038, 0.038, 0.062, 12),
           new THREE.MeshStandardMaterial({ color: 0xc92c22, roughness: 0.35 }),
         );
         stickGroup.add(bar, dot);
         if (side === 'bottom') {
-          stickGroup.position.set(0, 0.03, 1.32);
+          stickGroup.position.set(0, 0.03, 1.09);
         } else if (side === 'top') {
-          stickGroup.position.set(0, 0.03, -1.32);
+          stickGroup.position.set(0, 0.03, -1.09);
         } else if (side === 'right') {
-          stickGroup.position.set(1.32, 0.03, 0);
+          stickGroup.position.set(1.09, 0.03, 0);
           stickGroup.rotation.y = Math.PI / 2;
         } else {
-          stickGroup.position.set(-1.32, 0.03, 0);
+          stickGroup.position.set(-1.09, 0.03, 0);
           stickGroup.rotation.y = Math.PI / 2;
         }
         riichiGroup.add(stickGroup);
@@ -1479,6 +1647,88 @@ export function MahjongTable3D({
             revealOnLand: drawnEntry?.group ?? null,
           });
         }
+
+        // 3. VR CHAOS SIGNATURE GAMEPLAY VIOLENCE!!
+        //    - CHI / CHOW someone -> Giant 3D Boxing Glove UPPERCUT right in their jaw!
+        //    - PENG / PONG someone -> ROCKET-LAUNCH them sky-high spinning out of their chair!
+        //    - KONG someone -> ORBITAL MEGA-LAUNCH + table quake!
+        //    - WIN -> Victory 3D Rainbow Confetti Fountain + Ron Deal-In Sky-Meltdown!
+        if (chaosModeRef.current && chaosSystemRef.current) {
+          const sys = chaosSystemRef.current;
+          const callerName = room.seats[ev.seat]?.name ?? 'Player';
+          const victimSeat = ev.fromSeat ?? null;
+          const victimSide = victimSeat !== null ? seatToRelSide(victimSeat) : null;
+          const victimName = victimSeat !== null ? room.seats[victimSeat]?.name ?? 'Player' : '';
+
+          if (ev.kind === 'chow' && victimSide && victimSide !== actorSide) {
+            soundEngine.playYeet();
+            sys.launchBoxingPunch(actorSide, victimSide, () => {
+              soundEngine.playBoxingPunch();
+              if (victimSide === 'bottom') {
+                sys.triggerPovRecoil(0.32);
+                setPovSplat({ id: Date.now() + Math.random(), kind: 'slap', wipeHits: 0 });
+              }
+            });
+            setChaosBanner({
+              id: Date.now() + Math.random(),
+              text: victimSide === 'bottom' ? '🥊 YOU GOT CHI-PUNCHED!!' : '🥊 CHI UPPERCUT!!',
+              sub: `${callerName} punched ${victimName} for that tile!`,
+              slappedMe: victimSide === 'bottom',
+            });
+          } else if (ev.kind === 'pong' && victimSide && victimSide !== actorSide) {
+            soundEngine.playSkyLaunch(false);
+            if (victimSide === 'bottom') {
+              sys.triggerPovLaunch(1.0);
+            } else {
+              sys.triggerSkyLaunch(victimSide, 1.0);
+            }
+            setChaosBanner({
+              id: Date.now() + Math.random(),
+              text: victimSide === 'bottom' ? '🚀 PENG!! YOU GOT LAUNCHED!!' : '🚀 PENG!! TO THE MOON!!',
+              sub: `${callerName} sent ${victimName} flying out of their chair!`,
+              slappedMe: victimSide === 'bottom',
+            });
+          } else if (ev.kind === 'kong') {
+            soundEngine.playSkyLaunch(true);
+            if (victimSide && victimSide !== actorSide) {
+              if (victimSide === 'bottom') sys.triggerPovLaunch(1.28);
+              else sys.triggerSkyLaunch(victimSide, 1.28);
+              setChaosBanner({
+                id: Date.now() + Math.random(),
+                text: '☄️ KONG!! ORBITAL STRIKE!!',
+                sub: `${callerName} blasted ${victimName} into low Earth orbit!`,
+                slappedMe: victimSide === 'bottom',
+              });
+            } else {
+              sys.triggerTableSlam();
+              setChaosBanner({
+                id: Date.now() + Math.random(),
+                text: '☄️ CONCEALED KONG QUAKE!!',
+                sub: `${callerName} shook the whole parlor!`,
+                slappedMe: false,
+              });
+            }
+          } else if (ev.kind === 'win') {
+            sys.triggerVictoryConfetti(actorSide);
+            if (victimSide && victimSide !== actorSide) {
+              soundEngine.playSkyLaunch(true);
+              sys.triggerDealInMeltdown(victimSide);
+              setChaosBanner({
+                id: Date.now() + Math.random(),
+                text: victimSide === 'bottom' ? '💀 DEAL-IN MELTDOWN!!' : '🏆 HU!! DEAL-IN LAUNCHED!!',
+                sub: `${callerName} wrecked ${victimName} on Ron!`,
+                slappedMe: victimSide === 'bottom',
+              });
+            } else {
+              setChaosBanner({
+                id: Date.now() + Math.random(),
+                text: '🎊 TSUMO VICTORY!!',
+                sub: `${callerName} rained confetti on the whole table!`,
+                slappedMe: false,
+              });
+            }
+          }
+        }
       }
     }
   }, [
@@ -1487,10 +1737,62 @@ export function MahjongTable3D({
     rightSeat,
     topSeat,
     leftSeat,
+    isMobileViewport,
+    riichiAllowedTileIds,
+    lockedTileId,
+    highlightedTileKind,
+    room.seats,
     prefs.showTileIndices,
   ]);
 
-  // 4. Unified Instant Local + Synced Remote VR Chaos Execution + Hilarious Bot Retaliation!
+  // 3b. Sync custom VR Avatar Drip (Hat / Face / Shirt) from every seated player/bot into the 3D scene!
+  useEffect(() => {
+    const sys = chaosSystemRef.current;
+    if (!sys) return;
+    sys.applyAvatarStyle('top', room.seats[topSeat]?.avatarStyle);
+    sys.applyAvatarStyle('left', room.seats[leftSeat]?.avatarStyle);
+    sys.applyAvatarStyle('right', room.seats[rightSeat]?.avatarStyle);
+  }, [room.seats, topSeat, leftSeat, rightSeat]);
+
+  // 4. Unified Instant Local + Synced Remote VR Chaos Execution + Parry + Soundboard + Bot Retaliation!
+  const handleParryAttempt = () => {
+    const sys = chaosSystemRef.current;
+    if (!sys || !chaosModeRef.current) return;
+    const res = sys.parryIncomingProjectile(performance.now(), (counterSide, counterKind) => {
+      playChaosImpactSound(counterKind, 3);
+      soundEngine.playSkyLaunch(false);
+      const counterSeat = seatBySideRef.current[counterSide];
+      setChaosBanner({
+        id: Date.now() + Math.random(),
+        text: '⚡ PARRY COUNTER!!',
+        sub: `Swatted straight back into ${room.seats[counterSeat]?.name ?? 'them'}!`,
+        slappedMe: false,
+        comboLabel: 'PARRY GOD ⚡',
+      });
+    });
+    if (res.ok && res.fromSide) {
+      soundEngine.playParryCrack();
+      setParryWindow(null);
+      const targetSeat = seatBySideRef.current[res.fromSide];
+      onSendChaosRef.current?.('parry', targetSeat, undefined);
+    }
+  };
+
+  // Spacebar shortcut for clutch Mid-Air Parry!
+  useEffect(() => {
+    if (!parryWindow) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        e.preventDefault();
+        handleParryAttempt();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [parryWindow]);
+
   const executeChaosAnimation = (
     event: {
       id: number;
@@ -1499,6 +1801,8 @@ export function MahjongTable3D({
       targetSeat: SeatIndex | null;
       kind: ChaosEventKind;
       tileKind: TileKind | null;
+      stingerId?: string | null;
+      comboCount?: number;
     },
     comboLabel: string | null = null,
   ) => {
@@ -1509,18 +1813,23 @@ export function MahjongTable3D({
       event.targetSeat !== null ? seatToRelSide(event.targetSeat) : null;
     const targetName =
       event.targetSeat !== null ? room.seats[event.targetSeat].name : 'the table';
+    const comboCount = event.comboCount ?? 1;
 
-    const funnyLines: Record<Exclude<ChaosEventKind, 'table_slam'>, string[]> = {
-      slap: ['👋 SLAPPED!!', '👋 GET BACKHANDED!', '👋 STOP STEALING!', '👋 SKILL ISSUE!'],
-      slipper: ['🩴 CHANCLA CRIT!!', '🩴 ASIAN MOM AIM!!', '🩴 FLYING 拖鞋!!', '🩴 EMOTIONAL DAMAGE!!'],
-      pie: ['🥧 PIE IN THE FACE!!', '🥧 WHIPPED CREAMED!!', '🥧 SPECIAL DELIVERY!!'],
-      tomato: ['🍅 BOOOOO!!', '🍅 FRESH TOMATO!!', '🍅 TOMATO SPLAT!!'],
-      coffee: ['☕ HOT COFFEE!!', '☕ KOPI SPLASH!!', '☕ WAKE UP!!'],
-      duck: ['🦆 QUACK HEADSHOT!!', '🦆 SQUEAKY BONK!!'],
-      boba: ['🧋 BOBA SPLASH!!', '🧋 EXTRA PEARLS!!'],
-      tile_bonk: ['🀄 BONK!!', '🀄 HEADSHOT DISCARD!!', '🀄 EAT THAT TILE!!', '🀄 EMOTIONAL DAMAGE!'],
-    };
+    // 1. Soundboard stingers (synced across whole room!)
+    if (event.kind === 'stinger') {
+      const sid = (event.stingerId as 'airhorn' | 'trombone' | 'crickets' | 'gong') || 'airhorn';
+      soundEngine.playStinger(sid);
+      const stingerMeta = SOUNDBOARD_STINGERS.find((s) => s.id === sid);
+      setChaosBanner({
+        id: event.id,
+        text: `${stingerMeta?.emoji ?? '📢'} ${stingerMeta?.label.toUpperCase() ?? 'AIRHORN'}!!`,
+        sub: `${event.fromName} hit the soundboard!`,
+        slappedMe: false,
+      });
+      return;
+    }
 
+    // 2. Table Slam & Hold-to-FLIP THE TABLE!
     if (event.kind === 'table_slam') {
       soundEngine.playTableSlam();
       sys?.triggerTableSlam();
@@ -1533,16 +1842,74 @@ export function MahjongTable3D({
       return;
     }
 
+    if (event.kind === 'table_flip') {
+      soundEngine.playTableFlipCrash();
+      sys?.triggerTableFlip();
+      setChaosBanner({
+        id: event.id,
+        text: '🤸‍♂️ FLIPPED THE TABLE!! 掀桌!!',
+        sub: `${event.fromName} lost their mind! (tiles reset cleanly)`,
+        slappedMe: false,
+      });
+      return;
+    }
+
+    // 3. Remote friend's Parry broadcast
+    if (event.kind === 'parry') {
+      soundEngine.playParryCrack();
+      if (targetRel && targetRel !== 'bottom' && sys) {
+        sys.launchSlap(fromSide, targetRel, () => {
+          soundEngine.playSkyLaunch(false);
+          sys.triggerSkyLaunch(targetRel, 0.95);
+        });
+      } else if (targetRel === 'bottom' && sys) {
+        soundEngine.playSkyLaunch(false);
+        sys.triggerPovLaunch(0.95);
+      }
+      setChaosBanner({
+        id: event.id,
+        text: '⚡ SWATTED BACK!!',
+        sub: `${event.fromName} parried ${targetName} in mid-air!`,
+        slappedMe: targetRel === 'bottom',
+      });
+      return;
+    }
+
+    const funnyLines: Record<
+      Exclude<ChaosEventKind, 'table_slam' | 'table_flip' | 'parry' | 'stinger'>,
+      string[]
+    > = {
+      slap: ['👋 SLAPPED!!', '👋 GET BACKHANDED!', '👋 STOP STEALING!', '👋 SKILL ISSUE!'],
+      slipper: ['🩴 CHANCLA CRIT!!', '🩴 ASIAN MOM AIM!!', '🩴 FLYING 拖鞋!!', '🩴 EMOTIONAL DAMAGE!!'],
+      pie: ['🥧 PIE IN THE FACE!!', '🥧 WHIPPED CREAMED!!', '🥧 SPECIAL DELIVERY!!'],
+      tomato: ['🍅 BOOOOO!!', '🍅 FRESH TOMATO!!', '🍅 TOMATO SPLAT!!'],
+      coffee: ['☕ HOT COFFEE!!', '☕ KOPI SPLASH!!', '☕ WAKE UP!!'],
+      duck: ['🦆 QUACK HEADSHOT!!', '🦆 SQUEAKY BONK!!'],
+      boba: ['🧋 BOBA SPLASH!!', '🧋 EXTRA PEARLS!!'],
+      plunger: ['🪠 PLUNGERED!!', '🪠 FOREHEAD SUCTION!!', '🪠 UNICORN MODE!!'],
+      cash: ['💵 PAY UP!!', '💵 MAKE IT RAIN!!', '💵 RICH UNCLE ENERGY!!'],
+      chicken: ['🐔 BAAAWWK!!', '🐔 RUBBER CHICKEN CRIT!!'],
+      tile_bonk: ['🀄 BONK!!', '🀄 HEADSHOT DISCARD!!', '🀄 EAT THAT TILE!!', '🀄 EMOTIONAL DAMAGE!'],
+    };
+
     const triggerMeHitOverlay = () => {
-      playChaosImpactSound(event.kind);
-      sys?.triggerTableSlam();
-      setPovSplat({ id: event.id, kind: event.kind });
+      setParryWindow(null);
+      playChaosImpactSound(event.kind, comboCount);
+      // Pure camera recoil ONLY — never makes the attacker jump!
+      sys?.triggerPovRecoil(0.26);
+      setPovSplat({ id: event.id, kind: event.kind, wipeHits: 0 });
     };
 
     if (targetRel === 'bottom') {
       // Someone (friend or angry bot!) slapped or threw a prop straight at YOUR face!
       if (sys && fromSide !== 'bottom') {
         soundEngine.playYeet();
+        const emoji = WEAPON_EMOJI[event.kind as ArmedChaosWeapon] ?? '🀄';
+        setParryWindow({ id: event.id, fromName: event.fromName, emoji });
+        window.setTimeout(() => {
+          setParryWindow((cur) => (cur?.id === event.id ? null : cur));
+        }, 560);
+
         if (event.kind === 'slap') {
           sys.launchSlap(fromSide, 'bottom', triggerMeHitOverlay);
         } else {
@@ -1572,7 +1939,13 @@ export function MahjongTable3D({
                     ? '🦆 QUACK HEADSHOT!'
                     : event.kind === 'boba'
                       ? '🧋 BOBA SPLASH!'
-                      : '🀄 TILE TO THE FACE!';
+                      : event.kind === 'plunger'
+                        ? '🪠 PLUNGER ON YOUR FACE!!'
+                        : event.kind === 'cash'
+                          ? '💵 SHOWERED IN CASH!!'
+                          : event.kind === 'chicken'
+                            ? '🐔 BAAAWWK!!'
+                            : '🀄 TILE TO THE FACE!';
       setChaosBanner({
         id: event.id,
         text: meHitLabel,
@@ -1586,18 +1959,19 @@ export function MahjongTable3D({
       soundEngine.playYeet();
       const pool = funnyLines[event.kind];
       const line = pool[Math.floor(event.id) % pool.length]!;
+      const resolvedCombo = comboLabel ?? (comboCount >= 2 ? getComboLabel(comboCount) : null);
       if (event.kind === 'slap') {
-        sys.launchSlap(fromSide, targetRel, () => playChaosImpactSound('slap'));
+        sys.launchSlap(fromSide, targetRel, () => playChaosImpactSound('slap', comboCount));
         setChaosBanner({
           id: event.id,
           text: line,
           sub: `${event.fromName} slapped ${targetName}`,
           slappedMe: false,
-          comboLabel,
+          comboLabel: resolvedCombo,
         });
       } else {
         sys.launchProp(event.kind as VrChaosPropKind, fromSide, targetRel, event.tileKind, () =>
-          playChaosImpactSound(event.kind),
+          playChaosImpactSound(event.kind, comboCount),
         );
         const verb =
           event.kind === 'pie'
@@ -1608,13 +1982,19 @@ export function MahjongTable3D({
                 ? 'coffee-splashed'
                 : event.kind === 'slipper'
                   ? 'chancla’d'
-                  : 'nailed';
+                  : event.kind === 'plunger'
+                    ? 'plungered'
+                    : event.kind === 'cash'
+                      ? 'made it rain on'
+                      : event.kind === 'chicken'
+                        ? 'rubber-chickened'
+                        : 'nailed';
         setChaosBanner({
           id: event.id,
           text: line,
           sub: `${event.fromName} ${verb} ${targetName}`,
           slappedMe: false,
-          comboLabel,
+          comboLabel: resolvedCombo,
         });
       }
     }
@@ -1624,10 +2004,17 @@ export function MahjongTable3D({
     kind: ChaosEventKind,
     targetSeat: SeatIndex | null,
     tileKind: TileKind | null = null,
+    extra?: { stingerId?: string },
   ) => {
-    // Track spicy hit combo streak when attacking opponents within 3.2s!
     let comboLabel: string | null = null;
-    if (targetSeat !== null && kind !== 'table_slam') {
+    let comboCount = 1;
+    if (
+      targetSeat !== null &&
+      kind !== 'table_slam' &&
+      kind !== 'table_flip' &&
+      kind !== 'stinger' &&
+      kind !== 'parry'
+    ) {
       const now = Date.now();
       if (now - comboRef.current.lastAt <= 3200) {
         comboRef.current.count += 1;
@@ -1635,8 +2022,9 @@ export function MahjongTable3D({
         comboRef.current.count = 1;
       }
       comboRef.current.lastAt = now;
-      if (comboRef.current.count >= 2) {
-        comboLabel = getComboLabel(comboRef.current.count);
+      comboCount = comboRef.current.count;
+      if (comboCount >= 2) {
+        comboLabel = getComboLabel(comboCount);
       }
     }
 
@@ -1649,23 +2037,42 @@ export function MahjongTable3D({
         targetSeat,
         kind,
         tileKind,
+        stingerId: extra?.stingerId,
+        comboCount,
       },
       comboLabel,
     );
 
     // 2. Broadcast over WebSocket so all friends at the table see it live!
-    onSendChaosRef.current?.(kind, targetSeat, tileKind ?? undefined);
+    onSendChaosRef.current?.(kind, targetSeat, tileKind ?? undefined, {
+      stingerId: extra?.stingerId,
+      comboCount,
+    });
 
-    // 3. Funny Bot Retaliation! Bully a Bot and they fire back with the FULL arsenal!
-    const retalChance = comboRef.current.count >= 3 ? 0.76 : 0.5;
+    // 3. Funny Bot Retaliation! Bully a Bot and they fire back with the FULL arsenal (and you can PARRY it!!)!
+    const retalChance = comboCount >= 3 ? 0.78 : 0.52;
     if (
       targetSeat !== null &&
       kind !== 'table_slam' &&
+      kind !== 'table_flip' &&
+      kind !== 'stinger' &&
+      kind !== 'parry' &&
       room.seats[targetSeat].kind === 'bot' &&
       Math.random() < retalChance
     ) {
       const botName = room.seats[targetSeat].name;
-      const retalKinds: ChaosEventKind[] = ['slap', 'slipper', 'pie', 'tomato', 'coffee', 'duck', 'boba'];
+      const retalKinds: ChaosEventKind[] = [
+        'slap',
+        'slipper',
+        'pie',
+        'tomato',
+        'coffee',
+        'duck',
+        'boba',
+        'plunger',
+        'cash',
+        'chicken',
+      ];
       const retalKind = retalKinds[Math.floor(Math.random() * retalKinds.length)]!;
       if (botRetaliateTimerRef.current) {
         window.clearTimeout(botRetaliateTimerRef.current);
@@ -1685,40 +2092,113 @@ export function MahjongTable3D({
   };
   triggerLocalChaosRef.current = triggerLocalChaos;
 
+  // Hold-to-FLIP THE TABLE (quick tap = Slam, hold 650ms = Full Table Flip!)
+  const clearFlipTimers = () => {
+    if (flipHoldTimerRef.current) {
+      window.clearTimeout(flipHoldTimerRef.current);
+      flipHoldTimerRef.current = null;
+    }
+    if (flipHoldIntervalRef.current) {
+      window.clearInterval(flipHoldIntervalRef.current);
+      flipHoldIntervalRef.current = null;
+    }
+    setFlipHoldProgress(0);
+  };
+
+  const handleSlamPointerDown = () => {
+    clearFlipTimers();
+    flipTriggeredRef.current = false;
+    const started = Date.now();
+    flipHoldIntervalRef.current = window.setInterval(() => {
+      setFlipHoldProgress(Math.min(100, ((Date.now() - started) / 650) * 100));
+    }, 35);
+    flipHoldTimerRef.current = window.setTimeout(() => {
+      flipTriggeredRef.current = true;
+      clearFlipTimers();
+      triggerLocalChaos('table_flip', null, null);
+    }, 650);
+  };
+
+  const handleSlamPointerUp = () => {
+    const wasFlipped = flipTriggeredRef.current;
+    clearFlipTimers();
+    if (!wasFlipped) {
+      triggerLocalChaos('table_slam', null, null);
+    }
+  };
+
   useEffect(() => {
     return () => {
+      clearFlipTimers();
       if (botRetaliateTimerRef.current) {
         window.clearTimeout(botRetaliateTimerRef.current);
       }
     };
   }, []);
 
-  // Process remote friends' incoming chaos events (skip our own echo so it never double-fires!)
+  // Process ALL remote friends' incoming chaos events via queue (NEVER clobber simultaneous attacks!)
   useEffect(() => {
-    if (!chaosMode || !latestChaosEvent) return;
-    if (latestChaosEvent.id === lastChaosIdRef.current) return;
-    lastChaosIdRef.current = latestChaosEvent.id;
-    if (latestChaosEvent.fromGuestId === room.viewerGuestId) return;
+    if (!chaosEvents || chaosEvents.length === 0) return;
+    for (const ev of chaosEvents) {
+      if (processedChaosIdsRef.current.has(ev.id)) continue;
+      processedChaosIdsRef.current.add(ev.id);
+      // Cap tracked set size
+      if (processedChaosIdsRef.current.size > 120) {
+        const first = processedChaosIdsRef.current.values().next().value;
+        if (first !== undefined) processedChaosIdsRef.current.delete(first);
+      }
+      if (ev.fromGuestId === room.viewerGuestId) continue;
 
-    executeChaosAnimation({
-      id: latestChaosEvent.id,
-      fromName: latestChaosEvent.fromName,
-      fromSeat: latestChaosEvent.fromSeat,
-      targetSeat: latestChaosEvent.targetSeat,
-      kind: latestChaosEvent.kind,
-      tileKind: latestChaosEvent.tileKind,
-    });
-  }, [chaosMode, latestChaosEvent, room.viewerGuestId, bottomSeat, rightSeat, topSeat, leftSeat, room.seats]);
+      if (!chaosMode) {
+        // Cheeky non-VR slap bait toast when a friend attacks you while you're in Normal 3D!
+        if (ev.targetSeat === bottomSeat && ev.kind !== 'stinger') {
+          const emoji = WEAPON_EMOJI[ev.kind as ArmedChaosWeapon] ?? '💥';
+          setNonVrBaitToast({
+            id: ev.id,
+            text: `${emoji} ${ev.fromName} just attacked you in VR Fun!`,
+          });
+        }
+        continue;
+      }
+
+      executeChaosAnimation({
+        id: ev.id,
+        fromName: ev.fromName,
+        fromSeat: ev.fromSeat,
+        targetSeat: ev.targetSeat,
+        kind: ev.kind,
+        tileKind: ev.tileKind,
+        stingerId: ev.stingerId,
+        comboCount: ev.comboCount,
+      });
+    }
+  }, [chaosMode, chaosEvents, room.viewerGuestId, bottomSeat, rightSeat, topSeat, leftSeat, room.seats]);
+
+  const lastExternalFlipRef = useRef<number>(externalFlipNonce);
+  useEffect(() => {
+    if (externalFlipNonce > lastExternalFlipRef.current) {
+      lastExternalFlipRef.current = externalFlipNonce;
+      if (chaosModeRef.current) {
+        triggerLocalChaosRef.current('table_flip', null, null);
+      }
+    }
+  }, [externalFlipNonce]);
+
+  useEffect(() => {
+    if (!nonVrBaitToast) return;
+    const t = window.setTimeout(() => setNonVrBaitToast(null), 4800);
+    return () => window.clearTimeout(t);
+  }, [nonVrBaitToast]);
 
   useEffect(() => {
     if (!chaosBanner) return;
-    const t = window.setTimeout(() => setChaosBanner(null), 1750);
+    const t = window.setTimeout(() => setChaosBanner(null), 1950);
     return () => window.clearTimeout(t);
   }, [chaosBanner]);
 
   useEffect(() => {
     if (!povSplat) return;
-    const t = window.setTimeout(() => setPovSplat(null), 2200);
+    const t = window.setTimeout(() => setPovSplat(null), 2600);
     return () => window.clearTimeout(t);
   }, [povSplat]);
 
@@ -1870,69 +2350,146 @@ export function MahjongTable3D({
             </div>
             <div className="mj-last-discard-card__meta">
               <strong>{formatTileShort(hand.lastDiscard.tile.kind)}</strong>
-              <span>{room.seats[hand.lastDiscard.seat].name.split(' ')[0]}</span>
+              <span>{formatShortTargetName(room.seats[hand.lastDiscard.seat].name)}</span>
             </div>
           </button>
         )}
 
-        {/* Full Crisp 2D Discard Inspector Overlay (1-tap zoom of every thrown tile on the table!) */}
+        {/* Full Crisp 2D Discard Inspector Overlay (Full-Viewport Sheet on Mobile + Escape/Backdrop Dismiss!) */}
         {discardInspectorOpen && (
-          <div className="mj-discard-zoom" role="dialog" aria-label="All Discarded Tiles">
-            <div className="mj-discard-zoom__head">
-              <div className="mj-discard-zoom__title">
-                <Eye size={14} />
-                <span>Table Discards (Big View)</span>
+          <div
+            className="mj-discard-zoom-backdrop"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setDiscardInspectorOpen(false);
+            }}
+          >
+            <div className="mj-discard-zoom" role="dialog" aria-label="All Discarded Tiles">
+              <div className="mj-discard-zoom__head">
+                <div className="mj-discard-zoom__title">
+                  <Eye size={14} />
+                  <span>Table Discards (Big View)</span>
+                </div>
+                <button
+                  type="button"
+                  className="mj-icon-btn mj-discard-zoom__close"
+                  onClick={() => setDiscardInspectorOpen(false)}
+                  aria-label="Close big discard view"
+                >
+                  <X size={16} />
+                </button>
               </div>
-              <button
-                type="button"
-                className="mj-icon-btn mj-icon-btn--xs"
-                onClick={() => setDiscardInspectorOpen(false)}
-                aria-label="Close big discard view"
-              >
-                <X size={14} />
-              </button>
-            </div>
-            <div className="mj-discard-zoom__rows">
-              {([topSeat, leftSeat, rightSeat, bottomSeat] as SeatIndex[]).map((seatIdx) => {
-                const p = room.seats[seatIdx];
-                const discs = hand.players[seatIdx].discards;
-                const wind = WIND_LABELS[SEAT_WINDS[seatIdx]];
-                return (
-                  <div key={seatIdx} className="mj-discard-zoom__row">
-                    <div className="mj-discard-zoom__seat">
-                      <span className="mj-wind-chip">{wind.zh}</span>
-                      <strong>{p.name}</strong>
-                      <span>({discs.length})</span>
+              <div className="mj-discard-zoom__rows">
+                {([topSeat, leftSeat, rightSeat, bottomSeat] as SeatIndex[]).map((seatIdx) => {
+                  const p = room.seats[seatIdx];
+                  const discs = hand.players[seatIdx].discards;
+                  const wind = WIND_LABELS[SEAT_WINDS[seatIdx]];
+                  return (
+                    <div key={seatIdx} className="mj-discard-zoom__row">
+                      <div className="mj-discard-zoom__seat">
+                        <span className="mj-wind-chip">{wind.zh}</span>
+                        <strong>{p.name}</strong>
+                        <span>({discs.length})</span>
+                      </div>
+                      <div className="mj-discard-zoom__tiles">
+                        {discs.length === 0 ? (
+                          <span className="mj-discard-zoom__empty">No discards yet</span>
+                        ) : (
+                          discs.map((entry) => (
+                            <MahjongTile
+                              key={entry.tile.id}
+                              kind={entry.tile.kind}
+                              size="sm"
+                              highlighted={hand.lastDiscard?.tile.id === entry.tile.id}
+                              claimed={entry.claimedBy !== null}
+                              showIndex
+                            />
+                          ))
+                        )}
+                      </div>
                     </div>
-                    <div className="mj-discard-zoom__tiles">
-                      {discs.length === 0 ? (
-                        <span className="mj-discard-zoom__empty">No discards yet</span>
-                      ) : (
-                        discs.map((entry) => (
-                          <MahjongTile
-                            key={entry.tile.id}
-                            kind={entry.tile.kind}
-                            size="sm"
-                            highlighted={hand.lastDiscard?.tile.id === entry.tile.id}
-                            claimed={entry.claimedBy !== null}
-                            showIndex
-                          />
-                        ))
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}
 
-        {/* Hilarious Non-Blocking POV Screen Splat when a Friend or Bot Nails YOU! */}
+        {/* Cheeky Non-VR Slap Bait Toast when a friend attacks you from VR Fun! */}
+        {!chaosMode && nonVrBaitToast && (
+          <div key={nonVrBaitToast.id} className="mj-vr-bait-toast" role="status">
+            <span>{nonVrBaitToast.text}</span>
+            {onEnterChaos && (
+              <button
+                type="button"
+                className="mj-btn mj-btn--gold mj-btn--sm"
+                onClick={() => {
+                  setNonVrBaitToast(null);
+                  onEnterChaos();
+                }}
+              >
+                Switch to VR Fun
+              </button>
+            )}
+            <button
+              type="button"
+              className="mj-toast-close"
+              onClick={() => setNonVrBaitToast(null)}
+              aria-label="Dismiss"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+
+        {/* Mid-Air SWAT BACK Parry Prompt during incoming attacks! */}
+        {chaosMode && parryWindow && (
+          <button
+            type="button"
+            className="mj-parry-btn"
+            onClick={handleParryAttempt}
+            aria-label="Swat incoming projectile back"
+          >
+            <span>✋ SWAT BACK {parryWindow.emoji}!</span>
+            <small>TAP or SPACE</small>
+          </button>
+        )}
+
+        {/* Interactive Swipe-to-Wipe POV Screen Splat when a Friend or Bot Nails YOU! */}
         {chaosMode && povSplat && (
           <div
             key={povSplat.id}
-            className={`mj-pov-splat mj-pov-splat--${povSplat.kind}`}
-            aria-hidden="true"
+            className={`mj-pov-splat mj-pov-splat--${povSplat.kind} ${
+              povSplat.kind === 'pie' ||
+              povSplat.kind === 'tomato' ||
+              povSplat.kind === 'coffee' ||
+              povSplat.kind === 'boba'
+                ? 'is-wipeable'
+                : ''
+            }`}
+            onPointerDown={() => {
+              if (
+                povSplat.kind === 'pie' ||
+                povSplat.kind === 'tomato' ||
+                povSplat.kind === 'coffee' ||
+                povSplat.kind === 'boba'
+              ) {
+                soundEngine.playSelect();
+                setPovSplat(null);
+              }
+            }}
+            onPointerMove={(e) => {
+              if (e.buttons > 0 || e.pointerType === 'touch') {
+                setPovSplat((cur) => {
+                  if (!cur || cur.id !== povSplat.id) return cur;
+                  if (cur.wipeHits >= 2) {
+                    soundEngine.playSelect();
+                    return null;
+                  }
+                  return { ...cur, wipeHits: cur.wipeHits + 1 };
+                });
+              }
+            }}
+            title="Tap or swipe to wipe off!"
           >
             {povSplat.kind === 'pie' && (
               <svg viewBox="0 0 320 220" className="mj-pov-splat__svg">
@@ -1994,8 +2551,17 @@ export function MahjongTable3D({
                 <circle cx="216" cy="88" r="10" fill="#1e120c" />
               </svg>
             )}
+            {(povSplat.kind === 'pie' ||
+              povSplat.kind === 'tomato' ||
+              povSplat.kind === 'coffee' ||
+              povSplat.kind === 'boba') && (
+              <span className="mj-pov-splat__wipe-hint">Swipe / tap to wipe</span>
+            )}
             {povSplat.kind === 'slipper' && <div className="mj-pov-splat__stamp">🩴 SMACK!!</div>}
             {povSplat.kind === 'slap' && <div className="mj-pov-splat__stamp">👋 SLAP!!</div>}
+            {povSplat.kind === 'plunger' && <div className="mj-pov-splat__stamp">🪠 SCHLUCK!!</div>}
+            {povSplat.kind === 'cash' && <div className="mj-pov-splat__stamp">💵 KA-CHING!!</div>}
+            {povSplat.kind === 'chicken' && <div className="mj-pov-splat__stamp">🐔 BAAAWWK!!</div>}
             {(povSplat.kind === 'duck' || povSplat.kind === 'tile_bonk') && (
               <div className="mj-pov-splat__stamp">
                 {povSplat.kind === 'duck' ? '🦆 QUACK!!' : '🀄 BONK!!'}
@@ -2017,17 +2583,128 @@ export function MahjongTable3D({
             <span>{chaosBanner.sub}</span>
           </div>
         )}
+
+        {/* Meme Soundboard & Salty Quips Popover */}
+        {chaosMode && soundboardOpen && (
+          <div className="mj-chaos-popover" role="dialog" aria-label="Meme Soundboard">
+            <div className="mj-chaos-popover__head">
+              <strong>🔊 Meme Soundboard</strong>
+              <button
+                type="button"
+                className="mj-icon-btn mj-icon-btn--xs"
+                onClick={() => setSoundboardOpen(false)}
+                aria-label="Close soundboard"
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <div className="mj-soundboard-grid">
+              {SOUNDBOARD_STINGERS.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className="mj-soundboard-btn"
+                  onClick={() => {
+                    triggerLocalChaos('stinger', null, null, { stingerId: s.id });
+                  }}
+                >
+                  <span>{s.emoji}</span>
+                  <strong>{s.label}</strong>
+                </button>
+              ))}
+            </div>
+            <div className="mj-soundboard-shouts">
+              {QUICK_SHOUTS.map((q) => (
+                <button
+                  key={q.text}
+                  type="button"
+                  className="mj-shout-chip"
+                  onClick={() => {
+                    onSendReaction?.(q.emoji, q.text);
+                    setSoundboardOpen(false);
+                  }}
+                >
+                  {q.emoji} {q.text}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* VR Avatar Drip Customizer Popover (Synced Live to All Friends!) */}
+        {chaosMode && avatarPickerOpen && avatarStyle && onUpdateAvatarStyle && (
+          <div className="mj-chaos-popover mj-chaos-popover--drip" role="dialog" aria-label="VR Avatar Drip">
+            <div className="mj-chaos-popover__head">
+              <strong>🎩 Your VR Avatar Drip</strong>
+              <button
+                type="button"
+                className="mj-icon-btn mj-icon-btn--xs"
+                onClick={() => setAvatarPickerOpen(false)}
+                aria-label="Close avatar drip"
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <div className="mj-drip-group">
+              <span>Hat</span>
+              <div className="mj-drip-row">
+                {VR_HAT_OPTIONS.map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    className={`mj-drip-chip ${avatarStyle.hat === h.id ? 'is-active' : ''}`}
+                    onClick={() => onUpdateAvatarStyle({ ...avatarStyle, hat: h.id })}
+                    title={h.label}
+                  >
+                    {h.emoji} {h.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="mj-drip-group">
+              <span>Face</span>
+              <div className="mj-drip-row">
+                {VR_FACE_OPTIONS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    className={`mj-drip-chip ${avatarStyle.face === f.id ? 'is-active' : ''}`}
+                    onClick={() => onUpdateAvatarStyle({ ...avatarStyle, face: f.id })}
+                    title={f.label}
+                  >
+                    {f.emoji} {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="mj-drip-group">
+              <span>Shirt</span>
+              <div className="mj-drip-colors">
+                {VR_SHIRT_COLORS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    className={`mj-drip-swatch ${avatarStyle.shirtHex === hex ? 'is-active' : ''}`}
+                    style={{ backgroundColor: hex }}
+                    onClick={() => onUpdateAvatarStyle({ ...avatarStyle, shirtHex: hex })}
+                    aria-label={`Shirt color ${hex}`}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Dedicated Non-Overlapping VR Chaos Slapstick Arsenal (Mobile & Desktop Friendly!) */}
+      {/* Dedicated Non-Overlapping VR Chaos 2.5 Slapstick Arsenal (Mobile & Desktop Friendly!) */}
       {chaosMode && (
         <div className="mj-chaos-bar" role="toolbar" aria-label="VR Chaos slapstick arsenal">
           <div className="mj-chaos-targets" aria-label="Pick opponent target">
             {(
               [
-                { side: 'left' as const, seat: leftSeat, label: room.seats[leftSeat].name.split(' ')[0] },
-                { side: 'top' as const, seat: topSeat, label: room.seats[topSeat].name.split(' ')[0] },
-                { side: 'right' as const, seat: rightSeat, label: room.seats[rightSeat].name.split(' ')[0] },
+                { side: 'left' as const, seat: leftSeat, label: formatShortTargetName(room.seats[leftSeat].name) },
+                { side: 'top' as const, seat: topSeat, label: formatShortTargetName(room.seats[topSeat].name) },
+                { side: 'right' as const, seat: rightSeat, label: formatShortTargetName(room.seats[rightSeat].name) },
               ] as const
             ).map((t) => (
               <button
@@ -2107,14 +2784,6 @@ export function MahjongTable3D({
             </button>
             <button
               type="button"
-              className={`mj-chaos-btn ${armedWeapon === 'duck' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('duck')}
-              title="Throw squeaky rubber duck"
-            >
-              <span>🦆</span>
-            </button>
-            <button
-              type="button"
               className={`mj-chaos-btn ${armedWeapon === 'boba' ? 'is-armed' : ''}`}
               onClick={() => fireArmedWeapon('boba')}
               title="Throw iced boba tea"
@@ -2123,12 +2792,76 @@ export function MahjongTable3D({
             </button>
             <button
               type="button"
-              className="mj-chaos-btn"
-              onClick={() => triggerLocalChaos('table_slam', null, null)}
-              title="Slam the parlor table!"
+              className={`mj-chaos-btn ${armedWeapon === 'plunger' ? 'is-armed' : ''}`}
+              onClick={() => fireArmedWeapon('plunger')}
+              title="Stick a toilet plunger to their forehead!"
             >
+              <span>🪠</span>
+            </button>
+            <button
+              type="button"
+              className={`mj-chaos-btn ${armedWeapon === 'cash' ? 'is-armed' : ''}`}
+              onClick={() => fireArmedWeapon('cash')}
+              title="Blast them with a cash cannon!"
+            >
+              <span>💵</span>
+            </button>
+            <button
+              type="button"
+              className={`mj-chaos-btn ${armedWeapon === 'chicken' ? 'is-armed' : ''}`}
+              onClick={() => fireArmedWeapon('chicken')}
+              title="Chuck a screaming rubber chicken!"
+            >
+              <span>🐔</span>
+            </button>
+            <button
+              type="button"
+              className={`mj-chaos-btn ${armedWeapon === 'duck' ? 'is-armed' : ''}`}
+              onClick={() => fireArmedWeapon('duck')}
+              title="Throw squeaky rubber duck"
+            >
+              <span>🦆</span>
+            </button>
+            <button
+              type="button"
+              className={`mj-chaos-btn is-flip-hold ${flipHoldProgress > 0 ? 'is-charging' : ''}`}
+              onPointerDown={handleSlamPointerDown}
+              onPointerUp={handleSlamPointerUp}
+              onPointerLeave={clearFlipTimers}
+              onPointerCancel={clearFlipTimers}
+              title="Tap to Slam Table — HOLD to FLIP THE TABLE (掀桌)!!"
+            >
+              <span
+                className="mj-flip-fill"
+                style={{ width: `${flipHoldProgress}%` }}
+                aria-hidden="true"
+              />
               <span>💥</span>
             </button>
+            <button
+              type="button"
+              className={`mj-chaos-btn ${soundboardOpen ? 'is-armed' : ''}`}
+              onClick={() => {
+                setSoundboardOpen((o) => !o);
+                setAvatarPickerOpen(false);
+              }}
+              title="Meme Soundboard & Salty Shouts"
+            >
+              <Volume2 size={13} />
+            </button>
+            {avatarStyle && onUpdateAvatarStyle && (
+              <button
+                type="button"
+                className={`mj-chaos-btn ${avatarPickerOpen ? 'is-armed' : ''}`}
+                onClick={() => {
+                  setAvatarPickerOpen((o) => !o);
+                  setSoundboardOpen(false);
+                }}
+                title="Customize your VR Avatar Hat & Face"
+              >
+                <Sparkles size={13} />
+              </button>
+            )}
             {onExitChaos && (
               <button
                 type="button"

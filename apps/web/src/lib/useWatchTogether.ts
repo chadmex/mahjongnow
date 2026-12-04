@@ -166,7 +166,11 @@ export function useWatchTogether({
             try {
               await slot.pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
               for (const c of slot.pendingIce.splice(0)) {
-                await slot.pc.addIceCandidate(new RTCIceCandidate(c));
+                try {
+                  await slot.pc.addIceCandidate(new RTCIceCandidate(c));
+                } catch {
+                  // ignore individual stale candidates
+                }
               }
             } catch {
               // ignore transient renegotiation errors
@@ -258,13 +262,21 @@ export function useWatchTogether({
           try {
             await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
             for (const c of viewerPendingIceRef.current.splice(0)) {
-              await pc.addIceCandidate(new RTCIceCandidate(c));
+              try {
+                await pc.addIceCandidate(new RTCIceCandidate(c));
+              } catch {
+                // ignore stale candidate
+              }
             }
+            if (viewerPcRef.current !== pc) return;
             const answer = await pc.createAnswer();
+            if (viewerPcRef.current !== pc) return;
             await pc.setLocalDescription(answer);
             sendWatchSignal(fromGuestId, { kind: 'answer', sdp: answer });
           } catch {
-            cleanupViewer();
+            if (viewerPcRef.current === pc) {
+              cleanupViewer();
+            }
           }
         }
       },

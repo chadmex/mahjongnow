@@ -1,8 +1,10 @@
+import { getWaitingTiles } from './evaluator.js';
 import { getLegalActions } from './game.js';
 import {
   ALL_TILE_KINDS,
   SEAT_WINDS,
   TILE_KIND_INDEX,
+  getNextDoraKind,
   getTileRank,
   getTileSuit,
   isDragonTile,
@@ -22,7 +24,48 @@ import type {
 } from './types.js';
 
 /**
- * Heuristic score for how coherent and ruleset-aligned a concealed hand is.
+ * Computes tiles guaranteed safe (Genbutsu) against all active Riichi opponents:
+ * tiles already discarded by each Riichi player, or discarded by anyone after their Riichi turn.
+ */
+function computeGenbutsuSafeTiles(state: HandState, selfSeat: SeatIndex): Set<TileKind> {
+  const riichiOppSeats = ([0, 1, 2, 3] as SeatIndex[]).filter(
+    (s) => s !== selfSeat && state.players[s].isRiichi,
+  );
+  if (riichiOppSeats.length === 0) return new Set();
+
+  let intersection: Set<TileKind> | null = null;
+  for (const opp of riichiOppSeats) {
+    const oppPlayer = state.players[opp];
+    const safeForOpp = new Set<TileKind>();
+    let declTurn = Infinity;
+    for (const d of oppPlayer.discards) {
+      safeForOpp.add(d.tile.kind);
+      if (d.isRiichiDeclaration && d.turnNumber < declTurn) {
+        declTurn = d.turnNumber;
+      }
+    }
+    if (declTurn < Infinity) {
+      for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+        for (const d of state.players[s].discards) {
+          if (d.turnNumber >= declTurn) safeForOpp.add(d.tile.kind);
+        }
+      }
+    }
+    if (intersection === null) {
+      intersection = safeForOpp;
+    } else {
+      const next = new Set<TileKind>();
+      for (const k of intersection) {
+        if (safeForOpp.has(k)) next.add(k);
+      }
+      intersection = next;
+    }
+  }
+  return intersection ?? new Set();
+}
+
+/**
+ * Heuristic score for how coherent, high-value, and ruleset-aligned a concealed hand is.
  * Uses ONLY the bot's own tiles and public information.
  */
 function scoreConcealedStructure(
@@ -31,6 +74,7 @@ function scoreConcealedStructure(
   prevalentWind: TileKind,
   publicCounts: Record<TileKind, number>,
   rulesetId: RulesetId,
+  doraKinds: ReadonlySet<TileKind>,
 ): number {
   const counts = new Array<number>(ALL_TILE_KINDS.length).fill(0);
   for (const k of kinds) {
@@ -38,6 +82,13 @@ function scoreConcealedStructure(
   }
 
   let score = 0;
+
+  // Value Dora tiles in Riichi mode!
+  if (rulesetId === 'riichi' && doraKinds.size > 0) {
+    for (const k of kinds) {
+      if (doraKinds.has(k)) score += 9;
+    }
+  }
 
   // Flush bias for higher-minimum rulesets (MCR / HK New 18 / ORAMA)
   if (rulesetId === 'mcr' || rulesetId === 'hk-new18' || rulesetId === 'orama-18') {
@@ -48,7 +99,7 @@ function scoreConcealedStructure(
     }
     const maxSuitCount = Math.max(suitTotals.m, suitTotals.p, suitTotals.s);
     if (maxSuitCount >= 7) {
-      score += (maxSuitCount - 6) * 4.5;
+      score += (maxSuitCount - 6) * 5;
     }
   }
 
@@ -59,7 +110,7 @@ function scoreConcealedStructure(
       const k = ALL_TILE_KINDS[i]!;
       working[i]! -= 3;
       const isValueHonor = isDragonTile(k) || k === seatWind || k === prevalentWind;
-      score += isValueHonor ? 44 : 36;
+      score += isValueHonor ? 46 : 36;
     }
   }
 
@@ -87,7 +138,7 @@ function scoreConcealedStructure(
       working[i]! -= 2;
       pairs += 1;
       const isValueHonor = isDragonTile(k) || k === seatWind || k === prevalentWind;
-      score += pairs === 1 ? (isValueHonor ? 20 : 16) : isValueHonor ? 16 : 11;
+      score += pairs === 1 ? (isValueHonor ? 21 : 16) : isValueHonor ? 16 : 11;
     }
   }
 
@@ -154,6 +205,9 @@ function chooseBestDiscard(
   prevalentWind: TileKind,
   publicCounts: Record<TileKind, number>,
   rulesetId: RulesetId,
+  doraKinds: ReadonlySet<TileKind>,
+  safeAgainstRiichi: ReadonlySet<TileKind>,
+  defenseMode: boolean,
 ): TileInstance {
   let bestTile = concealed[0]!;
   let bestScore = -Infinity;
@@ -171,9 +225,28 @@ function chooseBestDiscard(
       prevalentWind,
       publicCounts,
       rulesetId,
+      doraKinds,
     );
 
-    score += (publicCounts[candidate.kind] ?? 0) * 0.35;
+    const deadCount = publicCounts[candidate.kind] ?? 0;
+    score += deadCount * 0.35;
+
+    // Riichi fold/defense mode: heavily prefer Genbutsu safe tiles & dead honors over live middle/Dora tiles!
+    if (defenseMode) {
+      if (safeAgainstRiichi.has(candidate.kind)) {
+        score += 55;
+      } else if (isHonorTile(candidate.kind) && deadCount >= 2) {
+        score += 24;
+      } else if (isSuitTile(candidate.kind)) {
+        const rank = getTileRank(candidate.kind)!;
+        if (rank >= 3 && rank <= 7 && deadCount === 0) {
+          score -= 22;
+        }
+      }
+      if (doraKinds.has(candidate.kind) && !safeAgainstRiichi.has(candidate.kind)) {
+        score -= 28;
+      }
+    }
 
     if (isSuitTile(candidate.kind)) {
       const suit = getTileSuit(candidate.kind)!;
@@ -207,16 +280,48 @@ export function chooseBotAction(state: HandState, seat: SeatIndex): PlayerAction
   const publicCounts = countPublicTiles(state);
   const player = state.players[seat];
 
+  const doraKinds = new Set<TileKind>(
+    state.rulesetId === 'riichi'
+      ? state.doraIndicators.map((d) => getNextDoraKind(d.kind))
+      : [],
+  );
+  const anyOppRiichi = ([0, 1, 2, 3] as SeatIndex[]).some(
+    (s) => s !== seat && state.players[s].isRiichi,
+  );
+  const safeAgainstRiichi = anyOppRiichi ? computeGenbutsuSafeTiles(state, seat) : new Set<TileKind>();
+
   // 1. Always take a Win immediately!
   const winOpt = legal.find((o) => o.action.type === 'win_tsumo' || o.action.type === 'win_ron');
   if (winOpt) return winOpt.action;
 
   // 2. Own turn ('discard' phase)
   if (state.phase === 'discard') {
-    // In Riichi mode, declare Riichi immediately when Tenpai & closed!
-    const riichiOpt = legal.find((o) => o.action.type === 'riichi');
-    if (riichiOpt) {
-      return riichiOpt.action;
+    // In Riichi mode, pick the BEST Riichi discard (maximizing live non-Furiten wait outs!)
+    const riichiOpts = legal.filter((o) => o.action.type === 'riichi');
+    if (riichiOpts.length > 0) {
+      let bestRiichi = riichiOpts[0]!.action;
+      let bestOuts = -Infinity;
+      const ownDiscardKinds = new Set(player.discards.map((d) => d.tile.kind));
+
+      for (const opt of riichiOpts) {
+        if (opt.action.type !== 'riichi') continue;
+        const discId = opt.action.tileId;
+        const remaining = player.concealed.filter((t) => t.id !== discId);
+        const waits = getWaitingTiles(remaining, player.melds.length, 'riichi');
+        const isFuriten = waits.some((w) => ownDiscardKinds.has(w));
+        let outs = 0;
+        for (const w of waits) {
+          const ownHolding = remaining.filter((t) => t.kind === w).length;
+          const live = Math.max(0, 4 - (publicCounts[w] ?? 0) - ownHolding);
+          outs += live + (doraKinds.has(w) ? 1.5 : 0);
+        }
+        const total = outs - (isFuriten ? 6 : 0);
+        if (total > bestOuts) {
+          bestOuts = total;
+          bestRiichi = opt.action;
+        }
+      }
+      return bestRiichi;
     }
 
     // If locked in Riichi, only legal discard is the newly drawn tile
@@ -225,17 +330,24 @@ export function chooseBotAction(state: HandState, seat: SeatIndex): PlayerAction
       return onlyDiscard ? onlyDiscard.action : legal[0]!.action;
     }
 
-    // Concealed Kong: worth taking when wall has tiles left
+    // Concealed Kong: avoid gifting Kan Dora when an opponent is already in Riichi!
     const concealedKong = legal.find((o) => o.action.type === 'kong_concealed');
-    if (concealedKong && state.wall.length >= 4) {
+    if (concealedKong && state.wall.length >= 4 && !anyOppRiichi) {
       return concealedKong.action;
     }
 
-    // Added Kong: take when wall has tiles left
+    // Added Kong: skip if an opponent is in Riichi (high Chankan + Kan Dora risk!)
     const addedKong = legal.find((o) => o.action.type === 'kong_added');
-    if (addedKong && state.wall.length >= 6) {
+    if (addedKong && state.wall.length >= 6 && !anyOppRiichi) {
       return addedKong.action;
     }
+
+    // Check if bot is already Tenpai (if Tenpai, keep pushing; otherwise fold defensively against Riichi!)
+    const isAlreadyTenpai = player.concealed.some((cand) => {
+      const rem = player.concealed.filter((t) => t.id !== cand.id);
+      return getWaitingTiles(rem, player.melds.length, state.rulesetId).length > 0;
+    });
+    const defenseMode = anyOppRiichi && !isAlreadyTenpai;
 
     const discardTile = chooseBestDiscard(
       player.concealed,
@@ -243,6 +355,9 @@ export function chooseBotAction(state: HandState, seat: SeatIndex): PlayerAction
       prevalentWind,
       publicCounts,
       state.rulesetId,
+      doraKinds,
+      safeAgainstRiichi,
+      defenseMode,
     );
     return { type: 'discard', tileId: discardTile.id };
   }
@@ -252,6 +367,11 @@ export function chooseBotAction(state: HandState, seat: SeatIndex): PlayerAction
     const tileKind = state.pendingClaim.tile.kind;
     const isValueHonor =
       isDragonTile(tileKind) || tileKind === seatWind || tileKind === prevalentWind;
+
+    // Don't carelessly open hands while an opponent is in Riichi unless calling a Value Honor
+    if (anyOppRiichi && !isValueHonor) {
+      return { type: 'pass' };
+    }
 
     // In Riichi mode, stay closed unless calling a guaranteed Yaku (Yakuhai or Tanyao)
     const alreadyHasOpenYaku =
@@ -268,17 +388,35 @@ export function chooseBotAction(state: HandState, seat: SeatIndex): PlayerAction
       return { type: 'pass' };
     }
 
+    // High-minimum-fan discipline for MCR (8 Fan) / HK New 18 (3 Fan): avoid opening weak directionless hands!
+    const suitCounts: Record<Suit, number> = { m: 0, p: 0, s: 0 };
+    for (const t of player.concealed) {
+      const s = getTileSuit(t.kind);
+      if (s) suitCounts[s] += 1;
+    }
+    const dominantSuitCount = Math.max(suitCounts.m, suitCounts.p, suitCounts.s);
+    const hasHighValuePlan =
+      isValueHonor ||
+      alreadyHasOpenYaku ||
+      dominantSuitCount >= 8 ||
+      player.melds.length >= 2;
+
+    if (state.rulesetId === 'mcr' && !hasHighValuePlan) {
+      return { type: 'pass' };
+    }
+
     const currentScore = scoreConcealedStructure(
       player.concealed.map((t) => t.kind),
       seatWind,
       prevalentWind,
       publicCounts,
       state.rulesetId,
+      doraKinds,
     );
 
-    // Check Exposed Kong
+    // Check Exposed Kong (avoid against Riichi)
     const kongOpt = legal.find((o) => o.action.type === 'kong_exposed');
-    if (kongOpt && state.wall.length >= 6 && (state.rulesetId !== 'riichi' || isValueHonor)) {
+    if (kongOpt && state.wall.length >= 6 && !anyOppRiichi && (state.rulesetId !== 'riichi' || isValueHonor)) {
       return kongOpt.action;
     }
 
@@ -294,6 +432,9 @@ export function chooseBotAction(state: HandState, seat: SeatIndex): PlayerAction
         prevalentWind,
         publicCounts,
         state.rulesetId,
+        doraKinds,
+        safeAgainstRiichi,
+        false,
       );
       const afterDiscardKinds = kept.filter((t) => t.id !== bestDiscard.id).map((t) => t.kind);
       const newScore =
@@ -304,9 +445,11 @@ export function chooseBotAction(state: HandState, seat: SeatIndex): PlayerAction
           prevalentWind,
           publicCounts,
           state.rulesetId,
+          doraKinds,
         );
 
-      if (isValueHonor || newScore >= currentScore + 8) {
+      const pongThreshold = state.rulesetId === 'hk-new18' || state.rulesetId === 'mcr' ? 14 : 8;
+      if (isValueHonor || newScore >= currentScore + pongThreshold) {
         return pongOpt.action;
       }
     }
@@ -325,6 +468,9 @@ export function chooseBotAction(state: HandState, seat: SeatIndex): PlayerAction
         prevalentWind,
         publicCounts,
         state.rulesetId,
+        doraKinds,
+        safeAgainstRiichi,
+        false,
       );
       const afterDiscardKinds = kept.filter((t) => t.id !== bestDiscard.id).map((t) => t.kind);
       const newScore =
@@ -335,9 +481,10 @@ export function chooseBotAction(state: HandState, seat: SeatIndex): PlayerAction
           prevalentWind,
           publicCounts,
           state.rulesetId,
+          doraKinds,
         );
       const gain = newScore - currentScore;
-      const threshold = state.rulesetId === 'mcr' || state.rulesetId === 'hk-new18' ? 18 : 14;
+      const threshold = state.rulesetId === 'mcr' || state.rulesetId === 'hk-new18' ? 20 : 14;
       if (gain >= threshold && (!bestChow || gain > bestChow.gain)) {
         bestChow = { action: opt.action, gain };
       }

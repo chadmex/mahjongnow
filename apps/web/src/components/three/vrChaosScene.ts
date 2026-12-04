@@ -1,10 +1,20 @@
 import * as THREE from 'three';
-import type { TileKind } from '@mahjongnow/engine';
+import type { TileKind, VrAvatarStyle } from '@mahjongnow/engine';
 import { getTileFaceTexture } from './tileTextures';
 
 export type ChaosSide = 'top' | 'left' | 'right';
-export type VrChaosPropKind = 'tile_bonk' | 'slipper' | 'pie' | 'tomato' | 'coffee' | 'duck' | 'boba';
-export type VrHitStyle = 'slap' | VrChaosPropKind;
+export type VrChaosPropKind =
+  | 'tile_bonk'
+  | 'slipper'
+  | 'pie'
+  | 'tomato'
+  | 'coffee'
+  | 'duck'
+  | 'boba'
+  | 'plunger'
+  | 'cash'
+  | 'chicken';
+export type VrHitStyle = 'slap' | 'boxing_punch' | VrChaosPropKind;
 
 export interface VrAvatarRig {
   side: ChaosSide;
@@ -12,9 +22,12 @@ export interface VrAvatarRig {
   bodyGroup: THREE.Group;
   headPivot: THREE.Group;
   hatGroup: THREE.Group;
+  faceAccGroup: THREE.Group;
   propeller: THREE.Object3D | null;
   skinMat: THREE.MeshStandardMaterial;
+  shirtMat: THREE.MeshStandardMaterial;
   baseSkinColor: THREE.Color;
+  appliedStyleKey: string;
   leftEye: THREE.Group;
   rightEye: THREE.Group;
   leftPupil: THREE.Mesh;
@@ -31,14 +44,22 @@ export interface VrAvatarRig {
   tomatoSplat: THREE.Group;
   coffeeSplat: THREE.Group;
   bobaSplat: THREE.Group;
+  plungerSplat: THREE.Group;
   slapMark: THREE.Mesh;
   hitTime: number;
   hitDir: number;
+  uppercutTime: number;
+  launchTime: number;
+  launchDuration: number;
+  launchPower: number;
+  launchSpinDir: number;
+  victoryTime: number;
   jumpTime: number;
   pieSplatTime: number;
   tomatoSplatTime: number;
   coffeeSplatTime: number;
   bobaSplatTime: number;
+  plungerTime: number;
   slapMarkTime: number;
   rageLevel: number;
   rageTimer: number;
@@ -49,15 +70,18 @@ export interface VrAvatarRig {
 }
 
 export interface ChaosProjectile {
+  id: number;
   mesh: THREE.Object3D;
+  fromSide: ChaosSide | 'bottom';
   startPos: THREE.Vector3;
   targetPos: THREE.Vector3;
   targetSide: ChaosSide | 'bottom' | null;
-  kind: 'slap' | VrChaosPropKind;
+  kind: 'slap' | 'boxing_punch' | VrChaosPropKind;
   startTime: number;
   duration: number;
   arcHeight: number;
   impactFired: boolean;
+  parried?: boolean;
   onImpact?: () => void;
 }
 
@@ -70,6 +94,7 @@ interface ChaosParticle {
   life: number;
   baseScale: number;
   grow?: boolean;
+  flutter?: boolean;
 }
 
 export interface VrChaosSystem {
@@ -80,9 +105,21 @@ export interface VrChaosSystem {
   projectiles: ChaosProjectile[];
   cameraShakeTime: number;
   cameraShakePower: number;
+  applyAvatarStyle: (side: ChaosSide, style?: VrAvatarStyle | null) => void;
   triggerHit: (side: ChaosSide, dir?: number, style?: VrHitStyle) => void;
+  triggerSkyLaunch: (side: ChaosSide, power?: number) => void;
+  triggerPovLaunch: (power?: number) => void;
+  triggerPovRecoil: (power?: number) => void;
+  triggerVictoryConfetti: (side: ChaosSide | 'bottom') => void;
+  triggerDealInMeltdown: (side: ChaosSide | 'bottom') => void;
   triggerTableSlam: () => void;
+  triggerTableFlip: () => void;
   launchSlap: (
+    fromSide: ChaosSide | 'bottom',
+    targetSide: ChaosSide | 'bottom',
+    onImpact?: () => void,
+  ) => void;
+  launchBoxingPunch: (
     fromSide: ChaosSide | 'bottom',
     targetSide: ChaosSide | 'bottom',
     onImpact?: () => void,
@@ -94,6 +131,10 @@ export interface VrChaosSystem {
     tileKind?: TileKind | null,
     onImpact?: () => void,
   ) => void;
+  parryIncomingProjectile: (
+    nowMs: number,
+    onCounterImpact?: (targetSide: ChaosSide, kind: 'slap' | VrChaosPropKind) => void,
+  ) => { ok: boolean; fromSide: ChaosSide | null; kind: 'slap' | VrChaosPropKind | null };
   update: (
     nowMs: number,
     dtSec: number,
@@ -102,6 +143,9 @@ export interface VrChaosSystem {
   ) => {
     shakeX: number;
     shakeY: number;
+    povLaunchY: number;
+    povRollZ: number;
+    tableHopY: number;
   };
   dispose: () => void;
 }
@@ -386,6 +430,128 @@ function makeFlyingTileProp(tileKind?: TileKind | null): THREE.Group {
   return g;
 }
 
+/** Giant Glossy Red Boxing Glove for CHI / CHOW Uppercuts!! */
+function makeBoxingGlove(): THREE.Group {
+  const g = new THREE.Group();
+  const leather = new THREE.MeshStandardMaterial({
+    color: 0xd91c24,
+    roughness: 0.26,
+    metalness: 0.08,
+  });
+  const wrap = new THREE.MeshStandardMaterial({ color: 0xfaf7f2, roughness: 0.5 });
+  const gold = new THREE.MeshStandardMaterial({
+    color: 0xffd53d,
+    emissive: 0x8f5b00,
+    emissiveIntensity: 0.35,
+    roughness: 0.28,
+  });
+
+  const fist = new THREE.Mesh(new THREE.SphereGeometry(0.76, 16, 14), leather);
+  fist.scale.set(1.05, 0.92, 1.25);
+  g.add(fist);
+
+  const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), leather);
+  thumb.position.set(0.62, -0.14, 0.22);
+  thumb.scale.set(0.85, 0.85, 1.35);
+  g.add(thumb);
+
+  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.5, 0.58, 14), wrap);
+  cuff.rotation.x = Math.PI / 2;
+  cuff.position.set(0, -0.05, -0.82);
+  g.add(cuff);
+
+  const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), gold);
+  star.position.set(0, 0.58, 0.38);
+  g.add(star);
+
+  g.scale.setScalar(1.22);
+  return g;
+}
+
+/** Red Rubber Toilet Plunger (sticks wobbling onto their forehead!!) */
+function makePlunger(): THREE.Group {
+  const g = new THREE.Group();
+  const rubber = new THREE.MeshStandardMaterial({ color: 0xcc2936, roughness: 0.44 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0xd69f61, roughness: 0.62 });
+
+  const cup = new THREE.Mesh(
+    new THREE.SphereGeometry(0.48, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    rubber,
+  );
+  cup.rotation.x = Math.PI / 2;
+  cup.position.z = 0.25;
+  g.add(cup);
+
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.06, 8, 18), rubber);
+  lip.position.z = 0.32;
+  g.add(lip);
+
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 1.48, 10), wood);
+  handle.rotation.x = Math.PI / 2;
+  handle.position.z = -0.66;
+  g.add(handle);
+
+  g.scale.setScalar(1.06);
+  return g;
+}
+
+/** Stack of Green Cash Bills for Cash Cannon! */
+function makeCashBundle(): THREE.Group {
+  const g = new THREE.Group();
+  const billMat = new THREE.MeshStandardMaterial({ color: 0x22a854, roughness: 0.5 });
+  const bandMat = new THREE.MeshStandardMaterial({ color: 0xf5d042, roughness: 0.35 });
+
+  const stack = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.28, 0.54), billMat);
+  const band = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.3, 0.56), bandMat);
+  g.add(stack, band);
+  g.scale.setScalar(1.15);
+  return g;
+}
+
+/** Screaming Floppy Yellow Rubber Chicken! */
+function makeRubberChicken(): THREE.Group {
+  const g = new THREE.Group();
+  const yellow = new THREE.MeshStandardMaterial({ color: 0xffe02b, roughness: 0.32 });
+  const red = new THREE.MeshStandardMaterial({ color: 0xe62424, roughness: 0.36 });
+  const orange = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.38 });
+
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), yellow);
+  body.scale.set(0.95, 1.35, 0.85);
+  g.add(body);
+
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.72, 10), yellow);
+  neck.position.set(0, 0.62, 0.04);
+  g.add(neck);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), yellow);
+  head.position.set(0, 1.02, 0.08);
+  g.add(head);
+
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.3, 8), orange);
+  beak.rotation.x = Math.PI / 2;
+  beak.position.set(0, 0.98, 0.34);
+  g.add(beak);
+
+  const comb = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.2, 0.26), red);
+  comb.position.set(0, 1.24, 0.06);
+  g.add(comb);
+
+  g.scale.setScalar(1.05);
+  return g;
+}
+
+/** Wobbling Forehead Plunger stuck right onto a victim's face! */
+function makeFacePlungerSplat(): THREE.Group {
+  const g = new THREE.Group();
+  const plunger = makePlunger();
+  plunger.rotation.y = Math.PI;
+  plunger.position.set(0, 1.08, 1.38);
+  plunger.scale.setScalar(0.86);
+  g.add(plunger);
+  g.visible = false;
+  return g;
+}
+
 /** Builds persistent 3D cartoon splats attached directly to an avatar's face! */
 function makeFacePieSplat(): THREE.Group {
   const g = new THREE.Group();
@@ -422,11 +588,11 @@ function makeFaceTomatoSplat(): THREE.Group {
   const seedMat = new THREE.MeshStandardMaterial({ color: 0xffe066, roughness: 0.4 });
 
   const spots: [number, number, number, number][] = [
-    [0.04, 0.82, 1.01, 0.4],
-    [-0.36, 1.02, 0.92, 0.2],
-    [0.42, 0.72, 0.92, 0.22],
-    [-0.24, 0.46, 0.96, 0.18],
-    [0.14, 0.34, 0.98, 0.12],
+    [0.04, 0.82, 1.04, 0.4],
+    [-0.36, 1.02, 0.95, 0.2],
+    [0.42, 0.72, 0.95, 0.22],
+    [-0.24, 0.46, 0.99, 0.18],
+    [0.14, 0.34, 1.01, 0.12],
   ];
   for (const [x, y, z, r] of spots) {
     const m = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), juiceMat);
@@ -454,11 +620,11 @@ function makeFaceCoffeeSplat(): THREE.Group {
   const foamMat = new THREE.MeshStandardMaterial({ color: 0xe6c8a3, roughness: 0.4 });
 
   const blobs: [number, number, number, number][] = [
-    [0.02, 0.8, 1.01, 0.44],
-    [-0.38, 0.96, 0.92, 0.24],
-    [0.42, 0.76, 0.92, 0.24],
-    [-0.18, 0.42, 0.97, 0.2],
-    [0.2, 0.34, 0.98, 0.15],
+    [0.02, 0.8, 1.06, 0.44],
+    [-0.38, 0.96, 0.97, 0.24],
+    [0.42, 0.76, 0.97, 0.24],
+    [-0.18, 0.42, 1.02, 0.2],
+    [0.2, 0.34, 1.03, 0.15],
   ];
   for (const [x, y, z, r] of blobs) {
     const m = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), espressoMat);
@@ -487,15 +653,15 @@ function makeFaceBobaSplat(): THREE.Group {
 
   const splash1 = new THREE.Mesh(new THREE.SphereGeometry(0.38, 10, 8), teaMat);
   splash1.scale.set(1.2, 0.95, 0.22);
-  splash1.position.set(-0.08, 0.78, 1.01);
+  splash1.position.set(-0.08, 0.78, 1.08);
   g.add(splash1);
 
   const pearlCoords: [number, number, number][] = [
-    [-0.28, 0.96, 1.04],
-    [0.26, 0.86, 1.05],
-    [-0.08, 0.56, 1.06],
-    [0.14, 1.1, 1.0],
-    [-0.36, 0.62, 1.0],
+    [-0.28, 0.96, 1.11],
+    [0.26, 0.86, 1.12],
+    [-0.08, 0.56, 1.13],
+    [0.14, 1.1, 1.07],
+    [-0.36, 0.62, 1.07],
   ];
   for (const [x, y, z] of pearlCoords) {
     const p = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), pearlMat);
@@ -506,21 +672,188 @@ function makeFaceBobaSplat(): THREE.Group {
   return g;
 }
 
+function disposeGroupChildren(group: THREE.Group): void {
+  while (group.children.length > 0) {
+    const child = group.children[0]!;
+    group.remove(child);
+    child.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        const mat = obj.material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat.dispose();
+      }
+    });
+  }
+}
+
+/** Builds custom VR hat & face drip dynamically so friends see your exact outfit across seat rotations! */
+function applyStyleToRig(rig: VrAvatarRig, style: VrAvatarStyle): void {
+  const key = `${style.hat}|${style.face}|${style.shirtHex}`;
+  if (rig.appliedStyleKey === key) return;
+  rig.appliedStyleKey = key;
+
+  try {
+    rig.shirtMat.color.set(style.shirtHex);
+  } catch {
+    // ignore invalid hex
+  }
+
+  disposeGroupChildren(rig.hatGroup);
+  disposeGroupChildren(rig.faceAccGroup);
+  rig.propeller = null;
+
+  // 1. Hat drip!
+  if (style.hat === 'propeller') {
+    const cap = new THREE.Mesh(
+      new THREE.SphereGeometry(1.0, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.52 }),
+    );
+    cap.position.y = -0.7;
+    rig.hatGroup.add(cap);
+
+    const propPivot = new THREE.Group();
+    propPivot.position.set(0, 0.36, 0);
+    const blade1 = new THREE.Mesh(
+      new THREE.BoxGeometry(0.96, 0.05, 0.15),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.32 }),
+    );
+    const blade2 = new THREE.Mesh(
+      new THREE.BoxGeometry(0.15, 0.05, 0.96),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.32 }),
+    );
+    propPivot.add(blade1, blade2);
+    rig.hatGroup.add(propPivot);
+    rig.propeller = propPivot;
+  } else if (style.hat === 'straw') {
+    const hatMat = new THREE.MeshStandardMaterial({ color: 0xf7be2a, roughness: 0.55 });
+    const ribbonMat = new THREE.MeshStandardMaterial({ color: 0xc0392b, roughness: 0.5 });
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.54, 0.15, 18), hatMat);
+    brim.position.y = -0.02;
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 1.02, 0.68, 16), hatMat);
+    crown.position.y = 0.34;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(1.01, 1.03, 0.16, 16), ribbonMat);
+    band.position.y = 0.09;
+    rig.hatGroup.add(brim, crown, band);
+  } else if (style.hat === 'cone') {
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(0.96, 1.65, 16),
+      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.48 }),
+    );
+    cone.position.y = 0.66;
+    const pom = new THREE.Mesh(
+      new THREE.SphereGeometry(0.26, 12, 10),
+      new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.38 }),
+    );
+    pom.position.y = 1.52;
+    rig.hatGroup.add(cone, pom);
+  } else if (style.hat === 'dragon_tile') {
+    // GIANT Red Dragon (中) Mahjong Tile balanced proudly on their head!!
+    const giantTile = makeFlyingTileProp('C');
+    giantTile.rotation.x = Math.PI / 2;
+    giantTile.position.set(0, 0.52, 0.05);
+    giantTile.scale.setScalar(1.38);
+    rig.hatGroup.add(giantTile);
+  } else if (style.hat === 'crown') {
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xffcf33,
+      roughness: 0.22,
+      metalness: 0.85,
+    });
+    const gemMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.18 });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.78, 0.46, 12), goldMat);
+    base.position.y = 0.18;
+    rig.hatGroup.add(base);
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i / 6) * Math.PI * 2;
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.46, 6), goldMat);
+      spike.position.set(Math.cos(a) * 0.74, 0.58, Math.sin(a) * 0.74);
+      rig.hatGroup.add(spike);
+    }
+    const frontGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), gemMat);
+    frontGem.position.set(0, 0.2, 0.86);
+    rig.hatGroup.add(frontGem);
+  } else {
+    // Cute derpy Frog Hat with twin bulging green eyes!
+    const green = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.48 });
+    const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.22 });
+    const black = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.15 });
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(1.02, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
+      green,
+    );
+    dome.position.y = -0.68;
+    rig.hatGroup.add(dome);
+    for (const sx of [-0.52, 0.52]) {
+      const bump = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), green);
+      bump.position.set(sx, 0.34, 0.12);
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 10), white);
+      sclera.position.set(sx, 0.36, 0.36);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), black);
+      pupil.position.set(sx, 0.36, 0.52);
+      rig.hatGroup.add(bump, sclera, pupil);
+    }
+  }
+
+  // 2. Face accessory drip!
+  if (style.face === 'shades') {
+    const shadesMat = new THREE.MeshStandardMaterial({
+      color: 0x111114,
+      roughness: 0.16,
+      metalness: 0.45,
+    });
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.28, 0.16), shadesMat);
+    frame.position.set(0, 0.96, 1.03);
+    rig.faceAccGroup.add(frame);
+    rig.baseDerp = 0;
+  } else if (style.face === 'stache') {
+    const browMat = new THREE.MeshStandardMaterial({ color: 0x1f1713, roughness: 0.65 });
+    const stache = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.16, 0.14), browMat);
+    stache.position.set(0, 0.56, 0.99);
+    const chain = new THREE.Mesh(
+      new THREE.TorusGeometry(0.56, 0.08, 8, 20, Math.PI),
+      new THREE.MeshStandardMaterial({ color: 0xf6c930, roughness: 0.2, metalness: 0.88 }),
+    );
+    chain.position.set(0, -0.38, 0.56);
+    chain.rotation.x = 0.55;
+    chain.rotation.z = Math.PI;
+    rig.faceAccGroup.add(stache, chain);
+    rig.baseDerp = 0;
+  } else if (style.face === 'clown') {
+    const redNose = new THREE.Mesh(
+      new THREE.SphereGeometry(0.26, 14, 12),
+      new THREE.MeshStandardMaterial({ color: 0xef1d2a, roughness: 0.2 }),
+    );
+    redNose.position.set(0, 0.72, 1.07);
+    const blushMat = new THREE.MeshStandardMaterial({ color: 0xff7aa2, roughness: 0.5 });
+    const cL = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), blushMat);
+    cL.scale.set(1.1, 0.7, 0.2);
+    cL.position.set(-0.62, 0.58, 0.84);
+    const cR = cL.clone();
+    cR.position.x = 0.62;
+    rig.faceAccGroup.add(redNose, cL, cR);
+    rig.baseDerp = 0.04;
+  } else {
+    // Extra-derpy googly crossed eyes!
+    rig.baseDerp = 0.08;
+  }
+
+  tagSide(rig.hatGroup, rig.side);
+  tagSide(rig.faceAccGroup, rig.side);
+}
+
 function buildAvatar(side: ChaosSide): VrAvatarRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
-  // Positioned right behind the mahogany rail leaning eagerly over the table
-  // so ALL THREE goofy avatars stay big & unmistakable even on narrow mobile screens!
   const configs: Record<
     ChaosSide,
     {
       pos: THREE.Vector3;
       rotY: number;
       skin: number;
-      shirt: number;
-      style: 'shades-boss' | 'batam-uncle' | 'chaos-gremlin';
+      defaultStyle: VrAvatarStyle;
       phase: number;
     }
   > = {
@@ -528,24 +861,21 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
       pos: new THREE.Vector3(0, 0.22, -6.1),
       rotY: 0,
       skin: 0xffcfa8,
-      shirt: 0xe04538,
-      style: 'shades-boss',
+      defaultStyle: { hat: 'propeller', face: 'shades', shirtHex: '#e04538' },
       phase: 0.2,
     },
     left: {
       pos: new THREE.Vector3(-6.05, 0.22, -0.35),
       rotY: Math.PI / 2 - 0.14,
       skin: 0xf0ba8d,
-      shirt: 0x1a996e,
-      style: 'batam-uncle',
+      defaultStyle: { hat: 'straw', face: 'stache', shirtHex: '#1a996e' },
       phase: 2.1,
     },
     right: {
       pos: new THREE.Vector3(6.05, 0.22, -0.35),
       rotY: -Math.PI / 2 + 0.14,
       skin: 0xffe0c4,
-      shirt: 0x7a4be0,
-      style: 'chaos-gremlin',
+      defaultStyle: { hat: 'cone', face: 'googly', shirtHex: '#7a4be0' },
       phase: 4.3,
     },
   };
@@ -557,7 +887,7 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
 
   const baseSkinColor = new THREE.Color(cfg.skin);
   const skinMat = new THREE.MeshStandardMaterial({ color: cfg.skin, roughness: 0.52 });
-  const shirtMat = new THREE.MeshStandardMaterial({ color: cfg.shirt, roughness: 0.62 });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: cfg.defaultStyle.shirtHex, roughness: 0.62 });
   const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 });
   const pupilMat = new THREE.MeshStandardMaterial({ color: 0x101014, roughness: 0.14 });
   const browMat = new THREE.MeshStandardMaterial({ color: 0x1f1713, roughness: 0.65 });
@@ -568,17 +898,6 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
   torso.scale.set(1.2, 1.0, 0.8);
   torso.castShadow = true;
   bodyGroup.add(torso);
-
-  if (cfg.style === 'batam-uncle') {
-    const chain = new THREE.Mesh(
-      new THREE.TorusGeometry(0.56, 0.08, 8, 20, Math.PI),
-      new THREE.MeshStandardMaterial({ color: 0xf6c930, roughness: 0.2, metalness: 0.88 }),
-    );
-    chain.position.set(0, 1.32, 0.56);
-    chain.rotation.x = 0.55;
-    chain.rotation.z = Math.PI;
-    bodyGroup.add(chain);
-  }
 
   // Oversized Springy Bobble-Head Pivot
   const headPivot = new THREE.Group();
@@ -615,9 +934,8 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     eg.add(sclera, pupil);
     return { eg, pupil };
   };
-  const baseDerp = cfg.style === 'chaos-gremlin' ? 0.06 : 0;
-  const leftEyeBuild = makeEye(-0.36, baseDerp);
-  const rightEyeBuild = makeEye(0.36, -baseDerp);
+  const leftEyeBuild = makeEye(-0.36, 0);
+  const rightEyeBuild = makeEye(0.36, 0);
   headPivot.add(leftEyeBuild.eg, rightEyeBuild.eg);
 
   const browGeo = new THREE.BoxGeometry(0.44, 0.11, 0.1);
@@ -638,82 +956,28 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
   shockMouth.visible = false;
   headPivot.add(normalMouth, shockMouth);
 
-  if (cfg.style === 'batam-uncle') {
-    const stache = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.15, 0.13), browMat);
-    stache.position.set(0, 0.56, 0.98);
-    headPivot.add(stache);
-  }
+  // Dynamic Face Accessories & Hat Drip Groups
+  const faceAccGroup = new THREE.Group();
+  headPivot.add(faceAccGroup);
 
-  // Persistent 3D Slapstick Face Splats & Slap Cheek Mark!
+  const hatGroup = new THREE.Group();
+  hatGroup.position.set(0, 1.64, 0);
+  headPivot.add(hatGroup);
+
+  // Persistent 3D Slapstick Face Splats, Wobbling Forehead Plunger & Slap Cheek Mark!
   const pieSplat = makeFacePieSplat();
   const tomatoSplat = makeFaceTomatoSplat();
   const coffeeSplat = makeFaceCoffeeSplat();
   const bobaSplat = makeFaceBobaSplat();
+  const plungerSplat = makeFacePlungerSplat();
   const slapMark = new THREE.Mesh(
     new THREE.SphereGeometry(0.24, 10, 8),
     new THREE.MeshStandardMaterial({ color: 0xe62929, roughness: 0.45 }),
   );
   slapMark.scale.set(1.2, 0.85, 0.2);
-  slapMark.position.set(0.52, 0.62, 0.84);
+  slapMark.position.set(0.52, 0.62, 0.86);
   slapMark.visible = false;
-  headPivot.add(pieSplat, tomatoSplat, coffeeSplat, bobaSplat, slapMark);
-
-  // Removable Hat / Accessory Group (launches spinning when bonked or slapped!)
-  const hatGroup = new THREE.Group();
-  hatGroup.position.set(0, 1.64, 0);
-  headPivot.add(hatGroup);
-  let propeller: THREE.Object3D | null = null;
-
-  if (cfg.style === 'shades-boss') {
-    const shadesMat = new THREE.MeshStandardMaterial({
-      color: 0x111114,
-      roughness: 0.16,
-      metalness: 0.45,
-    });
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.26, 0.15), shadesMat);
-    frame.position.set(0, -0.68, 1.02);
-    hatGroup.add(frame);
-
-    const cap = new THREE.Mesh(
-      new THREE.SphereGeometry(1.0, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
-      new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.52 }),
-    );
-    cap.position.y = -0.7;
-    hatGroup.add(cap);
-
-    const propPivot = new THREE.Group();
-    propPivot.position.set(0, 0.36, 0);
-    const blade1 = new THREE.Mesh(
-      new THREE.BoxGeometry(0.96, 0.05, 0.15),
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.32 }),
-    );
-    const blade2 = new THREE.Mesh(
-      new THREE.BoxGeometry(0.15, 0.05, 0.96),
-      new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.32 }),
-    );
-    propPivot.add(blade1, blade2);
-    hatGroup.add(propPivot);
-    propeller = propPivot;
-  } else if (cfg.style === 'batam-uncle') {
-    const hatMat = new THREE.MeshStandardMaterial({ color: 0xf7be2a, roughness: 0.55 });
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.54, 0.15, 18), hatMat);
-    brim.position.y = -0.02;
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 1.02, 0.68, 16), hatMat);
-    crown.position.y = 0.34;
-    hatGroup.add(brim, crown);
-  } else {
-    const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(0.96, 1.65, 16),
-      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.48 }),
-    );
-    cone.position.y = 0.66;
-    const pom = new THREE.Mesh(
-      new THREE.SphereGeometry(0.26, 12, 10),
-      new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.38 }),
-    );
-    pom.position.y = 1.52;
-    hatGroup.add(cone, pom);
-  }
+  headPivot.add(pieSplat, tomatoSplat, coffeeSplat, bobaSplat, plungerSplat, slapMark);
 
   // Orbiting Golden Cartoon Dizzy Stars Halo
   const starsGroup = new THREE.Group();
@@ -739,22 +1003,23 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
   rightHand.position.set(1.38, 1.32, 0.96);
   bodyGroup.add(leftHand, rightHand);
 
-  tagSide(root, side);
-
-  return {
+  const rig: VrAvatarRig = {
     side,
     root,
     bodyGroup,
     headPivot,
     hatGroup,
-    propeller,
+    faceAccGroup,
+    propeller: null,
     skinMat,
+    shirtMat,
     baseSkinColor,
+    appliedStyleKey: '',
     leftEye: leftEyeBuild.eg,
     rightEye: rightEyeBuild.eg,
     leftPupil: leftEyeBuild.pupil,
     rightPupil: rightEyeBuild.pupil,
-    baseDerp,
+    baseDerp: 0,
     leftBrow,
     rightBrow,
     normalMouth,
@@ -766,14 +1031,22 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     tomatoSplat,
     coffeeSplat,
     bobaSplat,
+    plungerSplat,
     slapMark,
     hitTime: 0,
     hitDir: 1,
+    uppercutTime: 0,
+    launchTime: 0,
+    launchDuration: 1.4,
+    launchPower: 1,
+    launchSpinDir: 1,
+    victoryTime: 0,
     jumpTime: 0,
     pieSplatTime: 0,
     tomatoSplatTime: 0,
     coffeeSplatTime: 0,
     bobaSplatTime: 0,
+    plungerTime: 0,
     slapMarkTime: 0,
     rageLevel: 0,
     rageTimer: 0,
@@ -782,6 +1055,10 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     basePos: cfg.pos.clone(),
     baseRotY: cfg.rotY,
   };
+
+  applyStyleToRig(rig, cfg.defaultStyle);
+  tagSide(root, side);
+  return rig;
 }
 
 function getSideOriginPos(side: ChaosSide | 'bottom'): THREE.Vector3 {
@@ -825,61 +1102,121 @@ export function createVrChaosSystem(): VrChaosSystem {
   const particlesGroup = new THREE.Group();
   group.add(projectilesGroup, particlesGroup);
 
-  // Shared lightweight geometries for comic burst particles & rage steam puffs (zero GC churn!)
+  // Shared lightweight geometries for comic bursts, confetti, cash bills & table-flip tiles (zero GC churn!)
   const sharedDropGeo = new THREE.SphereGeometry(0.13, 8, 8);
   const sharedStarGeo = new THREE.OctahedronGeometry(0.17, 0);
+  const sharedConfettiGeo = new THREE.BoxGeometry(0.26, 0.03, 0.16);
+  const sharedMiniTileGeo = new THREE.BoxGeometry(0.36, 0.22, 0.48);
   const particles: ChaosParticle[] = [];
 
+  let nextProjId = 1;
   let povThrowTimer = 0;
+  let povThrowAimX = 0;
   let povSlamTimer = 0;
+  let povFlipTimer = 0;
+  let povLaunchTimer = 0;
+  let povLaunchDuration = 1.35;
+  let povLaunchPower = 1;
+  let tableHopTimer = 0;
   const tmpColor = new THREE.Color();
   const tmpLocal = new THREE.Vector3();
+  const tmpDir = new THREE.Vector3();
+  const tmpPerp = new THREE.Vector3();
 
   const spawnBurst = (pos: THREE.Vector3, style: VrHitStyle) => {
-    const configs: Record<VrHitStyle, { colors: number[]; star: boolean; count: number; scale: number }> = {
-      pie: { colors: [0xfffef9, 0xfff7e6, 0xe61c2c], star: false, count: 14, scale: 1.35 },
-      tomato: { colors: [0xe61919, 0xb80f0f, 0xffd166], star: false, count: 14, scale: 1.1 },
-      coffee: { colors: [0x3b1d0c, 0x6b3a1e, 0xe6c8a3], star: false, count: 15, scale: 1.12 },
-      boba: { colors: [0xdba063, 0x1c110c, 0x26160f], star: false, count: 13, scale: 1.0 },
-      duck: { colors: [0xffdc2e, 0xf97316, 0xfff59d], star: true, count: 11, scale: 1.0 },
-      slipper: { colors: [0x2563eb, 0xffdf36, 0xff5a36], star: true, count: 13, scale: 1.15 },
-      slap: { colors: [0xffdf36, 0xff6b35, 0xffffff], star: true, count: 12, scale: 1.1 },
-      tile_bonk: { colors: [0xffdf36, 0x22c55e, 0xfaf5e8], star: true, count: 12, scale: 1.05 },
+    const configs: Record<
+      VrHitStyle,
+      { colors: number[]; shape: 'drop' | 'star' | 'bill'; count: number; scale: number }
+    > = {
+      pie: { colors: [0xfffef9, 0xfff7e6, 0xe61c2c], shape: 'drop', count: 14, scale: 1.35 },
+      tomato: { colors: [0xe61919, 0xb80f0f, 0xffd166], shape: 'drop', count: 14, scale: 1.1 },
+      coffee: { colors: [0x3b1d0c, 0x6b3a1e, 0xe6c8a3], shape: 'drop', count: 15, scale: 1.12 },
+      boba: { colors: [0xdba063, 0x1c110c, 0x26160f], shape: 'drop', count: 13, scale: 1.0 },
+      duck: { colors: [0xffdc2e, 0xf97316, 0xfff59d], shape: 'star', count: 11, scale: 1.0 },
+      chicken: { colors: [0xffe02b, 0xef4444, 0xf97316], shape: 'star', count: 13, scale: 1.1 },
+      plunger: { colors: [0xcc2936, 0xfef08a, 0xffffff], shape: 'star', count: 11, scale: 1.05 },
+      cash: { colors: [0x22c55e, 0x16a34a, 0xfacc15], shape: 'bill', count: 18, scale: 1.55 },
+      slipper: { colors: [0x2563eb, 0xffdf36, 0xff5a36], shape: 'star', count: 13, scale: 1.15 },
+      slap: { colors: [0xffdf36, 0xff6b35, 0xffffff], shape: 'star', count: 12, scale: 1.1 },
+      boxing_punch: { colors: [0xffdf36, 0xef233c, 0xffffff], shape: 'star', count: 18, scale: 1.35 },
+      tile_bonk: { colors: [0xffdf36, 0x22c55e, 0xfaf5e8], shape: 'star', count: 12, scale: 1.05 },
     };
     const cfg = configs[style];
+    const geo =
+      cfg.shape === 'bill'
+        ? sharedConfettiGeo
+        : cfg.shape === 'star'
+          ? sharedStarGeo
+          : sharedDropGeo;
 
     for (let i = 0; i < cfg.count; i += 1) {
       const color = cfg.colors[i % cfg.colors.length]!;
       const mat = new THREE.MeshStandardMaterial({
         color,
         roughness: 0.35,
-        emissive: cfg.star ? color : 0x000000,
-        emissiveIntensity: cfg.star ? 0.35 : 0,
+        emissive: cfg.shape === 'star' ? color : 0x000000,
+        emissiveIntensity: cfg.shape === 'star' ? 0.35 : 0,
       });
-      const mesh = new THREE.Mesh(cfg.star ? sharedStarGeo : sharedDropGeo, mat);
+      const mesh = new THREE.Mesh(geo, mat);
       mesh.position.copy(pos);
       const scale = cfg.scale * (0.7 + Math.random() * 0.75);
       mesh.scale.setScalar(scale);
       particlesGroup.add(mesh);
 
       const angle = (i / cfg.count) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
-      const speed = 2.6 + Math.random() * 3.8;
+      const speed = (cfg.shape === 'bill' ? 1.8 : 2.6) + Math.random() * 3.8;
       particles.push({
         mesh,
         vel: new THREE.Vector3(
           Math.cos(angle) * speed,
-          2.1 + Math.random() * 3.2,
+          (cfg.shape === 'bill' ? 3.2 : 2.1) + Math.random() * 3.2,
           Math.sin(angle) * speed,
         ),
-        gravity: 11.5,
+        gravity: cfg.shape === 'bill' ? 3.6 : 11.5,
         spin: new THREE.Vector3(
           (Math.random() - 0.5) * 14,
           (Math.random() - 0.5) * 14,
           (Math.random() - 0.5) * 14,
         ),
         age: 0,
-        life: 0.52 + Math.random() * 0.35,
+        life: cfg.shape === 'bill' ? 1.35 + Math.random() * 0.5 : 0.52 + Math.random() * 0.35,
         baseScale: scale,
+        flutter: cfg.shape === 'bill',
+      });
+    }
+  };
+
+  const spawnRainbowConfetti = (origin: THREE.Vector3, count = 40) => {
+    const palette = [0xff4d6d, 0xffbe0b, 0x3a86ff, 0x06d6a0, 0x9b5de5, 0xffffff];
+    for (let i = 0; i < count; i += 1) {
+      const color = palette[i % palette.length]!;
+      const mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: 0.3,
+        emissive: color,
+        emissiveIntensity: 0.25,
+      });
+      const mesh = new THREE.Mesh(sharedConfettiGeo, mat);
+      mesh.position.copy(origin);
+      const scale = 1.15 + Math.random() * 0.9;
+      mesh.scale.setScalar(scale);
+      particlesGroup.add(mesh);
+
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 1.4 + Math.random() * 4.5;
+      particles.push({
+        mesh,
+        vel: new THREE.Vector3(Math.cos(angle) * spd, 4.8 + Math.random() * 4.5, Math.sin(angle) * spd),
+        gravity: 5.2,
+        spin: new THREE.Vector3(
+          (Math.random() - 0.5) * 16,
+          (Math.random() - 0.5) * 16,
+          (Math.random() - 0.5) * 16,
+        ),
+        age: 0,
+        life: 1.65 + Math.random() * 0.65,
+        baseScale: scale,
+        flutter: true,
       });
     }
   };
@@ -925,6 +1262,11 @@ export function createVrChaosSystem(): VrChaosSystem {
     cameraShakeTime: 0,
     cameraShakePower: 0,
 
+    applyAvatarStyle(side, style) {
+      if (!style) return;
+      applyStyleToRig(avatars[side], style);
+    },
+
     triggerHit(side: ChaosSide, dir = 1, style: VrHitStyle = 'slap') {
       const rig = avatars[side];
       rig.hitTime = 2.45;
@@ -933,9 +1275,14 @@ export function createVrChaosSystem(): VrChaosSystem {
       rig.shockMouth.visible = true;
       rig.normalMouth.visible = false;
 
+      if (style === 'boxing_punch') {
+        rig.uppercutTime = 1.15;
+        rig.jumpTime = Math.max(rig.jumpTime, 0.72);
+      }
+
       // Escalate cartoon rage meter!
-      rig.rageLevel = Math.min(4, rig.rageLevel + 1);
-      rig.rageTimer = 8.0;
+      rig.rageLevel = Math.min(4, rig.rageLevel + (style === 'boxing_punch' ? 2 : 1));
+      rig.rageTimer = 8.5;
 
       // Apply persistent 3D face splats!
       if (style === 'pie') {
@@ -947,13 +1294,15 @@ export function createVrChaosSystem(): VrChaosSystem {
       } else if (style === 'coffee') {
         rig.coffeeSplatTime = 4.0;
         rig.coffeeSplat.visible = true;
-        // Hot coffee immediately steams their ears!
         rig.rageLevel = Math.max(rig.rageLevel, 2);
       } else if (style === 'boba') {
         rig.bobaSplatTime = 3.4;
         rig.bobaSplat.visible = true;
-      } else if (style === 'slap' || style === 'slipper') {
-        rig.slapMarkTime = 2.8;
+      } else if (style === 'plunger') {
+        rig.plungerTime = 4.4;
+        rig.plungerSplat.visible = true;
+      } else if (style === 'slap' || style === 'slipper' || style === 'boxing_punch') {
+        rig.slapMarkTime = 3.0;
         rig.slapMark.visible = true;
         rig.slapMark.position.x = dir >= 0 ? 0.52 : -0.52;
       }
@@ -961,17 +1310,127 @@ export function createVrChaosSystem(): VrChaosSystem {
       spawnBurst(getTargetFacePos(side), style);
     },
 
+    /** PENG / KONG Sky-Launch! Blasts an opponent wildly spinning into orbit before crashing back into their chair!! */
+    triggerSkyLaunch(side: ChaosSide, power = 1) {
+      const rig = avatars[side];
+      rig.launchDuration = power > 1.15 ? 1.65 : 1.38;
+      rig.launchTime = rig.launchDuration;
+      rig.launchPower = power;
+      rig.launchSpinDir = Math.random() < 0.5 ? 1 : -1;
+      rig.hitTime = Math.max(rig.hitTime, 2.55);
+      rig.rageLevel = Math.min(4, rig.rageLevel + 2);
+      rig.rageTimer = 9.0;
+      rig.starsGroup.visible = true;
+      rig.shockMouth.visible = true;
+      rig.normalMouth.visible = false;
+      system.cameraShakeTime = Math.max(system.cameraShakeTime, 0.36);
+      system.cameraShakePower = Math.max(system.cameraShakePower, 0.24 * power);
+      spawnBurst(getTargetFacePos(side), 'boxing_punch');
+    },
+
+    /** If YOU get PENG'd or KONG'd, rocket YOUR POV camera momentarily skyward & drop back cleanly! */
+    triggerPovLaunch(power = 1) {
+      povLaunchDuration = power > 1.15 ? 1.5 : 1.25;
+      povLaunchTimer = povLaunchDuration;
+      povLaunchPower = power;
+      system.cameraShakeTime = Math.max(system.cameraShakeTime, 0.42);
+      system.cameraShakePower = Math.max(system.cameraShakePower, 0.26 * power);
+    },
+
+    /** Pure POV camera recoil when YOU get hit (NEVER makes the opponent avatars jump!). */
+    triggerPovRecoil(power = 0.24) {
+      system.cameraShakeTime = Math.max(system.cameraShakeTime, 0.36);
+      system.cameraShakePower = Math.max(system.cameraShakePower, power);
+    },
+
+    triggerVictoryConfetti(side) {
+      const origin =
+        side === 'bottom'
+          ? new THREE.Vector3(0, 2.6, 4.2)
+          : getTargetFacePos(side).clone().add(new THREE.Vector3(0, 1.1, 0));
+      spawnRainbowConfetti(origin, 46);
+      if (side !== 'bottom') {
+        avatars[side].victoryTime = 2.6;
+        avatars[side].rageLevel = 0;
+        avatars[side].rageTimer = 0;
+      }
+    },
+
+    triggerDealInMeltdown(side) {
+      if (side === 'bottom') {
+        system.triggerPovLaunch(1.2);
+      } else {
+        avatars[side].rageLevel = 4;
+        avatars[side].rageTimer = 10.0;
+        system.triggerSkyLaunch(side, 1.25);
+      }
+    },
+
     triggerTableSlam() {
       system.cameraShakeTime = 0.42;
       system.cameraShakePower = 0.3;
       povSlamTimer = 0.36;
+      tableHopTimer = 0.32;
       for (const side of ['top', 'left', 'right'] as ChaosSide[]) {
         avatars[side].jumpTime = 0.76;
       }
     },
 
+    /** Hold-to-FLIP THE TABLE (掀桌!!): visual explosion of flying Mahjong tiles & shocked avatars that cleanly settles back! */
+    triggerTableFlip() {
+      system.cameraShakeTime = 0.78;
+      system.cameraShakePower = 0.42;
+      povFlipTimer = 1.15;
+      tableHopTimer = 0.85;
+      for (const side of ['top', 'left', 'right'] as ChaosSide[]) {
+        avatars[side].jumpTime = 1.15;
+        avatars[side].hitTime = Math.max(avatars[side].hitTime, 1.9);
+        avatars[side].rageLevel = Math.min(4, avatars[side].rageLevel + 1);
+        avatars[side].rageTimer = 7.0;
+      }
+
+      // Burst 26 temporary flying 3D mini Mahjong tiles & dice into the air!
+      for (let i = 0; i < 26; i += 1) {
+        const isIvory = i % 3 !== 0;
+        const mat = new THREE.MeshStandardMaterial({
+          color: isIvory ? 0xfbf4e4 : 0x168058,
+          roughness: 0.35,
+        });
+        const mesh = new THREE.Mesh(sharedMiniTileGeo, mat);
+        mesh.position.set(
+          (Math.random() - 0.5) * 7.2,
+          0.35 + Math.random() * 0.4,
+          (Math.random() - 0.5) * 6.8,
+        );
+        const scale = 0.9 + Math.random() * 0.45;
+        mesh.scale.setScalar(scale);
+        particlesGroup.add(mesh);
+
+        particles.push({
+          mesh,
+          vel: new THREE.Vector3(
+            (Math.random() - 0.5) * 5.2,
+            6.5 + Math.random() * 5.0,
+            -2.0 + (Math.random() - 0.5) * 4.5,
+          ),
+          gravity: 13.5,
+          spin: new THREE.Vector3(
+            (Math.random() - 0.5) * 18,
+            (Math.random() - 0.5) * 18,
+            (Math.random() - 0.5) * 18,
+          ),
+          age: 0,
+          life: 1.15 + Math.random() * 0.45,
+          baseScale: scale,
+        });
+      }
+    },
+
     launchSlap(fromSide, targetSide, onImpact) {
-      if (fromSide === 'bottom') povThrowTimer = 0.34;
+      if (fromSide === 'bottom') {
+        povThrowTimer = 0.34;
+        povThrowAimX = targetSide === 'left' ? -2.8 : targetSide === 'right' ? 1.2 : -0.9;
+      }
       const hand = makeGiantSlapHand();
       const startPos = getSideOriginPos(fromSide);
       const targetPos = getTargetFacePos(targetSide);
@@ -979,21 +1438,55 @@ export function createVrChaosSystem(): VrChaosSystem {
       projectilesGroup.add(hand);
 
       system.projectiles.push({
+        id: nextProjId++,
         mesh: hand,
+        fromSide,
         startPos,
         targetPos,
         targetSide,
         kind: 'slap',
         startTime: performance.now(),
-        duration: 360,
+        duration: targetSide === 'bottom' ? 520 : 360,
         arcHeight: 1.1,
         impactFired: false,
         onImpact,
       });
     },
 
+    /** CHI / CHOW Giant 3D Red Boxing Glove Uppercut!! */
+    launchBoxingPunch(fromSide, targetSide, onImpact) {
+      if (fromSide === 'bottom') {
+        povThrowTimer = 0.38;
+        povThrowAimX = targetSide === 'left' ? -2.8 : targetSide === 'right' ? 1.2 : -0.9;
+      }
+      const glove = makeBoxingGlove();
+      const startPos = getSideOriginPos(fromSide);
+      const targetPos = getTargetFacePos(targetSide);
+      glove.position.copy(startPos);
+      glove.lookAt(targetPos);
+      projectilesGroup.add(glove);
+
+      system.projectiles.push({
+        id: nextProjId++,
+        mesh: glove,
+        fromSide,
+        startPos,
+        targetPos,
+        targetSide,
+        kind: 'boxing_punch',
+        startTime: performance.now(),
+        duration: 330,
+        arcHeight: 0.75,
+        impactFired: false,
+        onImpact,
+      });
+    },
+
     launchProp(kind, fromSide, targetSide, tileKind, onImpact) {
-      if (fromSide === 'bottom') povThrowTimer = 0.34;
+      if (fromSide === 'bottom') {
+        povThrowTimer = 0.34;
+        povThrowAimX = targetSide === 'left' ? -2.8 : targetSide === 'right' ? 1.2 : -0.9;
+      }
       const mesh =
         kind === 'slipper'
           ? makeSlipper()
@@ -1007,19 +1500,29 @@ export function createVrChaosSystem(): VrChaosSystem {
                   ? makeRubberDuck()
                   : kind === 'boba'
                     ? makeBobaCup()
-                    : makeFlyingTileProp(tileKind);
+                    : kind === 'plunger'
+                      ? makePlunger()
+                      : kind === 'cash'
+                        ? makeCashBundle()
+                        : kind === 'chicken'
+                          ? makeRubberChicken()
+                          : makeFlyingTileProp(tileKind);
       const startPos = getSideOriginPos(fromSide);
       const targetPos = getTargetFacePos(targetSide);
       mesh.position.copy(startPos);
       projectilesGroup.add(mesh);
 
-      const duration =
+      // Incoming attacks give a fun ~560ms window so players can press SWAT BACK to parry!
+      const baseDur =
         kind === 'tile_bonk' ? 320 : kind === 'slipper' ? 350 : kind === 'tomato' ? 340 : 410;
+      const duration = targetSide === 'bottom' ? Math.max(540, baseDur + 180) : baseDur;
       const arcHeight =
         kind === 'tile_bonk' ? 1.55 : kind === 'slipper' ? 1.35 : kind === 'pie' ? 1.9 : 2.3;
 
       system.projectiles.push({
+        id: nextProjId++,
         mesh,
+        fromSide,
         startPos,
         targetPos,
         targetSide,
@@ -1032,22 +1535,78 @@ export function createVrChaosSystem(): VrChaosSystem {
       });
     },
 
+    /** Mid-Air SWAT BACK Parry! Deflects an incoming attack right back at the thrower at 1.65× speed! */
+    parryIncomingProjectile(nowMs, onCounterImpact) {
+      const idx = system.projectiles.findIndex(
+        (p) =>
+          p.targetSide === 'bottom' &&
+          p.fromSide !== 'bottom' &&
+          p.kind !== 'boxing_punch' &&
+          !p.impactFired &&
+          !p.parried,
+      );
+      if (idx === -1) {
+        return { ok: false, fromSide: null, kind: null };
+      }
+      const proj = system.projectiles[idx]!;
+      const attackerSide = proj.fromSide as ChaosSide;
+      const originalKind = proj.kind as 'slap' | VrChaosPropKind;
+
+      // Flip trajectory straight back into their face at supersonic speed!
+      proj.parried = true;
+      proj.startPos = proj.mesh.position.clone();
+      proj.targetPos = getTargetFacePos(attackerSide);
+      proj.fromSide = 'bottom';
+      proj.targetSide = attackerSide;
+      proj.startTime = nowMs;
+      proj.duration = 250;
+      proj.arcHeight = 1.25;
+      proj.impactFired = false;
+      proj.onImpact = () => {
+        system.triggerSkyLaunch(attackerSide, 0.92);
+        onCounterImpact?.(attackerSide, originalKind);
+      };
+
+      povThrowTimer = 0.34;
+      povThrowAimX = attackerSide === 'left' ? -2.8 : attackerSide === 'right' ? 1.2 : -0.9;
+      spawnBurst(proj.startPos, 'boxing_punch');
+      return { ok: true, fromSide: attackerSide, kind: originalKind };
+    },
+
     update(nowMs, dtSec, activeSide, speakingSides) {
       const t = nowMs * 0.001;
 
-      // Animate YOUR floating POV mittens (idle bob + throw lunge + table slam!)
-      if (povSlamTimer > 0) {
+      // Animate YOUR floating POV mittens (idle bob + aimed throw lunge + table slam + TABLE FLIP!)
+      if (povFlipTimer > 0) {
+        povFlipTimer = Math.max(0, povFlipTimer - dtSec);
+        const p = 1 - povFlipTimer / 1.15;
+        const lift = Math.sin(Math.min(1, p * 1.45) * Math.PI) * 2.6;
+        povLeft.position.set(-3.6, 1.05 + lift, 4.9 - lift * 0.35);
+        povRight.position.set(3.6, 1.05 + lift, 4.9 - lift * 0.35);
+        povLeft.rotation.x = -0.25 - lift * 0.45;
+        povRight.rotation.x = -0.25 - lift * 0.45;
+      } else if (povSlamTimer > 0) {
         povSlamTimer = Math.max(0, povSlamTimer - dtSec);
         const p = 1 - povSlamTimer / 0.36;
-        const slamDip = p < 0.35 ? -Math.sin((p / 0.35) * Math.PI * 0.5) * 0.72 : -0.72 * (1 - (p - 0.35) / 0.65);
+        const slamDip =
+          p < 0.35
+            ? -Math.sin((p / 0.35) * Math.PI * 0.5) * 0.72
+            : -0.72 * (1 - (p - 0.35) / 0.65);
         povLeft.position.set(-4.35, 1.05 + slamDip, 5.45 - Math.abs(slamDip) * 0.6);
         povRight.position.set(4.35, 1.05 + slamDip, 5.45 - Math.abs(slamDip) * 0.6);
+        povLeft.rotation.x = -0.25;
+        povRight.rotation.x = -0.25;
       } else {
         povLeft.position.set(-4.35, 1.05 + Math.sin(t * 2.1) * 0.09, 5.45);
+        povLeft.rotation.x = -0.25;
         if (povThrowTimer > 0) {
           povThrowTimer = Math.max(0, povThrowTimer - dtSec);
           const tp = Math.sin((1 - povThrowTimer / 0.34) * Math.PI);
-          povRight.position.set(4.35 - tp * 1.4, 1.05 + tp * 0.85, 5.45 - tp * 1.85);
+          povRight.position.set(
+            4.35 + tp * povThrowAimX,
+            1.05 + tp * 0.92,
+            5.45 - tp * 1.95,
+          );
           povRight.rotation.x = -0.25 - tp * 0.9;
         } else {
           povRight.position.set(4.35, 1.05 + Math.cos(t * 2.1) * 0.09, 5.45);
@@ -1055,13 +1614,13 @@ export function createVrChaosSystem(): VrChaosSystem {
         }
       }
 
-      // 1. Update 3 Goofy VR Avatars (splats, rage steam, eye tracking, voice talking!)
+      // 1. Update 3 Goofy VR Avatars (PENG sky-launch, CHI uppercut, splats, rage steam, eye tracking, voice!)
       for (const side of ['top', 'left', 'right'] as ChaosSide[]) {
         const rig = avatars[side];
         const isTurn = activeSide === side;
         const isSpeaking = Boolean(speakingSides?.has(side));
 
-        // Decay face splats
+        // Decay face splats & wobbling forehead plunger!
         if (rig.pieSplatTime > 0) {
           rig.pieSplatTime = Math.max(0, rig.pieSplatTime - dtSec);
           rig.pieSplat.visible = rig.pieSplatTime > 0;
@@ -1077,6 +1636,14 @@ export function createVrChaosSystem(): VrChaosSystem {
         if (rig.bobaSplatTime > 0) {
           rig.bobaSplatTime = Math.max(0, rig.bobaSplatTime - dtSec);
           rig.bobaSplat.visible = rig.bobaSplatTime > 0;
+        }
+        if (rig.plungerTime > 0) {
+          rig.plungerTime = Math.max(0, rig.plungerTime - dtSec);
+          rig.plungerSplat.visible = rig.plungerTime > 0;
+          // Springy boing-boing plunger handle wobble!
+          const wob = Math.sin(t * 22 + rig.phaseOffset) * Math.min(1, rig.plungerTime * 0.45);
+          rig.plungerSplat.rotation.x = wob * 0.24;
+          rig.plungerSplat.rotation.z = Math.cos(t * 17) * 0.16;
         }
         if (rig.slapMarkTime > 0) {
           rig.slapMarkTime = Math.max(0, rig.slapMarkTime - dtSec);
@@ -1102,7 +1669,8 @@ export function createVrChaosSystem(): VrChaosSystem {
 
         if (rig.propeller) {
           rig.propeller.rotation.y +=
-            dtSec * (rig.hitTime > 0 ? 28 : rig.rageLevel >= 2 ? 17 : isTurn ? 11 : 5);
+            dtSec *
+            (rig.launchTime > 0 ? 45 : rig.hitTime > 0 ? 28 : rig.rageLevel >= 2 ? 17 : isTurn ? 11 : 5);
         }
 
         // Incoming projectile eye tracking & panic widen!
@@ -1110,8 +1678,9 @@ export function createVrChaosSystem(): VrChaosSystem {
           (p) => p.targetSide === side && !p.impactFired,
         );
         const blinkCycle = (t + rig.phaseOffset) % 4.0;
-        const eyeScaleY = incoming ? 1.28 : blinkCycle > 3.88 ? 0.12 : 1.0;
-        const eyeScaleX = incoming ? 1.24 : 1.0;
+        const eyeScaleY =
+          incoming || rig.launchTime > 0 ? 1.32 : blinkCycle > 3.88 ? 0.12 : 1.0;
+        const eyeScaleX = incoming || rig.launchTime > 0 ? 1.26 : 1.0;
         rig.leftEye.scale.set(eyeScaleX, eyeScaleY, 1.0);
         rig.rightEye.scale.set(eyeScaleX, eyeScaleY, 1.0);
 
@@ -1133,9 +1702,49 @@ export function createVrChaosSystem(): VrChaosSystem {
         if (rig.jumpTime > 0) {
           rig.jumpTime = Math.max(0, rig.jumpTime - dtSec);
           const jp = 1 - rig.jumpTime / 0.76;
-          jumpOffset = Math.sin(jp * Math.PI) * 1.15;
+          jumpOffset = Math.sin(Math.min(1, jp) * Math.PI) * 1.15;
         }
-        rig.bodyGroup.position.y = idleBob + jumpOffset;
+        if (rig.victoryTime > 0) {
+          rig.victoryTime = Math.max(0, rig.victoryTime - dtSec);
+          jumpOffset += Math.abs(Math.sin(t * 10 + rig.phaseOffset)) * 0.9;
+        }
+
+        // PENG / KONG SKY-LAUNCH PHYSICS!! Rocket them spinning into the stratosphere and crash back down!
+        if (rig.launchTime > 0) {
+          rig.launchTime = Math.max(0, rig.launchTime - dtSec);
+          const lp = 1 - rig.launchTime / Math.max(0.1, rig.launchDuration);
+          // Smooth parabolic sky arc up to +7.8 units with cartoon bounce on landing!
+          const skyArc =
+            lp < 0.84
+              ? Math.sin((lp / 0.84) * Math.PI) * 7.6 * rig.launchPower
+              : Math.sin(((lp - 0.84) / 0.16) * Math.PI) * 0.85;
+          rig.bodyGroup.position.y = skyArc;
+          rig.bodyGroup.rotation.x = lp < 0.84 ? lp * Math.PI * 4.2 : 0;
+          rig.bodyGroup.rotation.z =
+            lp < 0.84 ? Math.sin(lp * Math.PI * 3) * 1.35 * rig.launchSpinDir : 0;
+          rig.bodyGroup.rotation.y = lp < 0.84 ? lp * Math.PI * 6 * rig.launchSpinDir : 0;
+          // Hat trails dramatically above them!
+          rig.hatGroup.position.y = 1.64 + Math.sin(lp * Math.PI) * 1.95;
+          rig.hatGroup.rotation.z = lp * Math.PI * 5 * rig.launchSpinDir;
+          rig.leftHand.position.y = 2.35 + Math.sin(t * 36) * 0.55;
+          rig.rightHand.position.y = 2.35 + Math.cos(t * 36) * 0.55;
+          rig.starsGroup.visible = true;
+          rig.starsGroup.rotation.y = t * 9.5;
+          if (rig.launchTime === 0) {
+            rig.bodyGroup.rotation.set(0, 0, 0);
+            system.cameraShakeTime = Math.max(system.cameraShakeTime, 0.25);
+            system.cameraShakePower = Math.max(system.cameraShakePower, 0.18);
+            spawnBurst(getTargetFacePos(side), 'tile_bonk');
+          }
+          continue;
+        } else {
+          rig.bodyGroup.rotation.set(0, 0, 0);
+          rig.bodyGroup.position.y = idleBob + jumpOffset;
+        }
+
+        if (rig.uppercutTime > 0) {
+          rig.uppercutTime = Math.max(0, rig.uppercutTime - dtSec);
+        }
 
         if (rig.hitTime > 0) {
           rig.hitTime = Math.max(0, rig.hitTime - dtSec);
@@ -1143,8 +1752,10 @@ export function createVrChaosSystem(): VrChaosSystem {
 
           const decay = Math.exp(-elapsed * 3.5);
           const wobble = Math.sin(elapsed * 26) * decay;
+          const uppercutSnap = rig.uppercutTime > 0 ? Math.sin((rig.uppercutTime / 1.15) * Math.PI) * 1.1 : 0;
           rig.headPivot.rotation.z = wobble * 0.68 * rig.hitDir;
-          rig.headPivot.rotation.x = -Math.abs(Math.sin(elapsed * 14)) * decay * 0.62;
+          rig.headPivot.rotation.x =
+            -Math.abs(Math.sin(elapsed * 14)) * decay * 0.62 - uppercutSnap;
           rig.headPivot.rotation.y = Math.sin(elapsed * 18) * decay * 0.6 * rig.hitDir;
 
           rig.leftBrow.rotation.z = -0.45;
@@ -1152,7 +1763,7 @@ export function createVrChaosSystem(): VrChaosSystem {
 
           if (elapsed < 1.15) {
             const hp = elapsed / 1.15;
-            rig.hatGroup.position.y = 1.64 + Math.sin(hp * Math.PI) * 2.35;
+            rig.hatGroup.position.y = 1.64 + Math.sin(hp * Math.PI) * (uppercutSnap > 0 ? 3.2 : 2.35);
             rig.hatGroup.rotation.z = hp * Math.PI * 2 * rig.hitDir;
             rig.hatGroup.rotation.x = Math.sin(hp * Math.PI) * 0.65;
           } else {
@@ -1188,9 +1799,18 @@ export function createVrChaosSystem(): VrChaosSystem {
           rig.leftBrow.rotation.z = -browAngle;
           rig.rightBrow.rotation.z = browAngle;
 
-          const handLift = isTurn ? 0.34 : isSpeaking ? 0.22 : rig.rageLevel >= 3 ? 0.3 : 0;
-          const handFreq = rig.rageLevel >= 3 ? 14 : isSpeaking ? 9.5 : 2.7;
-          const handAmp = rig.rageLevel >= 3 ? 0.25 : isSpeaking ? 0.22 : 0.11;
+          const handLift =
+            rig.victoryTime > 0
+              ? 0.95
+              : isTurn
+                ? 0.34
+                : isSpeaking
+                  ? 0.22
+                  : rig.rageLevel >= 3
+                    ? 0.3
+                    : 0;
+          const handFreq = rig.victoryTime > 0 ? 15 : rig.rageLevel >= 3 ? 14 : isSpeaking ? 9.5 : 2.7;
+          const handAmp = rig.victoryTime > 0 ? 0.45 : rig.rageLevel >= 3 ? 0.25 : isSpeaking ? 0.22 : 0.11;
           rig.leftHand.position.y =
             1.32 + handLift + Math.sin(t * handFreq + rig.phaseOffset) * handAmp;
           rig.rightHand.position.y =
@@ -1198,7 +1818,7 @@ export function createVrChaosSystem(): VrChaosSystem {
         }
       }
 
-      // 2. Advance Chaos Projectiles (Slap hand, slipper, pie, tomato, duck, boba, yeeted Mahjong tile!)
+      // 2. Advance Chaos Projectiles (Slap, Boxing Punch, Slipper, Pie, Tomato, Coffee, Boba, Plunger, Cash, Chicken, Tile!)
       for (let i = system.projectiles.length - 1; i >= 0; i -= 1) {
         const proj = system.projectiles[i]!;
         const rawT = (nowMs - proj.startTime) / proj.duration;
@@ -1210,7 +1830,8 @@ export function createVrChaosSystem(): VrChaosSystem {
             const eased = p * p;
             proj.mesh.position.lerpVectors(proj.startPos, proj.targetPos, eased);
             proj.mesh.position.y += Math.sin(p * Math.PI) * 0.9;
-            proj.mesh.rotation.set(0.3, -1.2 + p * 2.9, -0.5 + p * 1.35);
+            proj.mesh.lookAt(proj.targetPos);
+            proj.mesh.rotateY(-0.9 + p * 2.2);
           } else {
             if (!proj.impactFired) {
               proj.impactFired = true;
@@ -1222,10 +1843,43 @@ export function createVrChaosSystem(): VrChaosSystem {
               proj.onImpact?.();
             }
             const fp = (clamped - 0.55) / 0.45;
-            proj.mesh.position.x = proj.targetPos.x - fp * 2.4;
+            // Perpendicular follow-through tangent so left/right slaps sweep cleanly across their cheek!
+            tmpDir.subVectors(proj.targetPos, proj.startPos);
+            tmpDir.y = 0;
+            if (tmpDir.lengthSq() < 0.001) tmpDir.set(0, 0, -1);
+            tmpDir.normalize();
+            tmpPerp.set(-tmpDir.z, 0, tmpDir.x);
+            proj.mesh.position.copy(proj.targetPos).addScaledVector(tmpPerp, fp * 2.4);
             proj.mesh.position.y = proj.targetPos.y + fp * 0.6;
             proj.mesh.rotation.y += dtSec * 8;
             proj.mesh.scale.setScalar(Math.max(0.05, 1.15 * (1 - fp)));
+          }
+        } else if (proj.kind === 'boxing_punch') {
+          const clamped = Math.min(1, Math.max(0, rawT));
+          if (clamped < 0.62) {
+            const p = clamped / 0.62;
+            const eased = p * p;
+            proj.mesh.position.lerpVectors(proj.startPos, proj.targetPos, eased);
+            // Swoops low then blasts UP into their jaw like a classic uppercut!
+            proj.mesh.position.y += Math.sin(p * Math.PI) * -0.45 + p * 0.45;
+            proj.mesh.lookAt(proj.targetPos);
+          } else {
+            if (!proj.impactFired) {
+              proj.impactFired = true;
+              if (proj.targetSide && proj.targetSide !== 'bottom') {
+                system.triggerHit(proj.targetSide, 1, 'boxing_punch');
+              }
+              system.cameraShakeTime = Math.max(system.cameraShakeTime, 0.34);
+              system.cameraShakePower = Math.max(system.cameraShakePower, 0.28);
+              proj.onImpact?.();
+            }
+            const fp = (clamped - 0.62) / 0.38;
+            proj.mesh.position.set(
+              proj.targetPos.x,
+              proj.targetPos.y + fp * 2.1,
+              proj.targetPos.z,
+            );
+            proj.mesh.scale.setScalar(Math.max(0.05, 1.25 * (1 - fp)));
           }
         } else {
           if (rawT < 0.72) {
@@ -1233,14 +1887,12 @@ export function createVrChaosSystem(): VrChaosSystem {
             proj.mesh.position.lerpVectors(proj.startPos, proj.targetPos, p);
             proj.mesh.position.y += Math.sin(p * Math.PI) * proj.arcHeight;
             if (proj.kind === 'slipper') {
-              // Lethal Asian mom helicopter-boomerang slipper spin!
               proj.mesh.rotation.y += dtSec * 28;
               proj.mesh.rotation.x = 0.25;
               proj.mesh.rotation.z = Math.sin(p * Math.PI * 3) * 0.35;
-            } else if (proj.kind === 'pie') {
-              // Pie tilts face-first straight at their nose!
+            } else if (proj.kind === 'pie' || proj.kind === 'plunger') {
               proj.mesh.lookAt(proj.targetPos);
-              proj.mesh.rotateX(Math.PI / 2);
+              if (proj.kind === 'pie') proj.mesh.rotateX(Math.PI / 2);
             } else {
               proj.mesh.rotation.x += dtSec * 14;
               proj.mesh.rotation.y += dtSec * 10;
@@ -1257,9 +1909,12 @@ export function createVrChaosSystem(): VrChaosSystem {
               proj.onImpact?.();
             }
             const bp = (rawT - 0.72) / 0.28;
-            if (proj.kind === 'pie' || proj.kind === 'tomato') {
-              // Squish flat on impact & vanish cleanly into the 3D face splat!
-              proj.mesh.scale.set(1 + bp * 0.9, Math.max(0.05, 1 - bp * 1.4), 1 + bp * 0.9);
+            if (proj.kind === 'pie' || proj.kind === 'tomato' || proj.kind === 'plunger') {
+              proj.mesh.scale.set(
+                1 + bp * 0.6,
+                Math.max(0.05, 1 - bp * 1.4),
+                1 + bp * 0.6,
+              );
             } else {
               const bounceDir = new THREE.Vector3()
                 .subVectors(proj.startPos, proj.targetPos)
@@ -1287,7 +1942,7 @@ export function createVrChaosSystem(): VrChaosSystem {
         }
       }
 
-      // 3. Advance 3D Comic Impact Burst Particles & Rage Steam Puffs
+      // 3. Advance 3D Comic Impact Burst Particles, Confetti, Cash Bills & Rage Steam Puffs
       for (let i = particles.length - 1; i >= 0; i -= 1) {
         const pt = particles[i]!;
         pt.age += dtSec;
@@ -1298,6 +1953,11 @@ export function createVrChaosSystem(): VrChaosSystem {
           continue;
         }
         pt.vel.y -= pt.gravity * dtSec;
+        if (pt.flutter) {
+          pt.vel.x += Math.sin(t * 9 + i) * 1.6 * dtSec;
+          pt.vel.z += Math.cos(t * 7 + i) * 1.6 * dtSec;
+          pt.vel.y = Math.max(pt.vel.y, -2.4);
+        }
         pt.mesh.position.addScaledVector(pt.vel, dtSec);
         pt.mesh.rotation.x += pt.spin.x * dtSec;
         pt.mesh.rotation.y += pt.spin.y * dtSec;
@@ -1309,7 +1969,7 @@ export function createVrChaosSystem(): VrChaosSystem {
           const mat = pt.mesh.material as THREE.MeshStandardMaterial;
           mat.opacity = Math.max(0, (1 - progress) * 0.78);
         } else {
-          pt.mesh.scale.setScalar(Math.max(0.02, pt.baseScale * (1 - progress)));
+          pt.mesh.scale.setScalar(Math.max(0.02, pt.baseScale * (1 - progress * 0.85)));
         }
       }
 
@@ -1317,12 +1977,28 @@ export function createVrChaosSystem(): VrChaosSystem {
       let shakeY = 0;
       if (system.cameraShakeTime > 0) {
         system.cameraShakeTime = Math.max(0, system.cameraShakeTime - dtSec);
-        const mag = system.cameraShakePower * (system.cameraShakeTime / 0.42);
+        const mag = system.cameraShakePower * Math.min(1, system.cameraShakeTime / 0.42);
         shakeX = (Math.random() * 2 - 1) * mag;
         shakeY = (Math.random() * 2 - 1) * mag;
       }
 
-      return { shakeX, shakeY };
+      let povLaunchY = 0;
+      let povRollZ = 0;
+      if (povLaunchTimer > 0) {
+        povLaunchTimer = Math.max(0, povLaunchTimer - dtSec);
+        const lp = 1 - povLaunchTimer / Math.max(0.1, povLaunchDuration);
+        povLaunchY = Math.sin(lp * Math.PI) * 5.2 * povLaunchPower;
+        povRollZ = Math.sin(lp * Math.PI * 2) * 0.14 * povLaunchPower;
+      }
+
+      let tableHopY = 0;
+      if (tableHopTimer > 0) {
+        tableHopTimer = Math.max(0, tableHopTimer - dtSec);
+        const hp = 1 - tableHopTimer / 0.32;
+        tableHopY = Math.max(0, Math.sin(Math.min(1, hp) * Math.PI) * 0.24);
+      }
+
+      return { shakeX, shakeY, povLaunchY, povRollZ, tableHopY };
     },
 
     dispose() {
@@ -1333,10 +2009,18 @@ export function createVrChaosSystem(): VrChaosSystem {
       particles.length = 0;
       sharedDropGeo.dispose();
       sharedStarGeo.dispose();
+      sharedConfettiGeo.dispose();
+      sharedMiniTileGeo.dispose();
 
+      const sharedGeos = new Set<THREE.BufferGeometry>([
+        sharedDropGeo,
+        sharedStarGeo,
+        sharedConfettiGeo,
+        sharedMiniTileGeo,
+      ]);
       group.traverse((child) => {
         if (child instanceof THREE.Mesh) {
-          if (child.geometry !== sharedDropGeo && child.geometry !== sharedStarGeo) {
+          if (!sharedGeos.has(child.geometry)) {
             child.geometry.dispose();
           }
           const mat = child.material;

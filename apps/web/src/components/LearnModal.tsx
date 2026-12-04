@@ -7,8 +7,9 @@ import {
   Keyboard,
   Sparkles,
   Globe,
+  Trophy,
 } from 'lucide-react';
-import { RULESET_LIST } from '@mahjongnow/engine';
+import { RULESET_LIST, getRulesetMeta } from '@mahjongnow/engine';
 import type { RulesetId } from '@mahjongnow/engine';
 import { MahjongTile } from './MahjongTile';
 
@@ -18,10 +19,75 @@ interface LearnModalProps {
   activeRuleset?: RulesetId;
 }
 
-type GuideTab = 'modes' | 'tiles' | 'flow' | 'claims' | 'controls';
+type GuideTab = 'scoring' | 'modes' | 'tiles' | 'flow' | 'claims' | 'controls';
+
+const SCORING_CHEAT_SHEETS: Record<
+  RulesetId,
+  { minRule: string; rows: { name: string; zh: string; val: string; note: string }[] }
+> = {
+  'hk-136-v1': {
+    minRule: '0 Fan minimum · 10 Fan limit · 4 melds + 1 pair',
+    rows: [
+      { name: 'Self-Draw / Concealed', zh: '自摸 / 門前清', val: '+1 Fan', note: 'Win off wall or no exposed melds' },
+      { name: 'Dragon / Seat / Round Wind', zh: '三元牌 / 風牌', val: '+1 Fan', note: 'Triplet or Kong of Dragons or active Wind' },
+      { name: 'All Chows', zh: '平糊', val: '+1 Fan', note: '4 sequences + non-honor pair' },
+      { name: 'All Pongs', zh: '對對糊', val: '+3 Fan', note: '4 triplets/kongs + pair' },
+      { name: 'Half Flush', zh: '混一色', val: '+3 Fan', note: 'One suit + honors only' },
+      { name: 'Pure Flush', zh: '清一色', val: '+7 Fan', note: 'Single numbered suit only' },
+      { name: 'Limit Hands (13 Orphans, Big 3 Dragons, 4 Winds, 9 Gates)', zh: '例牌 / 爆棚', val: '10 Fan', note: 'Instant maximum limit payout' },
+    ],
+  },
+  'hk-new18': {
+    minRule: '3 Fan minimum · 18 Fan cap · Supports 7 Pairs & 13 Orphans',
+    rows: [
+      { name: 'All Simples / Concealed / Self-Draw', zh: '斷么九 / 門清 / 自摸', val: '+1–2 Fan', note: 'Fast building blocks toward 3 Fan' },
+      { name: 'All Pongs / Half Flush', zh: '對對糊 / 混一色', val: '+3 Fan', note: 'Meets 3-Fan minimum on its own!' },
+      { name: 'Pure Straight / Mixed Sequences', zh: '一條龍 / 三相逢', val: '+3–4 Fan', note: '1–9 in one suit or matching sequence in all 3 suits' },
+      { name: 'Five Families / Seven Pairs', zh: '五門齊 / 七對子', val: '+3–4 Fan', note: 'All 5 tile groups or 7 distinct pairs' },
+      { name: '3 Concealed Triplets / 3 Consecutive', zh: '三暗刻 / 三連刻', val: '+3–4 Fan', note: 'High-value triplet builders' },
+      { name: 'Pure Flush / All Honors', zh: '清一色 / 字一色', val: '+7–10 Fan', note: 'Premium flush & honor hands' },
+      { name: '13 Orphans / 4 Concealed / Big 4 Winds', zh: '十三么 / 四暗刻 / 大四喜', val: '13–18 Fan', note: 'Grand limit hands!' },
+    ],
+  },
+  riichi: {
+    minRule: '1 Yaku minimum (Dora alone cannot win!) · Furiten enforced · Authentic Fu + Han',
+    rows: [
+      { name: 'Riichi / Double Riichi / Ippatsu', zh: '立直 / 雙立直 / 一發', val: '1–2 Han', note: 'Closed Tenpai bet 1,000 pts (adds Ura-Dora!)' },
+      { name: 'Tanyao / Pinfu / Yakuhai / Menzen Tsumo', zh: '斷么九 / 平和 / 役牌', val: '1 Han', note: 'Bread-and-butter 1-Yaku openers' },
+      { name: 'Chiitoitsu / Toitoi / Sanshoku / Ittsuu', zh: '七對子 / 對對和 / 三色 / 一氣', val: '2 Han', note: '7 Pairs (25 fu), All Triplets, 3-Suit Seq, Straight' },
+      { name: 'Honitsu / Chinitsu', zh: '混一色 / 清一色', val: '3 / 6 Han', note: 'Half Flush (-1 open) / Pure Flush (-1 open)' },
+      { name: 'Mangan / Haneman / Baiman / Sanbaiman', zh: '滿貫 ～ 三倍滿', val: '5–12 Han', note: '4-Han 40+ fu also pays Mangan (8,000 / 12,000)!' },
+      { name: 'Yakuman (Kokushi, Suuankou, Daisangen, Suukantsu, Tenhou)', zh: '役滿', val: '13+ Han', note: '32,000 / 48,000 (stacks multiple Yakuman!)' },
+    ],
+  },
+  mcr: {
+    minRule: '8 Fan minimum (strict Chinese Official MCR) · Non-stacking exclusions enforced',
+    rows: [
+      { name: 'Chicken Hand (exact 0-fan hand)', zh: '無番和', val: '8 Fan', note: 'Only valid if NO other scoring pattern applies' },
+      { name: 'Mixed Straight / Reversible Tiles / Mixed Shifted Chows', zh: '花龍 / 推不倒 / 三色三步高', val: '6–8 Fan', note: 'Signature 8-Fan MCR shortcuts!' },
+      { name: 'All Pungs / Half Flush / Melded+Concealed Kong', zh: '碰碰和 / 混一色 / 明暗槓', val: '6 Fan', note: 'Combine with 2+ pts (Dragon/Concealed/All Simples)' },
+      { name: 'Lesser / Greater Honors & Knitted Tiles', zh: '全不靠 / 七星不靠', val: '12 / 24 Fan', note: 'Special non-standard 14-tile knitted wins' },
+      { name: 'Seven Pairs / Pure Flush / All Even Pungs', zh: '七對 / 清一色 / 全雙刻', val: '24 Fan', note: 'Heavy tournament hitters' },
+      { name: '13 Orphans / Big 3 Dragons / Big 4 Winds / 9 Gates', zh: '十三么 / 大三元 / 大四喜', val: '88 Fan', note: 'Top-tier 88-Fan MCR monsters!' },
+    ],
+  },
+  'orama-18': {
+    minRule: '5 Points minimum · 8-Hand Match · Non-negative sport scoring (start at 0)',
+    rows: [
+      { name: 'Self-Draw Payout (×8)', zh: '自摸', val: 'Pts × 8', note: 'Winner gains pts × 8; opponents stay non-negative' },
+      { name: 'Discard Win Payout (×6 / ×1 / 0)', zh: '點炮', val: 'Pts × 6', note: 'Winner ×6, two neutral players +1× each, discarder 0' },
+      { name: 'All Simples / Pinfu / Dragon or Wind', zh: '斷么 / 平糊 / 番牌', val: '1–2 Pts', note: 'Stack patterns to hit the 5-pt minimum!' },
+      { name: 'All Pongs / Half Flush / Straight / 7 Pairs', zh: '對對 / 混一色 / 一條龍 / 七對', val: '3–6 Pts', note: 'Reliable 5+ point tournament hands' },
+      { name: 'Pure Flush / Little 3 Dragons / All Terminals', zh: '清一色 / 小三元 / 混老頭', val: '7–10 Pts', note: 'Big tournament swing hands' },
+      { name: 'Limit Hands (13 Orphans / Big 3 Dragons / 4 Winds)', zh: '例牌滿分', val: '18 Pts', note: 'Maximum 18-point cap per hand!' },
+    ],
+  },
+};
 
 export function LearnModal({ open, onClose, activeRuleset = 'hk-136-v1' }: LearnModalProps) {
-  const [tab, setTab] = useState<GuideTab>('modes');
+  const [tab, setTab] = useState<GuideTab>('scoring');
+  const activeMeta = getRulesetMeta(activeRuleset);
+  const cheatSheet = SCORING_CHEAT_SHEETS[activeRuleset];
 
   if (!open) return null;
 
@@ -42,6 +108,15 @@ export function LearnModal({ open, onClose, activeRuleset = 'hk-136-v1' }: Learn
         </div>
 
         <div className="mj-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'scoring'}
+            className={`mj-tab ${tab === 'scoring' ? 'is-active' : ''}`}
+            onClick={() => setTab('scoring')}
+          >
+            <Trophy size={14} /> {activeMeta.shortName} Scoring
+          </button>
           <button
             type="button"
             role="tab"
@@ -90,6 +165,30 @@ export function LearnModal({ open, onClose, activeRuleset = 'hk-136-v1' }: Learn
         </div>
 
         <div className="mj-learn-body">
+          {tab === 'scoring' && (
+            <div className="mj-guide-stack">
+              <div className="mj-guide-card is-highlighted-rule">
+                <h4>
+                  {activeMeta.name} ({activeMeta.chinese})
+                </h4>
+                <p>{cheatSheet.minRule}</p>
+              </div>
+              <div className="mj-cheat-table">
+                {cheatSheet.rows.map((row) => (
+                  <div key={row.name} className="mj-cheat-row">
+                    <div>
+                      <strong>
+                        {row.name} <span className="mj-fan-zh">{row.zh}</span>
+                      </strong>
+                      <span>{row.note}</span>
+                    </div>
+                    <em className="mj-cheat-val">{row.val}</em>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {tab === 'modes' && (
             <div className="mj-guide-stack">
               {RULESET_LIST.map((r) => (

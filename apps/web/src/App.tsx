@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, ArrowLeft } from 'lucide-react';
 import { isValidRulesetId } from '@mahjongnow/engine';
-import type { RulesetId, SeatIndex } from '@mahjongnow/engine';
+import type { RulesetId, SeatIndex, VrAvatarStyle } from '@mahjongnow/engine';
 import {
   ApiError,
   createRoom,
@@ -10,6 +10,7 @@ import {
   startNextHand,
   startPrivateRoom,
   updateRoomRuleset,
+  updateSessionAvatar,
   updateSessionName,
 } from './lib/api';
 import { useRoomConnection } from './lib/useRoomSocket';
@@ -50,6 +51,11 @@ function MahjongNowApp() {
   );
   const [selectedRuleset, setSelectedRulesetState] = useState<RulesetId>(readInitialRuleset);
   const [guestName, setGuestName] = useState<string>('');
+  const [avatarStyle, setAvatarStyle] = useState<VrAvatarStyle>({
+    hat: 'propeller',
+    face: 'shades',
+    shirtHex: '#c0392b',
+  });
   const [learnOpen, setLearnOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busyMode, setBusyMode] = useState<'solo' | 'private' | null>(null);
@@ -58,7 +64,7 @@ function MahjongNowApp() {
   const [roomActionErr, setRoomActionErr] = useState<string | null>(null);
   const [loadingNext, setLoadingNext] = useState(false);
   const [seatReactions, setSeatReactions] = useState<Record<string, IncomingTableReaction>>({});
-  const [latestChaosEvent, setLatestChaosEvent] = useState<IncomingChaosEvent | null>(null);
+  const [chaosEvents, setChaosEvents] = useState<IncomingChaosEvent[]>([]);
 
   const setSelectedRuleset = useCallback((id: RulesetId) => {
     setSelectedRulesetState(id);
@@ -92,6 +98,7 @@ function MahjongNowApp() {
     sendChatMessage,
     sendReaction,
     sendChaosEvent,
+    sendAvatarStyle,
     sendVoiceJoin,
     sendVoiceLeave,
     sendVoiceMute,
@@ -152,7 +159,7 @@ function MahjongNowApp() {
         }, 3200);
       },
       onChaosEvent: (event) => {
-        setLatestChaosEvent(event);
+        setChaosEvents((prev) => [...prev.slice(-15), event]);
       },
     });
   }, [setMediaHandlers]);
@@ -169,7 +176,12 @@ function MahjongNowApp() {
   // Initialize guest session automatically (issues HttpOnly cookie on first visit)
   useEffect(() => {
     void fetchSession()
-      .then((profile) => setGuestName(profile.name))
+      .then((profile) => {
+        setGuestName(profile.name);
+        if (profile.avatarStyle) {
+          setAvatarStyle(profile.avatarStyle);
+        }
+      })
       .catch(() => {
         // Fallback label until next server roundtrip
         setGuestName('Guest');
@@ -204,6 +216,22 @@ function MahjongNowApp() {
       // ignore transient errors
     }
   }, []);
+
+  const handleUpdateAvatarStyle = useCallback(
+    async (next: VrAvatarStyle) => {
+      setAvatarStyle(next);
+      sendAvatarStyle(next);
+      try {
+        const updated = await updateSessionAvatar(next);
+        if (updated.avatarStyle) {
+          setAvatarStyle(updated.avatarStyle);
+        }
+      } catch {
+        // WS avatar_set already applied live
+      }
+    },
+    [sendAvatarStyle],
+  );
 
   const handlePlaySolo = useCallback(async () => {
     setBusyMode('solo');
@@ -383,7 +411,9 @@ function MahjongNowApp() {
         <LobbyView
           room={roomState}
           guestName={guestName}
+          avatarStyle={avatarStyle}
           onUpdateGuestName={handleUpdateGuestName}
+          onUpdateAvatarStyle={handleUpdateAvatarStyle}
           onJoinSeat={handleJoinSeat}
           onStartTable={handleStartPrivate}
           onChangeRuleset={handleChangeLobbyRuleset}
@@ -412,7 +442,9 @@ function MahjongNowApp() {
           mediaControls={roomMediaControls}
           speakingGuestIds={voice.speakingGuestIds}
           seatReactions={seatReactions}
-          latestChaosEvent={latestChaosEvent}
+          chaosEvents={chaosEvents}
+          avatarStyle={avatarStyle}
+          onUpdateAvatarStyle={handleUpdateAvatarStyle}
           onSendChat={sendChatMessage}
           onSendReaction={sendReaction}
           onSendChaos={sendChaosEvent}

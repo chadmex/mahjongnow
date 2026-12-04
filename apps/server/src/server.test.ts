@@ -564,4 +564,96 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
       wsB.close();
     }
   });
+
+  it('syncs VR avatar drip, tracks chaosStats, blocks unseated outsiders, and handles malformed % SoundCloud URLs safely', async () => {
+    const built = await buildServer({ roomManagerOptions: { botDelayMs: 5000 } });
+    app = built.app;
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const wsBase = address.replace(/^http/, 'ws');
+
+    const hostCreate = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'private', name: 'DripHost' },
+    });
+    const hostToken = hostCreate.headers['x-mahjongnow-session'] as string;
+    const hostRoom = hostCreate.json<ClientRoomState>();
+
+    // Update avatar drip via PATCH /api/session
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/session',
+      headers: { 'x-mahjongnow-session': hostToken },
+      payload: {
+        avatarStyle: { hat: 'dragon_tile', face: 'clown', shirtHex: '#2563eb' },
+      },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    expect(patchRes.json<{ avatarStyle: { hat: string } }>().avatarStyle.hat).toBe('dragon_tile');
+
+    // Verify room seat reflects updated avatarStyle
+    const checkRoom = await app.inject({
+      method: 'GET',
+      url: `/api/rooms/${hostRoom.roomCode}`,
+      headers: { 'x-mahjongnow-session': hostToken },
+    });
+    expect(checkRoom.json<ClientRoomState>().seats[0].avatarStyle?.hat).toBe('dragon_tile');
+
+    // Malformed % in SoundCloud URL does NOT crash!
+    const hostSession = built.sessions.getByToken(hostToken)!;
+    const badPercent = built.rooms.setRoomMusic(hostRoom.roomCode, hostSession, {
+      url: 'https://soundcloud.com/dj/100%25-track-%E0%A4%A',
+    });
+    expect(badPercent.ok).toBe(true);
+
+    // Outsider (unseated stranger) is blocked from hijacking music/chat/watch!
+    const outsider = built.sessions.create('Troll');
+    const hijackMusic = built.rooms.setRoomMusic(hostRoom.roomCode, outsider, {
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    });
+    expect(hijackMusic.ok).toBe(false);
+    expect(built.rooms.addChatMessage(hostRoom.roomCode, outsider, 'spam')).toBe(false);
+
+    // Seated friend joins & tests expanded VR Chaos 2.5 events (table_flip, parry, stinger) + chaosStats tracking
+    const friendJoin = await app.inject({
+      method: 'POST',
+      url: `/api/rooms/${hostRoom.roomCode}/join`,
+      payload: { name: 'SlapFriend' },
+    });
+    const friendToken = friendJoin.headers['x-mahjongnow-session'] as string;
+
+    const wsA = await openWs(`${wsBase}/ws?room=${hostRoom.roomCode}&wsToken=${encodeURIComponent(hostToken)}`);
+    const wsB = await openWs(`${wsBase}/ws?room=${hostRoom.roomCode}&wsToken=${encodeURIComponent(friendToken)}`);
+    const readA = createWsReader(wsA);
+    const readB = createWsReader(wsB);
+
+    try {
+      wsA.send(JSON.stringify({ type: 'chaos_send', chaosKind: 'plunger', targetSeat: 1 }));
+      const plungerEv = await readB.waitFor((m) => m.type === 'chaos_event' && m.kind === 'plunger');
+      expect(plungerEv.targetSeat).toBe(1);
+
+      wsB.send(JSON.stringify({ type: 'chaos_send', chaosKind: 'parry', targetSeat: 0 }));
+      const parryEv = await readA.waitFor((m) => m.type === 'chaos_event' && m.kind === 'parry');
+      expect(parryEv.targetSeat).toBe(0);
+
+      wsA.send(JSON.stringify({ type: 'chaos_send', chaosKind: 'table_flip', targetSeat: null }));
+      const flipEv = await readB.waitFor((m) => m.type === 'chaos_event' && m.kind === 'table_flip');
+      expect(flipEv.kind).toBe('table_flip');
+
+      wsA.send(JSON.stringify({ type: 'chaos_send', chaosKind: 'stinger', stingerId: 'airhorn' }));
+      const stingerEv = await readB.waitFor((m) => m.type === 'chaos_event' && m.kind === 'stinger');
+      expect(stingerEv.stingerId).toBe('airhorn');
+
+      const statsRoom = built.rooms.getRoomState(hostRoom.roomCode, hostSession)!;
+      const hostStats = statsRoom.chaosStats.find((s) => s.seat === 0)!;
+      const friendStats = statsRoom.chaosStats.find((s) => s.seat === 1)!;
+      expect(hostStats.hitsDealt).toBeGreaterThanOrEqual(1);
+      expect(hostStats.tableFlips).toBe(1);
+      expect(friendStats.hitsTaken).toBeGreaterThanOrEqual(1);
+      expect(friendStats.parries).toBe(1);
+    } finally {
+      wsA.close();
+      wsB.close();
+    }
+  });
 });

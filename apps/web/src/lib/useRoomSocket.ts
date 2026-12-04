@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AmbientPresetId, ClientRoomState, PlayerAction, SeatIndex, TileKind } from '@mahjongnow/engine';
+import type {
+  AmbientPresetId,
+  ClientRoomState,
+  PlayerAction,
+  SeatIndex,
+  TileKind,
+  VrAvatarStyle,
+} from '@mahjongnow/engine';
 import {
   ApiError,
   buildWsUrl,
@@ -49,7 +56,13 @@ export type ChaosEventKind =
   | 'coffee'
   | 'boba'
   | 'duck'
-  | 'table_slam';
+  | 'plunger'
+  | 'cash'
+  | 'chicken'
+  | 'table_slam'
+  | 'table_flip'
+  | 'parry'
+  | 'stinger';
 
 export interface IncomingChaosEvent {
   id: number;
@@ -59,6 +72,8 @@ export interface IncomingChaosEvent {
   targetSeat: SeatIndex | null;
   kind: ChaosEventKind;
   tileKind: TileKind | null;
+  stingerId?: string | null;
+  comboCount?: number;
   timestamp: number;
 }
 
@@ -111,6 +126,7 @@ export function useRoomConnection(roomCode: string | null) {
 
     let cancelled = false;
     let attempt = 0;
+    let connectSeq = 0;
     let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
     let pongTimeout: ReturnType<typeof setTimeout> | null = null;
 
@@ -125,12 +141,8 @@ export function useRoomConnection(roomCode: string | null) {
       }
     };
 
-    const cleanupSocket = () => {
+    const closeActiveSocket = () => {
       clearHeartbeat();
-      if (retryTimerRef.current) {
-        clearTimeout(retryTimerRef.current);
-        retryTimerRef.current = null;
-      }
       if (wsRef.current) {
         wsRef.current.onopen = null;
         wsRef.current.onmessage = null;
@@ -145,18 +157,36 @@ export function useRoomConnection(roomCode: string | null) {
       }
     };
 
+    const cleanupSocket = () => {
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      closeActiveSocket();
+    };
+
     const connectSocket = () => {
       if (cancelled) return;
-      clearHeartbeat();
+      connectSeq += 1;
+      const mySeq = connectSeq;
+      closeActiveSocket();
       const url = buildWsUrl(roomCode);
 
       const ws = new WebSocket(url);
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (cancelled) return;
+        if (cancelled || mySeq !== connectSeq || wsRef.current !== ws) {
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
         attempt = 0;
         setConnectionState('connected');
+        clearHeartbeat();
 
         // 20s keepalive heartbeat prevents Render proxy & mobile 4G NATs from silently killing idle sockets!
         heartbeatInterval = setInterval(() => {
@@ -179,7 +209,7 @@ export function useRoomConnection(roomCode: string | null) {
       };
 
       ws.onmessage = (event) => {
-        if (cancelled) return;
+        if (cancelled || wsRef.current !== ws) return;
         try {
           const msg = JSON.parse(event.data as string) as {
             type: string;
@@ -198,6 +228,8 @@ export function useRoomConnection(roomCode: string | null) {
             targetSeat?: SeatIndex | null;
             kind?: ChaosEventKind;
             tileKind?: TileKind | null;
+            stingerId?: string | null;
+            comboCount?: number;
             timestamp?: number;
             signal?: IncomingVoiceSignal['signal'];
             data?: string;
@@ -215,7 +247,6 @@ export function useRoomConnection(roomCode: string | null) {
           if (msg.type === 'room_state' && msg.state) {
             setRoomState(msg.state);
             setLoadError(null);
-            setActionError(null);
           } else if (msg.type === 'action_error') {
             if (msg.state) setRoomState(msg.state);
             if (msg.error) setActionError(msg.error);
@@ -267,6 +298,8 @@ export function useRoomConnection(roomCode: string | null) {
               targetSeat: msg.targetSeat ?? null,
               kind: msg.kind,
               tileKind: msg.tileKind ?? null,
+              stingerId: msg.stingerId ?? null,
+              comboCount: typeof msg.comboCount === 'number' ? msg.comboCount : undefined,
               timestamp: msg.timestamp ?? Date.now(),
             });
           } else if (msg.type === 'error' && msg.reason === 'not_found') {
@@ -279,16 +312,26 @@ export function useRoomConnection(roomCode: string | null) {
       };
 
       ws.onclose = (ev) => {
-        if (cancelled) return;
+        if (cancelled || wsRef.current !== ws) return;
         clearHeartbeat();
         wsRef.current = null;
         if (ev.code === 1008) {
           setConnectionState('error');
+          setLoadError((prev) =>
+            prev ?? {
+              message:
+                ev.reason === 'Room not found'
+                  ? 'This table was closed or the server restarted. Create a fresh table to keep playing!'
+                  : ev.reason || 'Your guest session expired. Return home or refresh to reconnect.',
+              reason: ev.reason === 'Room not found' ? 'not_found' : 'session_expired',
+            },
+          );
           return;
         }
         setConnectionState('reconnecting');
         attempt += 1;
         const delay = Math.min(3500, 400 * Math.pow(1.6, attempt));
+        if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
         retryTimerRef.current = setTimeout(() => {
           void fetchRoom(roomCode)
             .then((fresh) => {
@@ -297,8 +340,18 @@ export function useRoomConnection(roomCode: string | null) {
                 connectSocket();
               }
             })
-            .catch(() => {
-              if (!cancelled) connectSocket();
+            .catch((err: unknown) => {
+              if (cancelled) return;
+              if (err instanceof ApiError && err.status === 404) {
+                setLoadError({
+                  message:
+                    'This table is no longer active (server may have restarted). Start a new table!',
+                  reason: 'not_found',
+                });
+                setConnectionState('error');
+                return;
+              }
+              connectSocket();
             });
         }, delay);
       };
@@ -334,15 +387,25 @@ export function useRoomConnection(roomCode: string | null) {
       if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
         setConnectionState('reconnecting');
         cleanupSocket();
+        const wakeSeq = ++connectSeq;
         void fetchRoom(roomCode)
           .then((fresh) => {
-            if (!cancelled) {
+            if (!cancelled && wakeSeq === connectSeq) {
               setRoomState(fresh);
               connectSocket();
             }
           })
-          .catch(() => {
-            if (!cancelled) connectSocket();
+          .catch((err: unknown) => {
+            if (cancelled || wakeSeq !== connectSeq) return;
+            if (err instanceof ApiError && err.status === 404) {
+              setLoadError({
+                message: 'This table is no longer active. Start a fresh table to play!',
+                reason: 'not_found',
+              });
+              setConnectionState('error');
+              return;
+            }
+            connectSocket();
           });
       } else if (ws.readyState === WebSocket.OPEN) {
         // Verify socket is genuinely alive with an instant ping
@@ -499,8 +562,25 @@ export function useRoomConnection(roomCode: string | null) {
   );
 
   const sendChaosEvent = useCallback(
-    (kind: ChaosEventKind, targetSeat: SeatIndex | null, tileKind?: TileKind) =>
-      sendRaw({ type: 'chaos_send', chaosKind: kind, targetSeat, tileKind }),
+    (
+      kind: ChaosEventKind,
+      targetSeat: SeatIndex | null,
+      tileKind?: TileKind,
+      extra?: { stingerId?: string; comboCount?: number },
+    ) =>
+      sendRaw({
+        type: 'chaos_send',
+        chaosKind: kind,
+        targetSeat,
+        tileKind,
+        stingerId: extra?.stingerId,
+        comboCount: extra?.comboCount,
+      }),
+    [sendRaw],
+  );
+
+  const sendAvatarStyle = useCallback(
+    (avatarStyle: VrAvatarStyle) => sendRaw({ type: 'avatar_set', avatarStyle }),
     [sendRaw],
   );
 
@@ -558,6 +638,7 @@ export function useRoomConnection(roomCode: string | null) {
     sendChatMessage,
     sendReaction,
     sendChaosEvent,
+    sendAvatarStyle,
     sendVoiceJoin,
     sendVoiceLeave,
     sendVoiceMute,

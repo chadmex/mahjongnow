@@ -15,14 +15,39 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { RULESET_LIST, SEAT_WINDS, WIND_LABELS, getRulesetMeta } from '@mahjongnow/engine';
-import type { ClientRoomState, RulesetId, SeatIndex } from '@mahjongnow/engine';
+import type {
+  ClientRoomState,
+  RulesetId,
+  SeatIndex,
+  VrAvatarFace,
+  VrAvatarHat,
+  VrAvatarStyle,
+} from '@mahjongnow/engine';
 import { soundEngine } from '../lib/sound';
 import { ThemeSwitcher } from './ThemeSwitcher';
+
+const LOBBY_HATS: { id: VrAvatarHat; label: string }[] = [
+  { id: 'propeller', label: '🧢 Propeller' },
+  { id: 'straw', label: '👒 Straw' },
+  { id: 'cone', label: '🎉 Cone' },
+  { id: 'dragon_tile', label: '🀄 中 Tile' },
+  { id: 'crown', label: '👑 Crown' },
+  { id: 'frog', label: '🐸 Frog' },
+];
+
+const LOBBY_FACES: { id: VrAvatarFace; label: string }[] = [
+  { id: 'shades', label: '🕶️ Shades' },
+  { id: 'stache', label: '🥸 Stache' },
+  { id: 'clown', label: '🤡 Clown' },
+  { id: 'googly', label: '🤪 Googly' },
+];
 
 interface LobbyViewProps {
   room: ClientRoomState;
   guestName: string;
+  avatarStyle?: VrAvatarStyle;
   onUpdateGuestName: (name: string) => Promise<void>;
+  onUpdateAvatarStyle?: (style: VrAvatarStyle) => Promise<void>;
   onJoinSeat: (seat?: SeatIndex, customName?: string) => Promise<void>;
   onStartTable: () => Promise<void>;
   onChangeRuleset?: (rulesetId: RulesetId) => Promise<void>;
@@ -38,7 +63,9 @@ interface LobbyViewProps {
 export function LobbyView({
   room,
   guestName,
+  avatarStyle,
   onUpdateGuestName,
+  onUpdateAvatarStyle,
   onJoinSeat,
   onStartTable,
   onChangeRuleset,
@@ -52,15 +79,24 @@ export function LobbyView({
 }: LobbyViewProps) {
   const [copied, setCopied] = useState(false);
   const [nameInput, setNameInput] = useState(guestName);
+  const nameDirtyRef = useRef(false);
   const [lobbyChatInput, setLobbyChatInput] = useState('');
   const lobbyChatRef = useRef<HTMLOListElement | null>(null);
   const rulesetMeta = getRulesetMeta(room.rulesetId);
 
+  // Sync guestName once /api/session resolves if user hasn't manually edited the input yet!
+  useEffect(() => {
+    if (!nameDirtyRef.current && guestName) {
+      setNameInput(guestName);
+    }
+  }, [guestName]);
+
+  const lastChatMsgId = room.chatMessages[room.chatMessages.length - 1]?.id ?? 0;
   useEffect(() => {
     if (lobbyChatRef.current) {
       lobbyChatRef.current.scrollTop = lobbyChatRef.current.scrollHeight;
     }
-  }, [room.chatMessages.length]);
+  }, [lastChatMsgId]);
 
   const inviteUrl =
     typeof window !== 'undefined'
@@ -109,25 +145,27 @@ export function LobbyView({
 
         <div className="mj-topbar__actions">
           {mediaControls}
-          <ThemeSwitcher compact />
-          <button
-            type="button"
-            className="mj-icon-btn"
-            onClick={onOpenSettings}
-            aria-label="3D Tile Settings"
-            title="3D Tile & Table Settings"
-          >
-            <SlidersHorizontal size={16} />
-          </button>
-          <button
-            type="button"
-            className="mj-icon-btn"
-            onClick={onOpenLearn}
-            aria-label="How to Play"
-            title="How to Play"
-          >
-            <BookOpen size={16} />
-          </button>
+          <div className="mj-lobby-desktop-controls">
+            <ThemeSwitcher compact />
+            <button
+              type="button"
+              className="mj-icon-btn"
+              onClick={onOpenSettings}
+              aria-label="3D Tile Settings"
+              title="3D Tile & Table Settings"
+            >
+              <SlidersHorizontal size={16} />
+            </button>
+            <button
+              type="button"
+              className="mj-icon-btn"
+              onClick={onOpenLearn}
+              aria-label="How to Play"
+              title="How to Play"
+            >
+              <BookOpen size={16} />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -215,7 +253,10 @@ export function LobbyView({
                 type="text"
                 className="mj-input mj-input--sm"
                 value={nameInput}
-                onChange={(e) => setNameInput(e.target.value)}
+                onChange={(e) => {
+                  nameDirtyRef.current = true;
+                  setNameInput(e.target.value);
+                }}
                 maxLength={24}
                 placeholder="Guest name"
               />
@@ -224,6 +265,36 @@ export function LobbyView({
               </button>
             </div>
           </form>
+
+          {avatarStyle && onUpdateAvatarStyle && (
+            <div className="mj-invite-box mj-lobby-drip-box">
+              <div className="mj-invite-box__label">VR Fun Avatar Drip (Visible to Friends!)</div>
+              <div className="mj-drip-row">
+                {LOBBY_HATS.map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    className={`mj-drip-chip ${avatarStyle.hat === h.id ? 'is-active' : ''}`}
+                    onClick={() => void onUpdateAvatarStyle({ ...avatarStyle, hat: h.id })}
+                  >
+                    {h.label}
+                  </button>
+                ))}
+              </div>
+              <div className="mj-drip-row" style={{ marginTop: 6 }}>
+                {LOBBY_FACES.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    className={`mj-drip-chip ${avatarStyle.face === f.id ? 'is-active' : ''}`}
+                    onClick={() => void onUpdateAvatarStyle({ ...avatarStyle, face: f.id })}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {room.viewerSeat === null && room.joinBlockedReason && (
             <div className="mj-banner mj-banner--warn" role="alert">

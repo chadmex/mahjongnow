@@ -200,12 +200,13 @@ class MahjongSoundEngine {
     });
   }
 
-  /** VR Chaos: Crisp slapstick comic palm SLAP! */
-  playSlap(): void {
+  /** VR Chaos: Crisp slapstick comic palm SLAP! (pitch rises slightly with combo streaks!) */
+  playSlap(comboBoost = 1): void {
     this.haptic([25, 18, 15]);
     const ctx = this.getContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+    const pitch = comboBoost * (0.94 + Math.random() * 0.12);
 
     // Sharp wide-band slap crack
     const bufferSize = Math.floor(ctx.sampleRate * 0.11);
@@ -222,7 +223,7 @@ class MahjongSoundEngine {
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1700, now);
+    filter.frequency.setValueAtTime(1700 * pitch, now);
     filter.Q.setValueAtTime(1.1, now);
 
     const gain = ctx.createGain();
@@ -238,8 +239,8 @@ class MahjongSoundEngine {
     const osc = ctx.createOscillator();
     const oscGain = ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(280, now);
-    osc.frequency.exponentialRampToValueAtTime(75, now + 0.085);
+    osc.frequency.setValueAtTime(280 * pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(75 * pitch, now + 0.085);
     oscGain.gain.setValueAtTime(0.28, now);
     oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
     osc.connect(oscGain);
@@ -249,18 +250,19 @@ class MahjongSoundEngine {
   }
 
   /** VR Chaos: Classic hollow cartoon coconut/wood BONK! */
-  playBonk(): void {
+  playBonk(comboBoost = 1): void {
     this.haptic(20);
     const ctx = this.getContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+    const pitch = comboBoost * (0.94 + Math.random() * 0.12);
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(490, now);
-    osc.frequency.exponentialRampToValueAtTime(175, now + 0.055);
-    osc.frequency.exponentialRampToValueAtTime(320, now + 0.13);
+    osc.frequency.setValueAtTime(490 * pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(175 * pitch, now + 0.055);
+    osc.frequency.exponentialRampToValueAtTime(320 * pitch, now + 0.13);
 
     gain.gain.setValueAtTime(0.32, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
@@ -430,6 +432,390 @@ class MahjongSoundEngine {
     window.setTimeout(() => this.playSelect(), 45);
     window.setTimeout(() => this.playSelect(), 95);
     window.setTimeout(() => this.playSelect(), 150);
+  }
+
+  /** VR Chaos: CHI Boxing Glove UPPERCUT CRUNCH! */
+  playBoxingPunch(): void {
+    this.haptic([35, 16, 40]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Heavy leather punch bass boom
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(195, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.16);
+    gain.gain.setValueAtTime(0.55, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.19);
+
+    // Comic crunch noise burst
+    const bufSize = Math.floor(ctx.sampleRate * 0.12);
+    const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < bufSize; i += 1) {
+      d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufSize, 2.2);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1200, now);
+    bp.Q.setValueAtTime(1.2, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.45, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+
+    // Comic KO bell ping
+    const bell = ctx.createOscillator();
+    const bGain = ctx.createGain();
+    bell.type = 'triangle';
+    bell.frequency.setValueAtTime(1180, now + 0.03);
+    bGain.gain.setValueAtTime(0.14, now + 0.03);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    bell.connect(bGain);
+    bGain.connect(ctx.destination);
+    bell.start(now + 0.03);
+    bell.stop(now + 0.3);
+  }
+
+  /** VR Chaos: PENG Sky-Launch cartoon rising slide-whistle + crash landing thud! */
+  playSkyLaunch(mega = false): void {
+    this.haptic(mega ? [40, 20, 40, 20, 50] : [30, 15, 35]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Launching pop!
+    const pop = ctx.createOscillator();
+    const pGain = ctx.createGain();
+    pop.type = 'sine';
+    pop.frequency.setValueAtTime(mega ? 120 : 160, now);
+    pop.frequency.exponentialRampToValueAtTime(48, now + 0.15);
+    pGain.gain.setValueAtTime(mega ? 0.5 : 0.38, now);
+    pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    pop.connect(pGain);
+    pGain.connect(ctx.destination);
+    pop.start(now);
+    pop.stop(now + 0.17);
+
+    // Classic rising cartoon slide-whistle into orbit!
+    const whistle = ctx.createOscillator();
+    const wGain = ctx.createGain();
+    whistle.type = 'sine';
+    whistle.frequency.setValueAtTime(290, now + 0.03);
+    whistle.frequency.exponentialRampToValueAtTime(mega ? 2450 : 1980, now + 0.52);
+    whistle.frequency.exponentialRampToValueAtTime(340, now + 1.15);
+    wGain.gain.setValueAtTime(0.001, now + 0.03);
+    wGain.gain.linearRampToValueAtTime(0.22, now + 0.08);
+    wGain.gain.setValueAtTime(0.18, now + 0.95);
+    wGain.gain.exponentialRampToValueAtTime(0.001, now + 1.18);
+    whistle.connect(wGain);
+    wGain.connect(ctx.destination);
+    whistle.start(now + 0.03);
+    whistle.stop(now + 1.2);
+
+    // Crash landing THUD when they smash back into their chair!
+    const landAt = now + 1.18;
+    const thud = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(140, landAt);
+    thud.frequency.exponentialRampToValueAtTime(36, landAt + 0.22);
+    tGain.gain.setValueAtTime(0.45, landAt);
+    tGain.gain.exponentialRampToValueAtTime(0.001, landAt + 0.24);
+    thud.connect(tGain);
+    tGain.connect(ctx.destination);
+    thud.start(landAt);
+    thud.stop(landAt + 0.26);
+  }
+
+  /** VR Chaos: Hot Coffee Sizzle & Splash! */
+  playCoffeeSizzle(): void {
+    this.playSplat();
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime + 0.04;
+    const bufSize = Math.floor(ctx.sampleRate * 0.28);
+    const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < bufSize; i += 1) {
+      d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufSize, 1.3);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(3600, now);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    noise.connect(hp);
+    hp.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+  }
+
+  /** VR Chaos: Bubbly Boba Tapioca Splash! */
+  playBobaSplash(): void {
+    this.haptic([12, 16, 12]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const pops = [0, 0.045, 0.095, 0.145];
+    pops.forEach((delay, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const base = 360 + idx * 120;
+      osc.frequency.setValueAtTime(base, now + delay);
+      osc.frequency.exponentialRampToValueAtTime(base * 2.1, now + delay + 0.05);
+      gain.gain.setValueAtTime(0.18, now + delay);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.06);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + delay);
+      osc.stop(now + delay + 0.065);
+    });
+  }
+
+  /** VR Chaos: Plunger suction SCHLUCK-POP on forehead! */
+  playPlungerSchluck(): void {
+    this.haptic([20, 20, 15]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(180, now + 0.16);
+    gain.gain.setValueAtTime(0.36, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+
+  /** VR Chaos: Iconic screaming rubber chicken BAAAWWK! */
+  playRubberChicken(): void {
+    this.haptic([18, 22, 18]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const bp = ctx.createBiquadFilter();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(660, now);
+    osc.frequency.linearRampToValueAtTime(920, now + 0.07);
+    osc.frequency.exponentialRampToValueAtTime(280, now + 0.42);
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1150, now);
+    bp.Q.setValueAtTime(3.2, now);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+    osc.connect(bp);
+    bp.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.46);
+  }
+
+  /** VR Chaos: Cash Cannon flutter + Ka-Ching! */
+  playCashCannon(): void {
+    this.haptic([15, 25, 20]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [1318.5, 1975.5].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + i * 0.07;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.22, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    });
+  }
+
+  /** VR Chaos: Hold-to-FLIP THE TABLE crash + cascading tile clatter! */
+  playTableFlipCrash(): void {
+    this.haptic([50, 25, 45, 25, 35]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const boom = ctx.createOscillator();
+    const bGain = ctx.createGain();
+    boom.type = 'sawtooth';
+    boom.frequency.setValueAtTime(115, now);
+    boom.frequency.exponentialRampToValueAtTime(28, now + 0.36);
+    bGain.gain.setValueAtTime(0.45, now);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    boom.connect(bGain);
+    bGain.connect(ctx.destination);
+    boom.start(now);
+    boom.stop(now + 0.4);
+
+    // Cascading Mahjong tiles raining back onto the felt!
+    [70, 120, 175, 240, 310, 390, 480].forEach((ms) => {
+      window.setTimeout(() => this.playDiscard(), ms);
+    });
+  }
+
+  /** VR Chaos: Mid-Air SWAT BACK Parry CRACK! */
+  playParryCrack(): void {
+    this.haptic([30, 15, 30]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [880, 1320, 1760].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + idx * 0.03;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.24, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  }
+
+  /** VR Chaos: Brief comical wee-woo police siren for ×10 combos! */
+  playPoliceSiren(): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1800, now);
+    osc.frequency.setValueAtTime(640, now);
+    osc.frequency.linearRampToValueAtTime(980, now + 0.22);
+    osc.frequency.linearRampToValueAtTime(640, now + 0.44);
+    osc.frequency.linearRampToValueAtTime(980, now + 0.66);
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+    osc.connect(lp);
+    lp.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.77);
+  }
+
+  /** VR Chaos: 1-Tap Meme Soundboard Stingers! */
+  playStinger(id: 'airhorn' | 'trombone' | 'crickets' | 'gong'): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    if (id === 'airhorn') {
+      const bursts: [number, number][] = [
+        [0, 0.12],
+        [0.16, 0.12],
+        [0.32, 0.45],
+      ];
+      for (const [start, dur] of bursts) {
+        [440, 554.37, 659.25].forEach((freq) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq, now + start);
+          gain.gain.setValueAtTime(0.11, now + start);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + start);
+          osc.stop(now + start + dur + 0.02);
+        });
+      }
+      return;
+    }
+
+    if (id === 'trombone') {
+      const notes: [number, number, number][] = [
+        [311.13, 0, 0.24],
+        [293.66, 0.26, 0.24],
+        [277.18, 0.52, 0.24],
+        [261.63, 0.78, 0.6],
+      ];
+      notes.forEach(([freq, offset, dur], idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const lp = ctx.createBiquadFilter();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, now + offset);
+        if (idx === 3) {
+          osc.frequency.linearRampToValueAtTime(freq * 0.91, now + offset + dur);
+        }
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(950, now + offset);
+        gain.gain.setValueAtTime(0.18, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
+        osc.connect(lp);
+        lp.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + offset);
+        osc.stop(now + offset + dur + 0.03);
+      });
+      return;
+    }
+
+    if (id === 'crickets') {
+      [0, 0.24, 0.52].forEach((chirpAt) => {
+        for (let p = 0; p < 3; p += 1) {
+          const t = now + chirpAt + p * 0.045;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(4200, t);
+          gain.gain.setValueAtTime(0.09, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.04);
+        }
+      });
+      return;
+    }
+
+    // Resonant Chinese Parlor Gong!
+    [130.8, 196, 277.2, 392].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.96, now + 1.25);
+      gain.gain.setValueAtTime(idx === 0 ? 0.28 : 0.11, now);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.3);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.35);
+    });
   }
 }
 

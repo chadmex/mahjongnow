@@ -63,6 +63,7 @@ export interface PlayerHandState {
   discards: DiscardEntry[];
   /** Riichi-mode state */
   isRiichi: boolean;
+  isDoubleRiichi?: boolean;
   riichiTurn: number | null;
   ippatsuEligible: boolean;
   tempFuriten: boolean;
@@ -77,6 +78,8 @@ export interface PendingClaim {
   kind: ClaimKind;
   tile: TileInstance;
   fromSeat: SeatIndex;
+  /** True when the discard being claimed was a Riichi declaration (voided if Ron'd!) */
+  isRiichiDeclaration?: boolean;
   /** Eligible seats and their available claim actions (excluding 'pass' implicitly added) */
   eligibleSeats: SeatIndex[];
   /** Recorded claim choices per seat (kept server-side only) */
@@ -147,6 +150,8 @@ export interface DrawResult {
   type: 'draw';
   reason: 'wall_exhausted';
   tenpaiSeats?: SeatIndex[];
+  /** Revealed concealed tiles for Tenpai players in Riichi exhaustive draws */
+  tenpaiHands?: Partial<Record<SeatIndex, TileKind[]>>;
   scoreDeltas: Record<SeatIndex, number>;
   summary: string;
 }
@@ -157,6 +162,8 @@ export interface HistoryEntry {
   id: number;
   turnNumber: number;
   seat: SeatIndex | null;
+  /** Victim/provider seat for Chow/Pong/Kong/Ron so VR Chaos targets the exact seat! */
+  fromSeat?: SeatIndex | null;
   kind:
     | 'deal'
     | 'draw'
@@ -189,6 +196,7 @@ export interface HandState {
   doraIndicators: TileInstance[];
   uraDoraIndicators: TileInstance[];
   riichiSticksOnTable: number;
+  honbaCount: number;
   hadAnyCall: boolean;
   drawCountBySeat: Record<SeatIndex, number>;
   players: Record<SeatIndex, PlayerHandState>;
@@ -236,6 +244,7 @@ export interface ClientHandState {
   wallInitialCount: number;
   doraIndicators: TileKind[];
   riichiSticksOnTable: number;
+  honbaCount: number;
   players: Record<SeatIndex, ClientPlayerHandView>;
   pendingClaim: ClientPendingClaimView | null;
   lastDiscard: { seat: SeatIndex; tile: TileInstance; turnNumber: number } | null;
@@ -243,6 +252,36 @@ export interface ClientHandState {
   result: HandResult | null;
   history: HistoryEntry[];
   version: number;
+}
+
+export type VrAvatarHat = 'propeller' | 'straw' | 'cone' | 'dragon_tile' | 'crown' | 'frog';
+export type VrAvatarFace = 'shades' | 'stache' | 'clown' | 'googly';
+
+export interface VrAvatarStyle {
+  hat: VrAvatarHat;
+  face: VrAvatarFace;
+  shirtHex: string;
+}
+
+export interface ChaosSeatStats {
+  seat: SeatIndex;
+  name: string;
+  hitsDealt: number;
+  hitsTaken: number;
+  parries: number;
+  tableFlips: number;
+  maxCombo: number;
+}
+
+export interface HandLedgerEntry {
+  handNumber: number;
+  prevalentWind: WindCode;
+  outcome: 'win' | 'draw';
+  winnerName: string | null;
+  loserName: string | null;
+  method: 'tsumo' | 'ron' | 'robbing_kong' | 'draw';
+  scoreLabel: string;
+  deltas: { name: string; delta: number; total: number }[];
 }
 
 export interface SeatParticipant {
@@ -254,6 +293,7 @@ export interface SeatParticipant {
   connected: boolean;
   isHost: boolean;
   score: number;
+  avatarStyle?: VrAvatarStyle;
 }
 
 export type RoomMode = 'solo' | 'private';
@@ -323,6 +363,10 @@ export interface ClientRoomState {
   rulesetShortName: string;
   rulesetName: string;
   roundTargetHands: number | null;
+  matchComplete: boolean;
+  honbaCount: number;
+  handLedger: HandLedgerEntry[];
+  chaosStats: ChaosSeatStats[];
   seats: Record<SeatIndex, SeatParticipant>;
   viewerSeat: SeatIndex | null;
   viewerIsHost: boolean;
