@@ -1,0 +1,132 @@
+import type { DragonCode, SeatIndex, Suit, TileInstance, TileKind, WindCode } from './types.js';
+
+export const SUIT_RANKS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+export const SUITS: readonly Suit[] = ['m', 'p', 's'] as const;
+export const WINDS: readonly WindCode[] = ['E', 'S', 'W', 'N'] as const;
+export const DRAGONS: readonly DragonCode[] = ['C', 'F', 'B'] as const;
+
+export const ALL_TILE_KINDS: readonly TileKind[] = [
+  '1m', '2m', '3m', '4m', '5m', '6m', '7m', '8m', '9m',
+  '1p', '2p', '3p', '4p', '5p', '6p', '7p', '8p', '9p',
+  '1s', '2s', '3s', '4s', '5s', '6s', '7s', '8s', '9s',
+  'E', 'S', 'W', 'N',
+  'C', 'F', 'B',
+] as const;
+
+export const TILE_KIND_INDEX: Record<TileKind, number> = Object.fromEntries(
+  ALL_TILE_KINDS.map((kind, idx) => [kind, idx]),
+) as Record<TileKind, number>;
+
+export const SEAT_WINDS: Record<SeatIndex, WindCode> = {
+  0: 'E',
+  1: 'S',
+  2: 'W',
+  3: 'N',
+};
+
+export const WIND_LABELS: Record<WindCode, { en: string; zh: string }> = {
+  E: { en: 'East', zh: '東' },
+  S: { en: 'South', zh: '南' },
+  W: { en: 'West', zh: '西' },
+  N: { en: 'North', zh: '北' },
+};
+
+export const DRAGON_LABELS: Record<DragonCode, { en: string; zh: string }> = {
+  C: { en: 'Red Dragon', zh: '中' },
+  F: { en: 'Green Dragon', zh: '發' },
+  B: { en: 'White Dragon', zh: '白' },
+};
+
+export function isSuitTile(kind: TileKind): boolean {
+  return kind.length === 2;
+}
+
+export function isWindTile(kind: TileKind): kind is WindCode {
+  return kind === 'E' || kind === 'S' || kind === 'W' || kind === 'N';
+}
+
+export function isDragonTile(kind: TileKind): kind is DragonCode {
+  return kind === 'C' || kind === 'F' || kind === 'B';
+}
+
+export function isHonorTile(kind: TileKind): boolean {
+  return !isSuitTile(kind);
+}
+
+export function getTileSuit(kind: TileKind): Suit | null {
+  if (!isSuitTile(kind)) return null;
+  return kind[1] as Suit;
+}
+
+export function getTileRank(kind: TileKind): number | null {
+  if (!isSuitTile(kind)) return null;
+  return Number(kind[0]);
+}
+
+export function makeSuitKind(suit: Suit, rank: number): TileKind | null {
+  if (rank < 1 || rank > 9) return null;
+  return `${rank}${suit}` as TileKind;
+}
+
+export function compareTileKind(a: TileKind, b: TileKind): number {
+  return TILE_KIND_INDEX[a] - TILE_KIND_INDEX[b];
+}
+
+export function sortTiles(tiles: readonly TileInstance[]): TileInstance[] {
+  return [...tiles].sort((a, b) => {
+    const diff = compareTileKind(a.kind, b.kind);
+    return diff !== 0 ? diff : a.id - b.id;
+  });
+}
+
+export function formatTileName(kind: TileKind): string {
+  if (isWindTile(kind)) {
+    return `${WIND_LABELS[kind].en} Wind (${WIND_LABELS[kind].zh})`;
+  }
+  if (isDragonTile(kind)) {
+    return `${DRAGON_LABELS[kind].en} (${DRAGON_LABELS[kind].zh})`;
+  }
+  const rank = getTileRank(kind)!;
+  const suit = getTileSuit(kind)!;
+  const suitName = suit === 'm' ? 'Char' : suit === 'p' ? 'Dot' : 'Bamboo';
+  return `${rank} ${suitName}`;
+}
+
+export function formatTileShort(kind: TileKind): string {
+  if (isWindTile(kind)) return WIND_LABELS[kind].en;
+  if (isDragonTile(kind)) return DRAGON_LABELS[kind].en.replace(' Dragon', '');
+  const rank = getTileRank(kind)!;
+  const suit = getTileSuit(kind)!;
+  return `${rank}${suit === 'm' ? 'W' : suit === 'p' ? 'D' : 'B'}`;
+}
+
+export function createFullDeck(): TileInstance[] {
+  const deck: TileInstance[] = [];
+  let id = 0;
+  for (const kind of ALL_TILE_KINDS) {
+    for (let copy = 0; copy < 4; copy += 1) {
+      deck.push({ id, kind });
+      id += 1;
+    }
+  }
+  return deck;
+}
+
+export function shuffleWall(rng: () => number = Math.random): TileInstance[] {
+  const deck = createFullDeck();
+  for (let i = deck.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = deck[i]!;
+    deck[i] = deck[j]!;
+    deck[j] = tmp;
+  }
+  return deck;
+}
+
+export function nextSeat(seat: SeatIndex): SeatIndex {
+  return ((seat + 1) % 4) as SeatIndex;
+}
+
+export function seatDistance(from: SeatIndex, to: SeatIndex): number {
+  return (to - from + 4) % 4;
+}

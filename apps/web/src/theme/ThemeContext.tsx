@@ -1,0 +1,151 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  DEFAULT_TABLE_PREFERENCES,
+  DEFAULT_THEME_ID,
+  DEPTH_LEVEL_VARS,
+  FELT_PRESETS,
+  THEME_CONFIGS,
+  THEME_LIST,
+  TILE_BACK_PRESETS,
+} from './themes';
+import type { TablePreferences, ThemeConfig, ThemeId } from './themes';
+import { soundEngine } from '../lib/sound';
+
+const THEME_STORAGE_KEY = 'mahjongnow:theme-v2';
+const PREFS_STORAGE_KEY = 'mahjongnow:table-prefs-v2';
+
+interface ThemeContextValue {
+  themeId: ThemeId;
+  theme: ThemeConfig;
+  setThemeId: (id: ThemeId) => void;
+  toggleTheme: () => void;
+  prefs: TablePreferences;
+  updatePrefs: (patch: Partial<TablePreferences>) => void;
+  resetPrefs: () => void;
+}
+
+const ThemeContext = createContext<ThemeContextValue | null>(null);
+
+function readInitialTheme(): ThemeId {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === 'table-3d' || stored === 'club' || stored === 'zen') {
+      return stored;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_THEME_ID;
+}
+
+function readInitialPrefs(): TablePreferences {
+  try {
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_TABLE_PREFERENCES;
+    const parsed = JSON.parse(raw) as Partial<TablePreferences>;
+    return {
+      tileStyle: parsed.tileStyle === 'classic-flat' ? 'classic-flat' : 'sculpted-3d',
+      tileBack:
+        parsed.tileBack && parsed.tileBack in TILE_BACK_PRESETS
+          ? parsed.tileBack
+          : DEFAULT_TABLE_PREFERENCES.tileBack,
+      feltColor:
+        parsed.feltColor && parsed.feltColor in FELT_PRESETS
+          ? parsed.feltColor
+          : DEFAULT_TABLE_PREFERENCES.feltColor,
+      depthLevel:
+        parsed.depthLevel && parsed.depthLevel in DEPTH_LEVEL_VARS
+          ? parsed.depthLevel
+          : DEFAULT_TABLE_PREFERENCES.depthLevel,
+      showTileIndices:
+        typeof parsed.showTileIndices === 'boolean'
+          ? parsed.showTileIndices
+          : DEFAULT_TABLE_PREFERENCES.showTileIndices,
+      soundEnabled:
+        typeof parsed.soundEnabled === 'boolean'
+          ? parsed.soundEnabled
+          : DEFAULT_TABLE_PREFERENCES.soundEnabled,
+    };
+  } catch {
+    return DEFAULT_TABLE_PREFERENCES;
+  }
+}
+
+function applyThemeAndPrefsToDom(config: ThemeConfig, prefs: TablePreferences): void {
+  const root = document.documentElement;
+  root.dataset.theme = config.id;
+  root.dataset.perspective = config.perspective;
+  root.dataset.tileStyle = prefs.tileStyle;
+  root.dataset.tileBack = prefs.tileBack;
+  root.dataset.feltColor = prefs.feltColor;
+  root.dataset.depth = prefs.depthLevel;
+
+  for (const [key, value] of Object.entries(config.tokens)) {
+    root.style.setProperty(key, value);
+  }
+
+  const backPreset = TILE_BACK_PRESETS[prefs.tileBack];
+  const depthVars = DEPTH_LEVEL_VARS[prefs.depthLevel];
+
+  root.style.setProperty('--tile-depth-color', backPreset.depthColor);
+  root.style.setProperty('--tile-depth-edge', backPreset.depthEdge);
+  root.style.setProperty(
+    '--tile-back-bg',
+    `linear-gradient(150deg, ${backPreset.backTop} 0%, ${backPreset.backBottom} 100%)`,
+  );
+  root.style.setProperty('--tile-back-border', backPreset.backBorder);
+  root.style.setProperty('--tile-3d-rack-depth', depthVars.rackDepth);
+  root.style.setProperty('--tile-3d-table-depth', depthVars.tableDepth);
+  root.style.setProperty('--table-3d-tilt', depthVars.tiltDeg);
+}
+
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const [themeId, setThemeIdState] = useState<ThemeId>(readInitialTheme);
+  const [prefs, setPrefsState] = useState<TablePreferences>(readInitialPrefs);
+  const theme = THEME_CONFIGS[themeId];
+
+  useEffect(() => {
+    applyThemeAndPrefsToDom(theme, prefs);
+    soundEngine.setEnabled(prefs.soundEnabled);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, themeId);
+      window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    } catch {
+      // ignore
+    }
+  }, [theme, themeId, prefs]);
+
+  const setThemeId = useCallback((nextId: ThemeId) => {
+    setThemeIdState(nextId);
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setThemeIdState((prev) => {
+      const idx = THEME_LIST.findIndex((t) => t.id === prev);
+      return THEME_LIST[(idx + 1) % THEME_LIST.length]!.id;
+    });
+  }, []);
+
+  const updatePrefs = useCallback((patch: Partial<TablePreferences>) => {
+    setPrefsState((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const resetPrefs = useCallback(() => {
+    setPrefsState(DEFAULT_TABLE_PREFERENCES);
+  }, []);
+
+  const value = useMemo<ThemeContextValue>(
+    () => ({ themeId, theme, setThemeId, toggleTheme, prefs, updatePrefs, resetPrefs }),
+    [themeId, theme, setThemeId, toggleTheme, prefs, updatePrefs, resetPrefs],
+  );
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}
+
+export function useTheme(): ThemeContextValue {
+  const ctx = useContext(ThemeContext);
+  if (!ctx) {
+    throw new Error('useTheme must be used inside ThemeProvider');
+  }
+  return ctx;
+}

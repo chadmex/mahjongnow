@@ -1,0 +1,221 @@
+export type Suit = 'm' | 'p' | 's'; // m = Characters (Wan), p = Dots (Tong), s = Bamboos (Tiao)
+export type WindCode = 'E' | 'S' | 'W' | 'N';
+export type DragonCode = 'C' | 'F' | 'B'; // C = Red (中), F = Green (發), B = White (白)
+
+export type TileKind =
+  | '1m' | '2m' | '3m' | '4m' | '5m' | '6m' | '7m' | '8m' | '9m'
+  | '1p' | '2p' | '3p' | '4p' | '5p' | '6p' | '7p' | '8p' | '9p'
+  | '1s' | '2s' | '3s' | '4s' | '5s' | '6s' | '7s' | '8s' | '9s'
+  | WindCode
+  | DragonCode;
+
+export interface TileInstance {
+  /** Unique ID from 0..135 for this hand */
+  id: number;
+  kind: TileKind;
+}
+
+/** 0 = East, 1 = South, 2 = West, 3 = North */
+export type SeatIndex = 0 | 1 | 2 | 3;
+
+export type MeldType = 'chow' | 'pong' | 'kong_exposed' | 'kong_concealed' | 'kong_added';
+
+export interface Meld {
+  type: MeldType;
+  tiles: TileInstance[];
+  /** Which seat provided the claimed tile (null for concealed kong) */
+  fromSeat: SeatIndex | null;
+  /** The specific claimed tile ID if exposed */
+  claimedTileId: number | null;
+}
+
+export interface DiscardEntry {
+  tile: TileInstance;
+  turnNumber: number;
+  claimedBy: SeatIndex | null;
+}
+
+export interface PlayerHandState {
+  seat: SeatIndex;
+  concealed: TileInstance[];
+  /** Currently drawn tile kept visually separated on the right of the rack */
+  drawnTileId: number | null;
+  melds: Meld[];
+  discards: DiscardEntry[];
+}
+
+export type HandPhase = 'discard' | 'claim' | 'finished';
+
+export type ClaimKind = 'discard' | 'robbing_kong';
+
+export interface PendingClaim {
+  kind: ClaimKind;
+  tile: TileInstance;
+  fromSeat: SeatIndex;
+  /** Eligible seats and their available claim actions (excluding 'pass' implicitly added) */
+  eligibleSeats: SeatIndex[];
+  /** Recorded claim choices per seat (kept server-side only) */
+  responses: Partial<Record<SeatIndex, ClaimAction>>;
+  openedAt: number;
+  deadlineAt: number;
+}
+
+export type TurnAction =
+  | { type: 'discard'; tileId: number }
+  | { type: 'win_tsumo' }
+  | { type: 'kong_concealed'; kind: TileKind }
+  | { type: 'kong_added'; tileId: number };
+
+export type ClaimAction =
+  | { type: 'win_ron' }
+  | { type: 'kong_exposed' }
+  | { type: 'pong' }
+  | { type: 'chow'; tileIds: [number, number] }
+  | { type: 'pass' };
+
+export type PlayerAction = TurnAction | ClaimAction;
+
+export interface LegalActionOption {
+  action: PlayerAction;
+  label: string;
+  /** For chow choices, the two concealed tiles used with the discard */
+  previewKinds?: TileKind[];
+}
+
+export interface FanItem {
+  code: string;
+  name: string;
+  chinese: string;
+  fan: number;
+  description: string;
+}
+
+export interface WinningMeldGroup {
+  type: 'chow' | 'pong' | 'kong' | 'pair';
+  kinds: TileKind[];
+  exposed: boolean;
+}
+
+export interface WinResult {
+  type: 'win';
+  winner: SeatIndex;
+  winMethod: 'tsumo' | 'ron' | 'robbing_kong';
+  fromSeat: SeatIndex | null;
+  winningTile: TileInstance;
+  melds: WinningMeldGroup[];
+  fans: FanItem[];
+  totalFan: number;
+  cappedFan: number;
+  basePoints: number;
+  scoreDeltas: Record<SeatIndex, number>;
+  summary: string;
+}
+
+export interface DrawResult {
+  type: 'draw';
+  reason: 'wall_exhausted';
+  scoreDeltas: Record<SeatIndex, number>;
+  summary: string;
+}
+
+export type HandResult = WinResult | DrawResult;
+
+export interface HistoryEntry {
+  id: number;
+  turnNumber: number;
+  seat: SeatIndex | null;
+  kind: 'deal' | 'draw' | 'discard' | 'chow' | 'pong' | 'kong' | 'win' | 'draw_game' | 'system';
+  text: string;
+  tileKind?: TileKind;
+  timestamp: number;
+}
+
+export interface HandState {
+  handNumber: number;
+  prevalentWind: WindCode;
+  /** Dealer seat index (always 0 = East in seat-wind coordinates) */
+  dealerSeat: SeatIndex;
+  phase: HandPhase;
+  activeSeat: SeatIndex;
+  turnNumber: number;
+  wall: TileInstance[];
+  wallInitialCount: number;
+  players: Record<SeatIndex, PlayerHandState>;
+  pendingClaim: PendingClaim | null;
+  lastDiscard: { seat: SeatIndex; tile: TileInstance; turnNumber: number } | null;
+  lastDrawWasReplacement: boolean;
+  result: HandResult | null;
+  history: HistoryEntry[];
+  version: number;
+}
+
+export interface ClientPlayerHandView {
+  seat: SeatIndex;
+  seatWind: WindCode;
+  concealedCount: number;
+  /** Only populated for the viewing player's own seat */
+  concealed: TileInstance[] | null;
+  drawnTileId: number | null;
+  melds: Meld[];
+  discards: DiscardEntry[];
+}
+
+export interface ClientPendingClaimView {
+  kind: ClaimKind;
+  tile: TileInstance;
+  fromSeat: SeatIndex;
+  deadlineAt: number;
+  /** Whether the viewing seat can act right now */
+  canViewerAct: boolean;
+  /** Whether the viewer already submitted their claim and is waiting for others */
+  viewerSubmitted: boolean;
+}
+
+export interface ClientHandState {
+  handNumber: number;
+  prevalentWind: WindCode;
+  dealerSeat: SeatIndex;
+  phase: HandPhase;
+  activeSeat: SeatIndex;
+  turnNumber: number;
+  wallRemaining: number;
+  wallInitialCount: number;
+  players: Record<SeatIndex, ClientPlayerHandView>;
+  pendingClaim: ClientPendingClaimView | null;
+  lastDiscard: { seat: SeatIndex; tile: TileInstance; turnNumber: number } | null;
+  legalActions: LegalActionOption[];
+  result: HandResult | null;
+  history: HistoryEntry[];
+  version: number;
+}
+
+export interface SeatParticipant {
+  seat: SeatIndex;
+  seatWind: WindCode;
+  kind: 'human' | 'bot' | 'empty';
+  guestId: string | null;
+  name: string;
+  connected: boolean;
+  isHost: boolean;
+  score: number;
+}
+
+export type RoomMode = 'solo' | 'private';
+export type RoomStatus = 'lobby' | 'playing' | 'hand_over';
+
+export interface ClientRoomState {
+  roomCode: string;
+  mode: RoomMode;
+  status: RoomStatus;
+  rulesetId: 'hk-136-v1';
+  rulesetName: string;
+  seats: Record<SeatIndex, SeatParticipant>;
+  viewerSeat: SeatIndex | null;
+  viewerIsHost: boolean;
+  viewerGuestId: string;
+  viewerName: string;
+  hand: ClientHandState | null;
+  invitePath: string;
+  canJoin: boolean;
+  joinBlockedReason: 'full' | 'started' | null;
+}

@@ -1,0 +1,326 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import websocket from '@fastify/websocket';
+import fastifyStatic from '@fastify/static';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { PlayerAction, SeatIndex } from '@mahjongnow/engine';
+import { RoomManager } from './rooms.js';
+import type { RoomManagerOptions } from './rooms.js';
+import { SessionStore } from './sessions.js';
+import type { GuestSession } from './sessions.js';
+
+export const SESSION_COOKIE_NAME = 'mahjongnow_sid';
+export const SESSION_HEADER_NAME = 'x-mahjongnow-session';
+
+export interface BuildServerOptions {
+  roomManagerOptions?: RoomManagerOptions;
+  serveStaticDir?: string;
+  corsOrigins?: string[];
+}
+
+function parseAllowedOrigins(explicit?: string[]): string[] {
+  if (explicit) return explicit;
+  const raw = process.env.CORS_ORIGIN ?? '';
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function isOriginAllowed(origin: string | undefined, allowed: string[]): boolean {
+  if (!origin) return false;
+  if (allowed.length === 0) {
+    // Allow *.vercel.app and localhost by default when CORS_ORIGIN is not locked down
+    return (
+      origin.endsWith('.vercel.app') ||
+      origin.startsWith('http://localhost:') ||
+      origin.startsWith('http://127.0.0.1:')
+    );
+  }
+  return allowed.includes('*') || allowed.includes(origin);
+}
+
+function isHttpsRequest(request: FastifyRequest): boolean {
+  const fwd = request.headers['x-forwarded-proto'];
+  if (typeof fwd === 'string' && fwd.split(',')[0]?.trim() === 'https') {
+    return true;
+  }
+  return request.protocol === 'https' || process.env.NODE_ENV === 'production';
+}
+
+function setSessionCookie(request: FastifyRequest, reply: FastifyReply, token: string): void {
+  const secure = isHttpsRequest(request);
+  reply.setCookie(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: secure ? 'none' : 'lax',
+    secure,
+    path: '/',
+    maxAge: 60 * 60 * 24 * 30, // 30 days
+  });
+}
+
+export async function buildServer(options: BuildServerOptions = {}): Promise<{
+  app: FastifyInstance;
+  sessions: SessionStore;
+  rooms: RoomManager;
+}> {
+  const app = Fastify({ logger: false, trustProxy: true });
+  const sessions = new SessionStore();
+  const rooms = new RoomManager(options.roomManagerOptions);
+  const allowedOrigins = parseAllowedOrigins(options.corsOrigins);
+
+  await app.register(cookie);
+  await app.register(websocket);
+
+  // Clean CORS with credentials support for Vercel frontend -> Render/Railway game server
+  app.addHook('onRequest', async (request, reply) => {
+    const origin = request.headers.origin;
+    if (origin && isOriginAllowed(origin, allowedOrigins)) {
+      reply.header('Access-Control-Allow-Origin', origin);
+      reply.header('Vary', 'Origin');
+      reply.header('Access-Control-Allow-Credentials', 'true');
+      reply.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+      reply.header(
+        'Access-Control-Allow-Headers',
+        `Content-Type, ${SESSION_HEADER_NAME}`,
+      );
+      reply.header('Access-Control-Expose-Headers', SESSION_HEADER_NAME);
+    }
+
+    if (request.method === 'OPTIONS') {
+      return reply.code(204).send();
+    }
+  });
+
+  function resolveSession(request: FastifyRequest, reply: FastifyReply): GuestSession {
+    const cookieToken = request.cookies[SESSION_COOKIE_NAME];
+    const headerToken =
+      typeof request.headers[SESSION_HEADER_NAME] === 'string'
+        ? request.headers[SESSION_HEADER_NAME]
+        : undefined;
+    const rawToken = cookieToken ?? headerToken;
+    const { session, isNew } = sessions.getOrCreate(rawToken);
+    if (isNew || !cookieToken) {
+      setSessionCookie(request, reply, session.token);
+    }
+    // Expose opaque token header for browsers that block cross-site cookies in private windows
+    reply.header(SESSION_HEADER_NAME, session.token);
+    return session;
+  }
+
+  // Health check
+  app.get('/api/health', async () => ({ ok: true, service: 'mahjongnow' }));
+
+  // Guest session endpoints
+  app.get('/api/session', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    return {
+      guestId: session.guestId,
+      name: session.name,
+      wsToken: session.token,
+    };
+  });
+
+  app.patch<{ Body: { name?: string } }>('/api/session', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    if (typeof request.body?.name === 'string') {
+      sessions.updateName(session.token, request.body.name);
+      rooms.updateGuestNameAcrossRooms(session);
+    }
+    return {
+      guestId: session.guestId,
+      name: session.name,
+      wsToken: session.token,
+    };
+  });
+
+  // Create room (solo or private)
+  app.post<{ Body: { mode?: 'solo' | 'private'; name?: string } }>(
+    '/api/rooms',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      if (typeof request.body?.name === 'string' && request.body.name.trim().length > 0) {
+        sessions.updateName(session.token, request.body.name);
+      }
+      const mode = request.body?.mode === 'private' ? 'private' : 'solo';
+      const state = rooms.createRoom(session, mode);
+      return reply.code(201).send(state);
+    },
+  );
+
+  // Get room state
+  app.get<{ Params: { code: string } }>('/api/rooms/:code', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    const state = rooms.getRoomState(request.params.code, session);
+    if (!state) {
+      return reply.code(404).send({
+        error: 'Table not found. The invite code may be invalid or expired.',
+        reason: 'not_found',
+      });
+    }
+    return state;
+  });
+
+  // Join private room as guest
+  app.post<{ Params: { code: string }; Body: { seat?: SeatIndex; name?: string } }>(
+    '/api/rooms/:code/join',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      if (typeof request.body?.name === 'string' && request.body.name.trim().length > 0) {
+        sessions.updateName(session.token, request.body.name);
+      }
+      const preferredSeat =
+        request.body?.seat !== undefined &&
+        [0, 1, 2, 3].includes(request.body.seat)
+          ? request.body.seat
+          : undefined;
+
+      const result = rooms.joinRoom(request.params.code, session, preferredSeat);
+      if (!result.ok) {
+        const status = result.reason === 'not_found' ? 404 : 409;
+        return reply.code(status).send({
+          error: result.error,
+          reason: result.reason,
+          state: result.state ?? null,
+        });
+      }
+      return result.state;
+    },
+  );
+
+  // Start private table (fills open seats with bots)
+  app.post<{ Params: { code: string } }>('/api/rooms/:code/start', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    const result = rooms.startPrivateRoom(request.params.code, session);
+    if (!result.ok) {
+      return reply.code(400).send({ error: result.error });
+    }
+    return result.state;
+  });
+
+  // Deal next hand after win or exhaustive draw
+  app.post<{ Params: { code: string } }>('/api/rooms/:code/next-hand', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    const result = rooms.startNextHand(request.params.code, session);
+    if (!result.ok) {
+      return reply.code(400).send({ error: result.error });
+    }
+    return result.state;
+  });
+
+  // Submit gameplay action (REST fallback + idempotent)
+  app.post<{
+    Params: { code: string };
+    Body: { action: PlayerAction; actionId?: string; expectedVersion?: number };
+  }>('/api/rooms/:code/action', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    if (!request.body?.action || typeof request.body.action.type !== 'string') {
+      return reply.code(400).send({ error: 'Missing action payload.' });
+    }
+    const result = rooms.submitAction(request.params.code, session, request.body.action, {
+      actionId: request.body.actionId,
+      expectedVersion: request.body.expectedVersion,
+    });
+    if (!result.ok) {
+      return reply.code(400).send({ error: result.error, state: result.state ?? null });
+    }
+    return result.state;
+  });
+
+  // Real-time WebSocket connection scoped to room + authenticated by HttpOnly cookie (or cross-origin wsToken)
+  app.get<{ Querystring: { room?: string; wsToken?: string } }>(
+    '/ws',
+    { websocket: true },
+    (socket, request) => {
+      const roomCode = request.query?.room?.trim().toUpperCase();
+      const rawToken =
+        request.cookies[SESSION_COOKIE_NAME] ?? request.query?.wsToken?.trim();
+      const session = sessions.getByToken(rawToken);
+
+      if (!roomCode) {
+        socket.send(JSON.stringify({ type: 'error', error: 'Missing room code.' }));
+        socket.close(1008, 'Missing room code');
+        return;
+      }
+
+      if (!session) {
+        socket.send(JSON.stringify({ type: 'error', error: 'Guest session missing. Refresh to initialize.' }));
+        socket.close(1008, 'Missing session');
+        return;
+      }
+
+      const attached = rooms.attachSocket(roomCode, socket, session);
+      if (!attached) {
+        socket.send(JSON.stringify({ type: 'error', error: 'Room not found.', reason: 'not_found' }));
+        socket.close(1008, 'Room not found');
+        return;
+      }
+
+      socket.on('message', (rawData: Buffer | ArrayBuffer | Buffer[]) => {
+        try {
+          const parsed = JSON.parse(rawData.toString()) as {
+            type?: string;
+            action?: PlayerAction;
+            actionId?: string;
+            expectedVersion?: number;
+          };
+
+          if (parsed.type === 'ping') {
+            socket.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+            return;
+          }
+
+          if (parsed.type === 'action' && parsed.action) {
+            const res = rooms.submitAction(roomCode, session, parsed.action, {
+              actionId: parsed.actionId,
+              expectedVersion: parsed.expectedVersion,
+            });
+            if (!res.ok) {
+              socket.send(
+                JSON.stringify({
+                  type: 'action_error',
+                  error: res.error,
+                  actionId: parsed.actionId,
+                  state: res.state ?? null,
+                }),
+              );
+            }
+          }
+        } catch {
+          socket.send(JSON.stringify({ type: 'error', error: 'Malformed WebSocket message.' }));
+        }
+      });
+
+      socket.on('close', () => {
+        rooms.detachSocket(roomCode, socket);
+      });
+    },
+  );
+
+  // Serve built web bundle when running single-server production mode
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const staticDir = options.serveStaticDir ?? path.resolve(__dirname, '../../web/dist');
+  if (fs.existsSync(staticDir)) {
+    await app.register(fastifyStatic, {
+      root: staticDir,
+      prefix: '/',
+      wildcard: false,
+    });
+
+    app.setNotFoundHandler((request, reply) => {
+      if (request.url.startsWith('/api/') || request.url.startsWith('/ws')) {
+        return reply.code(404).send({ error: 'Not found' });
+      }
+      return reply.sendFile('index.html');
+    });
+  }
+
+  app.addHook('onClose', async () => {
+    rooms.dispose();
+  });
+
+  return { app, sessions, rooms };
+}

@@ -1,0 +1,176 @@
+import type { ClientRoomState, PlayerAction, SeatIndex } from '@mahjongnow/engine';
+
+export interface GuestProfile {
+  guestId: string;
+  name: string;
+  wsToken?: string;
+}
+
+const SESSION_HEADER = 'x-mahjongnow-session';
+const FALLBACK_TOKEN_KEY = 'mahjongnow:cross-origin-sid';
+
+/** Base URL for the hosted Fastify game server when deployed separately (e.g. Vercel -> Render) */
+export function getApiBaseUrl(): string {
+  const raw = (import.meta.env.VITE_API_URL as string | undefined)?.trim() ?? '';
+  return raw.replace(/\/+$/, '');
+}
+
+export function isCrossOriginApi(): boolean {
+  const base = getApiBaseUrl();
+  if (!base || typeof window === 'undefined') return false;
+  try {
+    return new URL(base, window.location.origin).origin !== window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+export function getCrossOriginSessionToken(): string | null {
+  if (!isCrossOriginApi()) return null;
+  try {
+    return window.localStorage.getItem(FALLBACK_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function storeCrossOriginSessionToken(token: string | null): void {
+  if (!token || !isCrossOriginApi()) return;
+  try {
+    window.localStorage.setItem(FALLBACK_TOKEN_KEY, token);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function buildWsUrl(roomCode: string): string {
+  const base = getApiBaseUrl();
+  let wsOrigin: string;
+  if (base) {
+    const parsed = new URL(base);
+    const proto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+    wsOrigin = `${proto}//${parsed.host}`;
+  } else {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    wsOrigin = `${proto}//${window.location.host}`;
+  }
+  const params = new URLSearchParams({ room: roomCode });
+  const token = getCrossOriginSessionToken();
+  if (token) {
+    params.set('wsToken', token);
+  }
+  return `${wsOrigin}/ws?${params.toString()}`;
+}
+
+export class ApiError extends Error {
+  status: number;
+  reason?: string;
+  state?: ClientRoomState | null;
+
+  constructor(message: string, status: number, reason?: string, state?: ClientRoomState | null) {
+    super(message);
+    this.status = status;
+    this.reason = reason;
+    this.state = state;
+  }
+}
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (init?.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const fallbackToken = getCrossOriginSessionToken();
+  if (fallbackToken) {
+    headers[SESSION_HEADER] = fallbackToken;
+  }
+
+  const base = getApiBaseUrl();
+  const url = base ? `${base}${path}` : path;
+
+  const res = await fetch(url, {
+    credentials: 'include',
+    ...init,
+    headers: {
+      ...headers,
+      ...(init?.headers as Record<string, string> | undefined),
+    },
+  });
+
+  const returnedToken = res.headers.get(SESSION_HEADER);
+  if (returnedToken) {
+    storeCrossOriginSessionToken(returnedToken);
+  }
+
+  const text = await res.text();
+  const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+
+  if (!res.ok) {
+    throw new ApiError(
+      typeof data.error === 'string' ? data.error : `Request failed (${res.status})`,
+      res.status,
+      typeof data.reason === 'string' ? data.reason : undefined,
+      (data.state as ClientRoomState | null | undefined) ?? null,
+    );
+  }
+
+  return data as T;
+}
+
+export function fetchSession(): Promise<GuestProfile> {
+  return requestJson<GuestProfile>('/api/session');
+}
+
+export function updateSessionName(name: string): Promise<GuestProfile> {
+  return requestJson<GuestProfile>('/api/session', {
+    method: 'PATCH',
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function createRoom(mode: 'solo' | 'private', name?: string): Promise<ClientRoomState> {
+  return requestJson<ClientRoomState>('/api/rooms', {
+    method: 'POST',
+    body: JSON.stringify({ mode, name }),
+  });
+}
+
+export function fetchRoom(code: string): Promise<ClientRoomState> {
+  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}`);
+}
+
+export function joinRoom(
+  code: string,
+  options?: { seat?: SeatIndex; name?: string },
+): Promise<ClientRoomState> {
+  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/join`, {
+    method: 'POST',
+    body: JSON.stringify(options ?? {}),
+  });
+}
+
+export function startPrivateRoom(code: string): Promise<ClientRoomState> {
+  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/start`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function startNextHand(code: string): Promise<ClientRoomState> {
+  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/next-hand`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function submitRoomActionHttp(
+  code: string,
+  action: PlayerAction,
+  actionId: string,
+  expectedVersion?: number,
+): Promise<ClientRoomState> {
+  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/action`, {
+    method: 'POST',
+    body: JSON.stringify({ action, actionId, expectedVersion }),
+  });
+}

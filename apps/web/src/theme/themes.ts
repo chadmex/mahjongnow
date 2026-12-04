@@ -1,0 +1,330 @@
+export type ThemeId = 'table-3d' | 'club' | 'zen';
+
+export type TileStyleId = 'sculpted-3d' | 'classic-flat';
+export type TileBackMaterial = 'jade' | 'cobalt' | 'amber' | 'obsidian';
+export type FeltMaterial = 'crimson' | 'emerald' | 'navy' | 'charcoal';
+export type DepthLevel = 'subtle' | 'standard' | 'deep';
+
+export interface TablePreferences {
+  tileStyle: TileStyleId;
+  tileBack: TileBackMaterial;
+  feltColor: FeltMaterial;
+  depthLevel: DepthLevel;
+  showTileIndices: boolean;
+  soundEnabled: boolean;
+}
+
+export const DEFAULT_THEME_ID: ThemeId = 'table-3d';
+
+export const DEFAULT_TABLE_PREFERENCES: TablePreferences = {
+  tileStyle: 'sculpted-3d',
+  tileBack: 'amber',
+  feltColor: 'crimson',
+  depthLevel: 'standard',
+  showTileIndices: true,
+  soundEnabled: true,
+};
+
+export interface FeltPreset {
+  id: FeltMaterial;
+  label: string;
+  swatch: string;
+  centerHex: string;
+  edgeHex: string;
+  woodHex: string;
+}
+
+export const FELT_PRESETS: Record<FeltMaterial, FeltPreset> = {
+  crimson: {
+    id: 'crimson',
+    label: 'Red Room',
+    swatch: '#7d2f27',
+    centerHex: '#8d362d',
+    edgeHex: '#5a1e18',
+    woodHex: '#c89e64',
+  },
+  emerald: {
+    id: 'emerald',
+    label: 'Imperial Jade',
+    swatch: '#16523d',
+    centerHex: '#1b644b',
+    edgeHex: '#0e3729',
+    woodHex: '#7e5232',
+  },
+  navy: {
+    id: 'navy',
+    label: 'Midnight Navy',
+    swatch: '#1c3756',
+    centerHex: '#24476e',
+    edgeHex: '#12243a',
+    woodHex: '#946b42',
+  },
+  charcoal: {
+    id: 'charcoal',
+    label: 'Obsidian Felt',
+    swatch: '#2c2b29',
+    centerHex: '#383633',
+    edgeHex: '#1f1e1c',
+    woodHex: '#a98253',
+  },
+};
+
+export const FELT_LIST: FeltPreset[] = [
+  FELT_PRESETS.crimson,
+  FELT_PRESETS.emerald,
+  FELT_PRESETS.navy,
+  FELT_PRESETS.charcoal,
+];
+
+export interface TileBackPreset {
+  id: TileBackMaterial;
+  label: string;
+  swatch: string;
+  depthColor: string;
+  depthEdge: string;
+  backTop: string;
+  backBottom: string;
+  backBorder: string;
+}
+
+export const TILE_BACK_PRESETS: Record<TileBackMaterial, TileBackPreset> = {
+  amber: {
+    id: 'amber',
+    label: 'Walnut Amber',
+    swatch: '#7a4b2a',
+    depthColor: '#86522d',
+    depthEdge: '#5a351b',
+    backTop: '#9c6238',
+    backBottom: '#6a3f20',
+    backBorder: '#492a14',
+  },
+  jade: {
+    id: 'jade',
+    label: 'Imperial Jade',
+    swatch: '#19694f',
+    depthColor: '#19694f',
+    depthEdge: '#104936',
+    backTop: '#217c5f',
+    backBottom: '#134e3b',
+    backBorder: '#0d3b2c',
+  },
+  cobalt: {
+    id: 'cobalt',
+    label: 'Porcelain Blue',
+    swatch: '#1e4e82',
+    depthColor: '#1e4e82',
+    depthEdge: '#133459',
+    backTop: '#2963a1',
+    backBottom: '#183e69',
+    backBorder: '#102b4a',
+  },
+  obsidian: {
+    id: 'obsidian',
+    label: 'Matte Obsidian',
+    swatch: '#2a2e33',
+    depthColor: '#2d3238',
+    depthEdge: '#191c20',
+    backTop: '#3c4249',
+    backBottom: '#21252a',
+    backBorder: '#14171a',
+  },
+};
+
+export const TILE_BACK_LIST: TileBackPreset[] = [
+  TILE_BACK_PRESETS.amber,
+  TILE_BACK_PRESETS.jade,
+  TILE_BACK_PRESETS.cobalt,
+  TILE_BACK_PRESETS.obsidian,
+];
+
+export const DEPTH_LEVEL_VARS: Record<
+  DepthLevel,
+  { rackDepth: string; tableDepth: string; tiltDeg: string; camPitch: number; label: string }
+> = {
+  subtle: {
+    rackDepth: '5px',
+    tableDepth: '3px',
+    tiltDeg: '6deg',
+    camPitch: 0.92,
+    label: 'Subtle',
+  },
+  standard: {
+    rackDepth: '8px',
+    tableDepth: '4.5px',
+    tiltDeg: '12deg',
+    camPitch: 0.78,
+    label: 'Standard',
+  },
+  deep: {
+    rackDepth: '11px',
+    tableDepth: '6px',
+    tiltDeg: '17deg',
+    camPitch: 0.64,
+    label: 'Deep',
+  },
+};
+
+export interface ThemeConfig {
+  id: ThemeId;
+  name: string;
+  shortLabel: string;
+  viewLabel: string;
+  perspective: 'webgl-3d' | 'perspective-3d' | 'top-down';
+  description: string;
+  badge: string;
+  /** CSS variables applied directly to :root so adding future themes is purely declarative */
+  tokens: Record<string, string>;
+}
+
+const SHARED_PARLOR_TOKENS: Record<string, string> = {
+  '--bg-app': '#12100f',
+  '--bg-app-radial':
+    'radial-gradient(ellipse at 50% 24%, #241b17 0%, #151210 56%, #0d0b0a 100%)',
+  '--bg-surface': '#1a1715',
+  '--bg-surface-elevated': '#231f1c',
+  '--bg-surface-muted': '#131110',
+  '--border-subtle': 'rgba(226, 206, 174, 0.13)',
+  '--border-strong': 'rgba(226, 206, 174, 0.26)',
+  '--text-primary': '#f4efe6',
+  '--text-secondary': '#c2bab0',
+  '--text-muted': '#8a8279',
+  '--accent-primary': '#d86634',
+  '--accent-primary-hover': '#bf5527',
+  '--accent-primary-fg': '#fffaf4',
+  '--accent-warm': '#c43a2d',
+  '--accent-gold': '#d9a959',
+  '--accent-gold-bg': 'rgba(217, 169, 89, 0.14)',
+  '--table-frame-bg':
+    'linear-gradient(155deg, #6b462a 0%, #482c18 38%, #593820 68%, #311c0e 100%)',
+  '--table-frame-border': 'rgba(217, 169, 89, 0.38)',
+  '--table-felt-bg': '#782d25',
+  '--table-felt-pattern':
+    'radial-gradient(ellipse at 50% 42%, rgba(160, 62, 50, 0.36) 0%, rgba(105, 36, 29, 0.72) 66%, rgba(68, 22, 18, 0.96) 100%)',
+  '--table-center-bg': '#191716',
+  '--table-center-border': 'rgba(217, 169, 89, 0.34)',
+  '--tile-face-bg': 'linear-gradient(180deg, #fffdf8 0%, #f3ead8 100%)',
+  '--tile-face-border': '#d7ccb4',
+  '--tile-ivory-side': '#e2d5bc',
+  '--tile-shadow': '0 4px 9px rgba(0, 0, 0, 0.44), 0 1px 2px rgba(0, 0, 0, 0.32)',
+  '--tile-shadow-hover': '0 14px 26px rgba(0, 0, 0, 0.56)',
+  '--tile-shadow-selected':
+    '0 18px 34px rgba(0, 0, 0, 0.64), 0 0 0 1.5px rgba(216, 102, 52, 0.75)',
+  '--rack-bg': 'linear-gradient(180deg, #27201b 0%, #181411 100%)',
+  '--rack-border': 'rgba(226, 206, 174, 0.24)',
+  '--hud-bg': 'rgba(18, 16, 15, 0.92)',
+  '--modal-backdrop': 'rgba(8, 7, 6, 0.76)',
+  '--focus-ring': '#d86634',
+};
+
+export const THEME_CONFIGS: Record<ThemeId, ThemeConfig> = {
+  'table-3d': {
+    id: 'table-3d',
+    name: '3D Table',
+    shortLabel: '3D',
+    viewLabel: 'Real 3D',
+    perspective: 'webgl-3d',
+    description:
+      'Traditional square 3D Mahjong table with double-stacked tile walls and real-life draw & throw animations.',
+    badge: 'Default · 3D',
+    tokens: SHARED_PARLOR_TOKENS,
+  },
+  club: {
+    id: 'club',
+    name: 'Club Mode',
+    shortLabel: 'Club',
+    viewLabel: 'Parlor',
+    perspective: 'perspective-3d',
+    description: 'Clean walnut parlor board with emerald baize felt and rectangular perimeter.',
+    badge: 'Optional · Parlor',
+    tokens: {
+      '--bg-app': '#121614',
+      '--bg-app-radial':
+        'radial-gradient(ellipse at 50% 18%, #212b25 0%, #141916 58%, #0c0f0d 100%)',
+      '--bg-surface': '#191f1c',
+      '--bg-surface-elevated': '#212925',
+      '--bg-surface-muted': '#131815',
+      '--border-subtle': 'rgba(218, 198, 158, 0.14)',
+      '--border-strong': 'rgba(218, 198, 158, 0.28)',
+      '--text-primary': '#f2ece0',
+      '--text-secondary': '#bfb9ab',
+      '--text-muted': '#8a8579',
+      '--accent-primary': '#21795c',
+      '--accent-primary-hover': '#1a644c',
+      '--accent-primary-fg': '#f7f4ec',
+      '--accent-warm': '#c43a2d',
+      '--accent-gold': '#cfa556',
+      '--accent-gold-bg': 'rgba(207, 165, 86, 0.14)',
+      '--table-frame-bg':
+        'linear-gradient(155deg, #5c3a23 0%, #3d2414 38%, #4c2d19 68%, #2a170c 100%)',
+      '--table-frame-border': 'rgba(207, 165, 86, 0.36)',
+      '--table-felt-bg': '#154a38',
+      '--table-felt-pattern':
+        'radial-gradient(ellipse at 50% 42%, rgba(36, 114, 86, 0.34) 0%, rgba(16, 61, 45, 0.72) 66%, rgba(9, 38, 28, 0.96) 100%)',
+      '--table-center-bg': '#10241c',
+      '--table-center-border': 'rgba(207, 165, 86, 0.32)',
+      '--tile-face-bg': 'linear-gradient(180deg, #fffdf7 0%, #f3ead7 100%)',
+      '--tile-face-border': '#d7ccb4',
+      '--tile-ivory-side': '#e2d5bc',
+      '--tile-shadow': '0 4px 9px rgba(0, 0, 0, 0.44), 0 1px 2px rgba(0, 0, 0, 0.32)',
+      '--tile-shadow-hover': '0 14px 26px rgba(0, 0, 0, 0.56)',
+      '--tile-shadow-selected':
+        '0 18px 34px rgba(0, 0, 0, 0.64), 0 0 0 1.5px rgba(207, 165, 86, 0.65)',
+      '--rack-bg': 'linear-gradient(180deg, #362113 0%, #24150c 100%)',
+      '--rack-border': 'rgba(207, 165, 86, 0.34)',
+      '--hud-bg': 'rgba(18, 22, 20, 0.9)',
+      '--modal-backdrop': 'rgba(8, 10, 9, 0.74)',
+      '--focus-ring': '#cfa556',
+    },
+  },
+  zen: {
+    id: 'zen',
+    name: 'Zen Mode',
+    shortLabel: 'Zen',
+    viewLabel: 'Top-Down',
+    perspective: 'top-down',
+    description: 'Warm washi paper surface, crisp sumi ink typography, flat top-down geometry.',
+    badge: 'Optional · 2D',
+    tokens: {
+      '--bg-app': '#f0ebe1',
+      '--bg-app-radial': 'radial-gradient(circle at 50% 0%, #f8f5ee 0%, #ede7db 82%)',
+      '--bg-surface': '#fbf9f4',
+      '--bg-surface-elevated': '#f4efe5',
+      '--bg-surface-muted': '#e6dfd2',
+      '--border-subtle': 'rgba(34, 30, 24, 0.12)',
+      '--border-strong': 'rgba(34, 30, 24, 0.24)',
+      '--text-primary': '#1c1915',
+      '--text-secondary': '#4f4940',
+      '--text-muted': '#7a7267',
+      '--accent-primary': '#1b5e47',
+      '--accent-primary-hover': '#144b38',
+      '--accent-primary-fg': '#faf8f3',
+      '--accent-warm': '#b63125',
+      '--accent-gold': '#9a6b1b',
+      '--accent-gold-bg': 'rgba(154, 107, 27, 0.11)',
+      '--table-frame-bg': '#dfd7c8',
+      '--table-frame-border': 'rgba(34, 30, 24, 0.18)',
+      '--table-felt-bg': '#f6f2e9',
+      '--table-felt-pattern':
+        'radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.55) 0%, rgba(196, 187, 171, 0.14) 100%)',
+      '--table-center-bg': '#fbf9f4',
+      '--table-center-border': 'rgba(34, 30, 24, 0.16)',
+      '--tile-face-bg': 'linear-gradient(180deg, #fffefb 0%, #f5efe3 100%)',
+      '--tile-face-border': '#d4cbb9',
+      '--tile-ivory-side': '#e4dac7',
+      '--tile-shadow': '0 2px 4px rgba(28, 24, 18, 0.12)',
+      '--tile-shadow-hover': '0 9px 18px rgba(28, 24, 18, 0.18)',
+      '--tile-shadow-selected': '0 13px 24px rgba(27, 94, 71, 0.24)',
+      '--rack-bg': 'rgba(247, 243, 234, 0.96)',
+      '--rack-border': 'rgba(34, 30, 24, 0.18)',
+      '--hud-bg': 'rgba(248, 245, 238, 0.92)',
+      '--modal-backdrop': 'rgba(24, 21, 17, 0.52)',
+      '--focus-ring': '#1b5e47',
+    },
+  },
+};
+
+export const THEME_LIST: ThemeConfig[] = [
+  THEME_CONFIGS['table-3d'],
+  THEME_CONFIGS.club,
+  THEME_CONFIGS.zen,
+];

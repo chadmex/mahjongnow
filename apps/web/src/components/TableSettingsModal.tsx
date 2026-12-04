@@ -1,0 +1,287 @@
+import React from 'react';
+import { X, Volume2, VolumeX, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { useTheme } from '../theme/ThemeContext';
+import {
+  DEPTH_LEVEL_VARS,
+  FELT_LIST,
+  THEME_LIST,
+  TILE_BACK_LIST,
+} from '../theme/themes';
+import type { DepthLevel, TileStyleId } from '../theme/themes';
+import { soundEngine } from '../lib/sound';
+import { MahjongTile } from './MahjongTile';
+
+interface TableSettingsModalProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
+  const { themeId, setThemeId, prefs, updatePrefs, resetPrefs } = useTheme();
+
+  if (!open) return null;
+
+  const handleTileStyle = (tileStyle: TileStyleId) => {
+    updatePrefs({ tileStyle });
+    soundEngine.playSelect();
+  };
+
+  const handleDepth = (depthLevel: DepthLevel) => {
+    updatePrefs({ depthLevel });
+    soundEngine.playSelect();
+  };
+
+  return (
+    <div
+      className="mj-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="3D Tiles and Table Settings"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="mj-modal mj-settings-modal">
+        <div className="mj-modal-header">
+          <div className="mj-modal-title">
+            <SlidersHorizontal size={18} />
+            <div>
+              <h2>Table &amp; 3D Tile Settings</h2>
+              <p>Changes apply live without interrupting your hand or selected tile.</p>
+            </div>
+          </div>
+          <button type="button" className="mj-icon-btn" onClick={onClose} aria-label="Close settings">
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Live 3D Tile Tray Preview */}
+        <div className="mj-settings-preview" aria-label="Live tile preview">
+          <div className="mj-settings-preview__felt">
+            <div className="mj-settings-preview__tiles">
+              <MahjongTile kind="1m" size="md" />
+              <MahjongTile kind="5p" size="md" />
+              <MahjongTile kind="1s" size="md" />
+              <MahjongTile kind="C" size="md" selected />
+              <MahjongTile faceDown size="md" />
+            </div>
+            <span className="mj-settings-preview__caption">
+              {prefs.tileStyle === 'sculpted-3d' ? 'Sculpted 3D Acrylic' : 'Classic Flat'} ·{' '}
+              {TILE_BACK_LIST.find((b) => b.id === prefs.tileBack)?.label}
+            </span>
+          </div>
+        </div>
+
+        <div className="mj-settings-grid">
+          {/* 1. Table View / Theme Mode */}
+          <div className="mj-setting-row">
+            <div className="mj-setting-label">
+              <strong>Table View Mode</strong>
+              <span>Real 3D traditional table (default) or optional Club / Zen boards</span>
+            </div>
+            <div className="mj-seg-control" role="radiogroup" aria-label="Table View Mode">
+              {THEME_LIST.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={themeId === t.id}
+                  className={`mj-seg-btn ${themeId === t.id ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setThemeId(t.id);
+                    soundEngine.playSelect();
+                  }}
+                >
+                  {t.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 2. 3D Table Felt Surface */}
+          <div className="mj-setting-row">
+            <div className="mj-setting-label">
+              <strong>3D Table Felt &amp; Wood</strong>
+              <span>Red Room crimson, Imperial Jade, Midnight Navy, or Obsidian</span>
+            </div>
+            <div className="mj-swatch-group" role="radiogroup" aria-label="3D Table Felt">
+              {FELT_LIST.map((felt) => {
+                const active = prefs.feltColor === felt.id;
+                return (
+                  <button
+                    key={felt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`mj-swatch-btn ${active ? 'is-active' : ''}`}
+                    onClick={() => {
+                      updatePrefs({ feltColor: felt.id });
+                      soundEngine.playSelect();
+                    }}
+                  >
+                    <span className="mj-swatch-dot" style={{ background: felt.swatch }} />
+                    <span>{felt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2. Tile Geometry: 3D Sculpted vs Classic Flat */}
+          <div className="mj-setting-row">
+            <div className="mj-setting-label">
+              <strong>Tile Geometry</strong>
+              <span>Two-tone beveled 3D blocks or crisp flat tiles</span>
+            </div>
+            <div className="mj-seg-control" role="radiogroup" aria-label="Tile Geometry">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={prefs.tileStyle === 'sculpted-3d'}
+                className={`mj-seg-btn ${prefs.tileStyle === 'sculpted-3d' ? 'is-active' : ''}`}
+                onClick={() => handleTileStyle('sculpted-3d')}
+              >
+                3D Sculpted
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={prefs.tileStyle === 'classic-flat'}
+                className={`mj-seg-btn ${prefs.tileStyle === 'classic-flat' ? 'is-active' : ''}`}
+                onClick={() => handleTileStyle('classic-flat')}
+              >
+                Classic Flat
+              </button>
+            </div>
+          </div>
+
+          {/* 3. Tile Back Material */}
+          <div className="mj-setting-row">
+            <div className="mj-setting-label">
+              <strong>Tile Back Material</strong>
+              <span>Color of the tile backing slab and opponent walls</span>
+            </div>
+            <div className="mj-swatch-group" role="radiogroup" aria-label="Tile Back Material">
+              {TILE_BACK_LIST.map((mat) => {
+                const active = prefs.tileBack === mat.id;
+                return (
+                  <button
+                    key={mat.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`mj-swatch-btn ${active ? 'is-active' : ''}`}
+                    onClick={() => {
+                      updatePrefs({ tileBack: mat.id });
+                      soundEngine.playSelect();
+                    }}
+                  >
+                    <span className="mj-swatch-dot" style={{ background: mat.swatch }} />
+                    <span>{mat.label.split(' ')[1] ?? mat.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 4. 3D Depth & Tilt Intensity */}
+          <div className="mj-setting-row">
+            <div className="mj-setting-label">
+              <strong>3D Depth &amp; Camera Tilt</strong>
+              <span>Extrusion thickness and parlor perspective angle</span>
+            </div>
+            <div className="mj-seg-control" role="radiogroup" aria-label="3D Depth Intensity">
+              {(['subtle', 'standard', 'deep'] as DepthLevel[]).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  role="radio"
+                  aria-checked={prefs.depthLevel === lvl}
+                  className={`mj-seg-btn ${prefs.depthLevel === lvl ? 'is-active' : ''}`}
+                  onClick={() => handleDepth(lvl)}
+                >
+                  {DEPTH_LEVEL_VARS[lvl].label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 5. Corner Indices Toggle */}
+          <div className="mj-setting-row mj-setting-row--inline">
+            <div className="mj-setting-label">
+              <strong>Corner Tile Labels (1W · 5D · 9B)</strong>
+              <span>Hide for pure traditional carved tile faces</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={prefs.showTileIndices}
+              className={`mj-toggle ${prefs.showTileIndices ? 'is-on' : ''}`}
+              onClick={() => {
+                updatePrefs({ showTileIndices: !prefs.showTileIndices });
+                soundEngine.playSelect();
+              }}
+            >
+              <span className="mj-toggle__thumb" />
+            </button>
+          </div>
+
+          {/* 6. Tactile Tile Audio */}
+          <div className="mj-setting-row mj-setting-row--inline">
+            <div className="mj-setting-label">
+              <strong>Table Sound Effects</strong>
+              <span>Synthesized tile clacks, draws, calls, and chimes</span>
+            </div>
+            <div className="mj-sound-controls">
+              <button
+                type="button"
+                className="mj-btn mj-btn--ghost mj-btn--sm"
+                disabled={!prefs.soundEnabled}
+                onClick={() => soundEngine.playDiscard()}
+              >
+                Test Clack
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={prefs.soundEnabled}
+                className={`mj-toggle ${prefs.soundEnabled ? 'is-on' : ''}`}
+                onClick={() => {
+                  const next = !prefs.soundEnabled;
+                  updatePrefs({ soundEnabled: next });
+                  soundEngine.setEnabled(next);
+                  if (next) soundEngine.playDiscard();
+                }}
+              >
+                <span className="mj-toggle__thumb" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="mj-modal-footer mj-modal-footer--split">
+          <button
+            type="button"
+            className="mj-btn mj-btn--ghost mj-btn--sm"
+            onClick={() => {
+              resetPrefs();
+              soundEngine.playSelect();
+            }}
+          >
+            <RotateCcw size={14} />
+            <span>Reset Defaults</span>
+          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="mj-muted-inline" style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              {prefs.soundEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
+              Saved automatically
+            </span>
+            <button type="button" className="mj-btn mj-btn--primary" onClick={onClose}>
+              Done
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
