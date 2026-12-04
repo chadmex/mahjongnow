@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Layers, LayoutGrid } from 'lucide-react';
+import { Box, Hand, Layers, LayoutGrid } from 'lucide-react';
 import { useTheme } from '../theme/ThemeContext';
 import { THEME_LIST } from '../theme/themes';
 
@@ -20,12 +20,14 @@ export function ThemeSwitcher({ compact = false }: { compact?: boolean }) {
             type="button"
             role="radio"
             aria-checked={active}
-            className={`mj-theme-switch__btn ${active ? 'is-active' : ''}`}
+            className={`mj-theme-switch__btn ${active ? 'is-active' : ''} ${cfg.id === 'vr-chaos' ? 'is-chaos' : ''}`}
             onClick={() => setThemeId(cfg.id)}
             title={`${cfg.name} (${cfg.viewLabel}) — ${cfg.description}`}
           >
             {cfg.id === 'table-3d' ? (
               <Box size={13} />
+            ) : cfg.id === 'vr-chaos' ? (
+              <Hand size={13} />
             ) : cfg.id === 'club' ? (
               <Layers size={13} />
             ) : (

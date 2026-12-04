@@ -22,21 +22,29 @@ export interface PlayerRackProps {
   drawnTileId: number | null;
   selectedTileId: number | null;
   canDiscard: boolean;
+  /** When declaring Riichi, only tiles in this set can be chosen */
+  riichiAllowedTileIds?: Set<number> | null;
+  /** When already locked in Riichi, only this tile (newly drawn) can be discarded */
+  lockedTileId?: number | null;
   onSelectTile: (tileId: number | null) => void;
+  onHoverTile?: (tileId: number | null) => void;
   onDiscardTile: (tileId: number) => void;
 }
 
-const DRAG_ACTIVATION_PX = 12;
-const FLICK_DISTANCE_PX = 56;
-const FLICK_VELOCITY_PX_PER_MS = 0.44;
-const FLICK_MIN_DIST_FOR_VELOCITY_PX = 26;
+const DRAG_ACTIVATION_PX = 10;
+const FLICK_DISTANCE_PX = 50;
+const FLICK_VELOCITY_PX_PER_MS = 0.38;
+const FLICK_MIN_DIST_FOR_VELOCITY_PX = 22;
 
 export function PlayerRack({
   tiles,
   drawnTileId,
   selectedTileId,
   canDiscard,
+  riichiAllowedTileIds = null,
+  lockedTileId = null,
   onSelectTile,
+  onHoverTile,
   onDiscardTile,
 }: PlayerRackProps) {
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -44,7 +52,6 @@ export function PlayerRack({
   const buttonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const suppressNextClickRef = useRef<number | null>(null);
 
-  // Order tiles with the newly drawn tile visibly separated on the right
   const orderedTiles = useMemo(() => {
     if (drawnTileId === null) {
       return { main: tiles, drawn: null as TileInstance | null };
@@ -62,28 +69,36 @@ export function PlayerRack({
     [orderedTiles],
   );
 
-  // Clear launching tile when it leaves the rack
   useEffect(() => {
     if (launchingTileId !== null && !tiles.some((t) => t.id === launchingTileId)) {
       setLaunchingTileId(null);
     }
   }, [tiles, launchingTileId]);
 
+  const isTileBlocked = useCallback(
+    (tileId: number): boolean => {
+      if (riichiAllowedTileIds && !riichiAllowedTileIds.has(tileId)) return true;
+      if (lockedTileId !== null && canDiscard && tileId !== lockedTileId) return true;
+      return false;
+    },
+    [riichiAllowedTileIds, lockedTileId, canDiscard],
+  );
+
   const triggerFlickDiscard = useCallback(
     (tileId: number) => {
+      if (isTileBlocked(tileId)) return;
       setLaunchingTileId(tileId);
       onSelectTile(null);
-      soundEngine.playDiscard();
       window.setTimeout(() => {
         onDiscardTile(tileId);
-      }, 150);
+      }, 88);
     },
-    [onDiscardTile, onSelectTile],
+    [isTileBlocked, onDiscardTile, onSelectTile],
   );
 
   const handlePointerDown = (tile: TileInstance, e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    if (!canDiscard) return;
+    if (!canDiscard || isTileBlocked(tile.id)) return;
 
     e.currentTarget.setPointerCapture(e.pointerId);
     setDrag({
@@ -105,7 +120,7 @@ export function PlayerRack({
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
     const upward = -dy;
-    const dragging = drag.dragging || (upward > DRAG_ACTIVATION_PX && upward > Math.abs(dx) * 0.7);
+    const dragging = drag.dragging || (upward > DRAG_ACTIVATION_PX && upward > Math.abs(dx) * 0.65);
     const elapsed = Math.max(1, performance.now() - drag.startTime);
     const velocityUp = upward / elapsed;
     const readyToDiscard =
@@ -141,6 +156,7 @@ export function PlayerRack({
     const velocityUp = upward / elapsed;
     const shouldDiscard =
       canDiscard &&
+      !isTileBlocked(tile.id) &&
       drag.dragging &&
       (upward >= FLICK_DISTANCE_PX ||
         (upward >= FLICK_MIN_DIST_FOR_VELOCITY_PX && velocityUp >= FLICK_VELOCITY_PX_PER_MS));
@@ -161,10 +177,8 @@ export function PlayerRack({
       suppressNextClickRef.current = null;
       return;
     }
+    if (isTileBlocked(tile.id)) return;
 
-    // Separate selection & discard confirmation on touch:
-    // Tapping a tile ALWAYS selects/toggles it; discarding happens via the Confirm button or Flick-Up gesture.
-    // On desktop mouse (fine pointer), clicking an already-selected tile when it's your turn also discards smoothly.
     const isCoarsePointer =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
@@ -172,14 +186,15 @@ export function PlayerRack({
 
     if (selectedTileId === tile.id) {
       if (canDiscard && !isCoarsePointer && e.detail >= 1) {
-        soundEngine.playDiscard();
         onDiscardTile(tile.id);
       } else {
         soundEngine.playSelect();
+        soundEngine.haptic(6);
         onSelectTile(null);
       }
     } else {
       soundEngine.playSelect();
+      soundEngine.haptic(6);
       onSelectTile(tile.id);
     }
   };
@@ -202,6 +217,7 @@ export function PlayerRack({
       }
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
+      if (isTileBlocked(tile.id)) return;
       if (selectedTileId === tile.id && canDiscard) {
         onDiscardTile(tile.id);
       } else {
@@ -217,6 +233,8 @@ export function PlayerRack({
     const isSelected = selectedTileId === tile.id;
     const isDraggingThis = drag?.tileId === tile.id && drag.dragging;
     const isLaunching = launchingTileId === tile.id;
+    const blocked = isTileBlocked(tile.id);
+    const riichiCandidate = Boolean(riichiAllowedTileIds?.has(tile.id));
 
     let dragStyle: React.CSSProperties | undefined;
     if (isDraggingThis && drag) {
@@ -237,6 +255,7 @@ export function PlayerRack({
           else buttonRefs.current.delete(tile.id);
         }}
         type="button"
+        disabled={blocked}
         className={[
           'mj-rack-tile-btn',
           isSelected ? 'is-selected' : '',
@@ -244,6 +263,8 @@ export function PlayerRack({
           isDraggingThis ? 'is-dragging' : '',
           isDraggingThis && drag?.readyToDiscard ? 'is-ready-discard' : '',
           isLaunching ? 'is-launching' : '',
+          blocked ? 'is-blocked' : '',
+          riichiCandidate ? 'is-riichi-candidate' : '',
         ]
           .filter(Boolean)
           .join(' ')}
@@ -256,6 +277,8 @@ export function PlayerRack({
         onPointerMove={(e) => handlePointerMove(tile, e)}
         onPointerUp={(e) => handlePointerEnd(tile, e)}
         onPointerCancel={(e) => handlePointerEnd(tile, e)}
+        onMouseEnter={() => onHoverTile?.(tile.id)}
+        onMouseLeave={() => onHoverTile?.(null)}
         onClick={(e) => handleTileClick(tile, e)}
         onKeyDown={(e) => handleKeyDown(tile, e)}
       >
@@ -265,7 +288,7 @@ export function PlayerRack({
           size="rack"
           selected={isSelected}
           drawn={isDrawn}
-          interactive
+          interactive={!blocked}
         />
       </button>
     );
@@ -273,7 +296,6 @@ export function PlayerRack({
 
   return (
     <div className={`mj-rack-wrapper ${drag?.dragging ? 'is-flicking' : ''}`}>
-      {/* Visual flick-to-discard launch zone */}
       <div
         className={[
           'mj-flick-zone',
@@ -284,11 +306,19 @@ export function PlayerRack({
           .join(' ')}
         aria-hidden="true"
       >
-        <span>{drag?.readyToDiscard ? 'Release to Discard' : 'Flick Up to Discard'}</span>
+        <span>
+          {drag?.readyToDiscard
+            ? riichiAllowedTileIds
+              ? 'Release to Declare Riichi!'
+              : 'Release to Discard'
+            : riichiAllowedTileIds
+              ? 'Flick Up to Declare Riichi'
+              : 'Flick Up to Discard'}
+        </span>
       </div>
 
       <div
-        className={`mj-rack ${canDiscard ? 'is-my-turn' : ''}`}
+        className={`mj-rack ${canDiscard ? 'is-my-turn' : ''} ${riichiAllowedTileIds ? 'is-riichi-arming' : ''}`}
         role="group"
         aria-label="Your concealed hand"
       >

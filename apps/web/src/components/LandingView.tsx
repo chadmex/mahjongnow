@@ -11,8 +11,10 @@ import {
   Mic,
   Music2,
   Tv,
+  Hand,
 } from 'lucide-react';
-import type { TileKind } from '@mahjongnow/engine';
+import { RULESET_LIST, getRulesetMeta } from '@mahjongnow/engine';
+import type { RulesetId, TileKind } from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
 import { FELT_LIST, FELT_PRESETS } from '../theme/themes';
 import { soundEngine } from '../lib/sound';
@@ -21,6 +23,8 @@ import { ThemeSwitcher } from './ThemeSwitcher';
 
 interface LandingViewProps {
   guestName: string;
+  selectedRuleset: RulesetId;
+  onSelectRuleset: (id: RulesetId) => void;
   onUpdateGuestName: (name: string) => Promise<void>;
   onPlaySolo: () => Promise<void>;
   onCreatePrivate: () => Promise<void>;
@@ -45,9 +49,9 @@ const SHOWCASE_TILES: ReadonlyArray<{ kind: TileKind; zh: string; en: string }> 
 const PARLOR_FEATURES = [
   {
     icon: Layers,
-    title: 'Real 3D Table',
-    zh: '立體牌桌',
-    body: 'Double-stacked walls, curved throw & draw physics, custom felts, plus instant Club and Zen modes.',
+    title: '5 Rulesets · Normal or VR Chaos',
+    zh: '五種賽制',
+    body: 'HK Classic, HK New 18, Riichi, MCR & Indonesia ORAMA 18 — in calm steady 3D or slapstick VR Chaos.',
   },
   {
     icon: Mic,
@@ -81,6 +85,8 @@ function extractRoomCode(raw: string): string | null {
 
 export function LandingView({
   guestName,
+  selectedRuleset,
+  onSelectRuleset,
   onUpdateGuestName,
   onPlaySolo,
   onCreatePrivate,
@@ -90,12 +96,14 @@ export function LandingView({
   busyMode,
   error,
 }: LandingViewProps) {
-  const { themeId, prefs, updatePrefs } = useTheme();
+  const { themeId, setThemeId, prefs, updatePrefs } = useTheme();
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(guestName);
   const [roomInput, setRoomInput] = useState('');
   const [roomInputErr, setRoomInputErr] = useState<string | null>(null);
   const [selectedShowcase, setSelectedShowcase] = useState<TileKind>('C');
+
+  const activeRulesetMeta = getRulesetMeta(selectedRuleset);
 
   const startEdit = () => {
     setDraftName(guestName);
@@ -146,7 +154,9 @@ export function LandingView({
         </div>
 
         <div className="mj-topbar__actions">
-          <ThemeSwitcher compact />
+          <div className="mj-landing-theme-desktop">
+            <ThemeSwitcher compact />
+          </div>
           <button
             type="button"
             className="mj-btn mj-btn--ghost mj-btn--sm"
@@ -166,8 +176,10 @@ export function LandingView({
       <main className="mj-landing__main">
         <section className="mj-hero">
           <div className="mj-hero__seal-row">
-            <span className="mj-stamp" aria-hidden="true">港式麻雀</span>
-            <span className="mj-hero__ruleset">Hong Kong 136-Tile · 0 Min Fan · Free Play</span>
+            <span className="mj-stamp" aria-hidden="true">{activeRulesetMeta.chinese}</span>
+            <span className="mj-hero__ruleset">
+              HK · New 18 · Riichi · MCR · ORAMA 18 · Free Play
+            </span>
           </div>
 
           <h1 className="mj-hero__title">
@@ -175,8 +187,37 @@ export function LandingView({
           </h1>
 
           <p className="mj-hero__sub">
-            Instant browser Hong Kong Mahjong — no accounts, no downloads, no chips. Play solo with bots or invite friends to a private 3D table with built-in voice chat, shared music, and watch-together screen share.
+            Instant browser Mahjong with zero accounts or downloads. Play proper steady 3D Mahjong — or flip on{' '}
+            <strong>VR Fun</strong> to slap friends and chuck tiles across the table with voice chat, music, and watch-together.
           </p>
+
+          {/* Compact 5-Ruleset Picker */}
+          <div className="mj-ruleset-picker" role="radiogroup" aria-label="Choose Mahjong Ruleset">
+            <div className="mj-ruleset-pills">
+              {RULESET_LIST.map((r) => {
+                const active = selectedRuleset === r.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`mj-ruleset-pill ${active ? 'is-active' : ''}`}
+                    onClick={() => {
+                      onSelectRuleset(r.id);
+                      soundEngine.playSelect();
+                    }}
+                  >
+                    <strong>{r.shortName}</strong>
+                    <span>{r.chinese}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mj-ruleset-tagline">
+              <strong>{activeRulesetMeta.shortName}:</strong> {activeRulesetMeta.tagline}
+            </div>
+          </div>
 
           {/* Direct Play Actions */}
           <div className="mj-hero__ctas">
@@ -187,7 +228,11 @@ export function LandingView({
               disabled={busyMode !== null}
             >
               <Play size={16} fill="currentColor" />
-              <span>{busyMode === 'solo' ? 'Dealing Table…' : 'Play Solo'}</span>
+              <span>
+                {busyMode === 'solo'
+                  ? 'Dealing Table…'
+                  : `Play Solo (${activeRulesetMeta.shortName})`}
+              </span>
             </button>
 
             <button
@@ -198,6 +243,19 @@ export function LandingView({
             >
               <Users size={16} />
               <span>{busyMode === 'private' ? 'Opening Table…' : 'Create Private Table'}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`mj-btn mj-btn--chaos mj-btn--xl ${themeId === 'vr-chaos' ? 'is-armed' : ''}`}
+              onClick={() => {
+                setThemeId(themeId === 'vr-chaos' ? 'table-3d' : 'vr-chaos');
+                soundEngine.playSlap();
+              }}
+              title="Toggle PokerStars-VR style slapstick 3D avatars & tile throwing!"
+            >
+              <Hand size={16} />
+              <span>{themeId === 'vr-chaos' ? 'VR Fun: ON' : 'Try VR Fun'}</span>
             </button>
           </div>
 
@@ -364,7 +422,7 @@ export function LandingView({
           <div className="mj-hero__footnote">
             <span>Server-dealt 136-tile wall</span>
             <span aria-hidden="true">·</span>
-            <span>Live 叫糊 Tenpai wait helper</span>
+            <span>Live 叫糊 / Tenpai wait counts</span>
             <span aria-hidden="true">·</span>
             <span>Table chat &amp; quick reactions</span>
             <span aria-hidden="true">·</span>

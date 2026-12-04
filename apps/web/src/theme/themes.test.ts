@@ -10,10 +10,11 @@ import {
 } from './themes';
 
 describe('MahjongNOW Theme & 3D Tile Configuration System', () => {
-  it('sets Real 3D Table as default with optional Club and Zen themes sharing token keys', () => {
+  it('sets Real 3D Table as default with VR Chaos, Club, and Zen themes sharing token keys', () => {
     expect(DEFAULT_THEME_ID).toBe('table-3d');
-    expect(THEME_LIST.map((t) => t.id)).toEqual(['table-3d', 'club', 'zen']);
+    expect(THEME_LIST.map((t) => t.id)).toEqual(['table-3d', 'vr-chaos', 'club', 'zen']);
     expect(THEME_CONFIGS['table-3d'].perspective).toBe('webgl-3d');
+    expect(THEME_CONFIGS['vr-chaos'].perspective).toBe('webgl-3d');
     expect(THEME_CONFIGS.club.perspective).toBe('perspective-3d');
     expect(THEME_CONFIGS.zen.perspective).toBe('top-down');
 

@@ -287,4 +287,44 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
     built.rooms.leaveVoice(created.roomCode, guest);
     expect(built.rooms.getRoomState(created.roomCode, host)!.voiceParticipants).toHaveLength(1);
   });
+
+  it('creates rooms in Riichi, MCR, HK New 18, and ORAMA 18 modes and allows host lobby switching', async () => {
+    const built = await buildServer({ roomManagerOptions: { botDelayMs: 5000 } });
+    app = built.app;
+
+    const riichiRes = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'solo', name: 'RiichiPro', rulesetId: 'riichi' },
+    });
+    expect(riichiRes.statusCode).toBe(201);
+    const riichiRoom = riichiRes.json<ClientRoomState>();
+    expect(riichiRoom.rulesetId).toBe('riichi');
+    expect(riichiRoom.seats[0].score).toBe(25000);
+    expect(riichiRoom.hand!.doraIndicators).toHaveLength(1);
+    expect(riichiRoom.hand!.wallRemaining).toBe(69);
+
+    const privRes = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'private', name: 'BatamHost', rulesetId: 'mcr' },
+    });
+    const hostCookie = extractSessionCookie(privRes.headers['set-cookie']);
+    const privRoom = privRes.json<ClientRoomState>();
+    expect(privRoom.rulesetId).toBe('mcr');
+    expect(privRoom.seats[0].score).toBe(500);
+
+    // Host switches lobby ruleset to Indonesia ORAMA 18
+    const switchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/rooms/${privRoom.roomCode}/ruleset`,
+      headers: { cookie: hostCookie },
+      payload: { rulesetId: 'orama-18' },
+    });
+    expect(switchRes.statusCode).toBe(200);
+    const switched = switchRes.json<ClientRoomState>();
+    expect(switched.rulesetId).toBe('orama-18');
+    expect(switched.roundTargetHands).toBe(8);
+    expect(switched.seats[0].score).toBe(0);
+  });
 });

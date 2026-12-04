@@ -1,28 +1,39 @@
 import React, { useState } from 'react';
-import { X, BookOpen, Layers, ArrowRightCircle, Keyboard, Sparkles } from 'lucide-react';
+import {
+  X,
+  BookOpen,
+  Layers,
+  ArrowRightCircle,
+  Keyboard,
+  Sparkles,
+  Globe,
+} from 'lucide-react';
+import { RULESET_LIST } from '@mahjongnow/engine';
+import type { RulesetId } from '@mahjongnow/engine';
 import { MahjongTile } from './MahjongTile';
 
 interface LearnModalProps {
   open: boolean;
   onClose: () => void;
+  activeRuleset?: RulesetId;
 }
 
-type GuideTab = 'tiles' | 'flow' | 'claims' | 'controls';
+type GuideTab = 'modes' | 'tiles' | 'flow' | 'claims' | 'controls';
 
-export function LearnModal({ open, onClose }: LearnModalProps) {
-  const [tab, setTab] = useState<GuideTab>('tiles');
+export function LearnModal({ open, onClose, activeRuleset = 'hk-136-v1' }: LearnModalProps) {
+  const [tab, setTab] = useState<GuideTab>('modes');
 
   if (!open) return null;
 
   return (
-    <div className="mj-modal-backdrop" role="dialog" aria-modal="true" aria-label="How to Play Hong Kong Mahjong">
+    <div className="mj-modal-backdrop" role="dialog" aria-modal="true" aria-label="How to Play MahjongNOW">
       <div className="mj-modal mj-learn-modal">
         <div className="mj-modal-header">
           <div className="mj-modal-title">
             <BookOpen size={18} />
             <div>
-              <h2>How to Play — Hong Kong Mahjong (136-Tile v1)</h2>
-              <p>Zero minimum fan · 4 melds + 1 pair · No flowers or seasons</p>
+              <h2>How to Play — 5 Rulesets &amp; VR Fun Mode</h2>
+              <p>HK Classic · HK New 18 · Japanese Riichi · Chinese MCR · Indonesia ORAMA 18</p>
             </div>
           </div>
           <button type="button" className="mj-icon-btn" onClick={onClose} aria-label="Close guide">
@@ -31,6 +42,15 @@ export function LearnModal({ open, onClose }: LearnModalProps) {
         </div>
 
         <div className="mj-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'modes'}
+            className={`mj-tab ${tab === 'modes' ? 'is-active' : ''}`}
+            onClick={() => setTab('modes')}
+          >
+            <Globe size={14} /> 5 Modes
+          </button>
           <button
             type="button"
             role="tab"
@@ -47,7 +67,7 @@ export function LearnModal({ open, onClose }: LearnModalProps) {
             className={`mj-tab ${tab === 'flow' ? 'is-active' : ''}`}
             onClick={() => setTab('flow')}
           >
-            <ArrowRightCircle size={14} /> Turn & Win
+            <ArrowRightCircle size={14} /> Turn &amp; Win
           </button>
           <button
             type="button"
@@ -56,7 +76,7 @@ export function LearnModal({ open, onClose }: LearnModalProps) {
             className={`mj-tab ${tab === 'claims' ? 'is-active' : ''}`}
             onClick={() => setTab('claims')}
           >
-            <Sparkles size={14} /> Claims & Kongs
+            <Sparkles size={14} /> Claims &amp; Kongs
           </button>
           <button
             type="button"
@@ -70,6 +90,40 @@ export function LearnModal({ open, onClose }: LearnModalProps) {
         </div>
 
         <div className="mj-learn-body">
+          {tab === 'modes' && (
+            <div className="mj-guide-stack">
+              {RULESET_LIST.map((r) => (
+                <div
+                  key={r.id}
+                  className={`mj-guide-card ${r.id === activeRuleset ? 'is-highlighted-rule' : ''}`}
+                >
+                  <h4>
+                    {r.shortName} ({r.chinese})
+                    {r.id === activeRuleset && <span className="mj-pill-you" style={{ marginLeft: 8 }}>ACTIVE</span>}
+                  </h4>
+                  <p>
+                    {r.id === 'hk-136-v1' &&
+                      'Fast, approachable classic 136-tile Hong Kong rules. 0 minimum fan, 10-fan cap, standard 4 melds + 1 pair.'}
+                    {r.id === 'hk-new18' &&
+                      'Popular Batam & SEA Hong Kong New Style (十八番). 3-fan minimum, 18-fan cap, Seven Pairs, 13 Orphans, Pure Straight (一條龍), Five Families (五門齊), Three-Suit Sequences (三相逢), All Calls (全求人), and Consecutive Triplets (三連刻/四連刻).'}
+                    {r.id === 'riichi' &&
+                      'Authentic Japanese Riichi Mahjong (25,000 start). 14-tile dead wall with live Dora & Ura-Dora, Riichi (立直) 1,000-pt declaration, Ippatsu, Furiten (振聴) enforcement, 1-Yaku minimum (Dora alone cannot win), Chiitoitsu, Kokushi Musou, Yakuman tiers, and 3,000-pt Tenpai draw split.'}
+                    {r.id === 'mcr' &&
+                      'Official Chinese Competition Rules (國標麻將). Strictly requires 8 Fan minimum (with official 8-Fan Chicken Hand for pure 0-fan shapes), 81-pattern competition scoring including Mixed Straight, Reversible Tiles, Seven Pairs (24), Knitted Honors (12/24), and 8-pt base payout.'}
+                    {r.id === 'orama-18' &&
+                      'Indonesia PB ORAMA 108 competitive sport format. 8-hand rounds, 5-point minimum, non-negative scoring starting from 0: Self-Draw pays Winner ×8, Discard Win pays Winner ×6, neutral players ×1 each, and discarder 0.'}
+                  </p>
+                </div>
+              ))}
+              <div className="mj-guide-card">
+                <h4>VR Fun (Slapstick 3D Mode)</h4>
+                <p>
+                  Want PokerStars-VR comedy? Flip the topbar view to <strong>VR Fun</strong>! Goofy avatars sit across the table — click their face to <strong>backhand slap</strong> them, select a tile on your turn and click their head to <strong>yeet your discard into their forehead</strong>, or toss rubber ducks, boba tea, and slam the table. Flip back to <strong>3D</strong> anytime for calm steady play.
+                </p>
+              </div>
+            </div>
+          )}
+
           {tab === 'tiles' && (
             <div className="mj-guide-stack">
               <p className="mj-guide-lead">
@@ -102,7 +156,7 @@ export function LearnModal({ open, onClose }: LearnModalProps) {
                   </div>
                 </div>
                 <div>
-                  <h4>Winds (East · South · West · North) & Dragons (Red · Green · White)</h4>
+                  <h4>Winds (East · South · West · North) &amp; Dragons (Red · Green · White)</h4>
                   <div className="mj-showcase-row">
                     {(['E', 'S', 'W', 'N', 'C', 'F', 'B'] as const).map((k) => (
                       <MahjongTile key={k} kind={k} size="sm" />
@@ -125,13 +179,13 @@ export function LearnModal({ open, onClose }: LearnModalProps) {
               <div className="mj-guide-card">
                 <h4>Your Turn</h4>
                 <p>
-                  You draw 1 tile (shown separated with a <strong>NEW</strong> badge on the right of your rack). Then you either declare a <strong>Win (Self-Draw)</strong>, declare a <strong>Kong</strong>, or <strong>Discard</strong> 1 tile. If the wall hits 0 tiles with no winner, the hand ends in an <strong>Exhaustive Draw</strong>.
+                  Draw 1 tile (separated with a <strong>NEW</strong> badge on the right of your rack), then declare a <strong>Win</strong>, <strong>Riichi</strong> (in Riichi mode when closed &amp; Tenpai), <strong>Kong / Kan</strong>, or <strong>Discard</strong> 1 tile.
                 </p>
               </div>
               <div className="mj-guide-card">
-                <h4>How to Win (4 Melds + 1 Pair)</h4>
+                <h4>Winning Shapes</h4>
                 <p>
-                  Form <strong>4 melds</strong> (any mix of Chows, Pongs, or Kongs — each Kong counts as 1 meld) plus <strong>1 pair</strong> (2 identical tiles). MahjongNOW v1 uses <strong>0 minimum fan</strong>, so any complete 4-meld + 1-pair hand can win immediately, while bonus patterns (Self-Draw, Dragon Pong, All Pongs, Pure One Suit, etc.) award higher free-play points!
+                  Standard hands require <strong>4 melds + 1 pair</strong>. In <strong>HK New 18, Riichi, MCR, and ORAMA 18</strong>, you can also win with <strong>Seven Pairs</strong> and <strong>Thirteen Orphans</strong> (plus MCR Knitted Honors!).
                 </p>
                 <div className="mj-showcase-row" style={{ marginTop: 10, gap: 10, flexWrap: 'wrap' }}>
                   <div className="mj-mini-meld">
@@ -151,7 +205,7 @@ export function LearnModal({ open, onClose }: LearnModalProps) {
                     <MahjongTile kind="C" size="xs" />
                     <MahjongTile kind="C" size="xs" />
                     <MahjongTile kind="C" size="xs" />
-                    <span>Kong (1 meld)</span>
+                    <span>Kong</span>
                   </div>
                   <div className="mj-mini-meld">
                     <MahjongTile kind="5s" size="xs" />
@@ -167,27 +221,17 @@ export function LearnModal({ open, onClose }: LearnModalProps) {
             <div className="mj-guide-stack">
               <div className="mj-guide-card">
                 <h4>Claiming a Discard</h4>
-                <p>
-                  When another player discards, only legal action buttons appear for you:
-                </p>
                 <ul className="mj-guide-list">
-                  <li><strong>Win (食糊)</strong> — Complete 4 melds + 1 pair off any player’s discard.</li>
-                  <li><strong>Pong (碰)</strong> — Claim a matching tile when you hold 2 of it (from any player).</li>
-                  <li><strong>Exposed Kong (明槓)</strong> — Claim a matching tile when you hold 3 of it.</li>
-                  <li><strong>Chow (上)</strong> — Form a 3-tile suit sequence, allowed <strong>only from the immediately preceding discarder</strong>.</li>
-                  <li><strong>Pass (過)</strong> — Decline and let play continue normally.</li>
+                  <li><strong>Win / Ron (食糊 / 榮和)</strong> — Complete a valid hand meeting your mode’s minimum Fan/Yaku (blocked by Furiten in Riichi).</li>
+                  <li><strong>Pong / Pon (碰)</strong> — Claim a matching tile when holding 2 identical tiles (from any seat).</li>
+                  <li><strong>Exposed Kong / Kan (明槓)</strong> — Claim a 4th matching tile and draw a replacement tile.</li>
+                  <li><strong>Chow / Chi (上)</strong> — Form a 3-tile suit sequence, only from the immediately preceding player.</li>
                 </ul>
               </div>
               <div className="mj-guide-card">
-                <h4>Priority & Deterministic Tie-Break</h4>
+                <h4>Priority &amp; Tie-Break</h4>
                 <p>
-                  Competing claims resolve server-side in strict priority order: <strong>Win &gt; Pong / Kong &gt; Chow</strong>. If two players both call <strong>Win</strong> on the same discard, the player <strong>closest in counter-clockwise turn order</strong> after the discarder wins the tie.
-                </p>
-              </div>
-              <div className="mj-guide-card">
-                <h4>Replacement Draws & Added Kongs</h4>
-                <p>
-                  After any Kong (Exposed, Concealed, or Added), you immediately draw a <strong>replacement tile</strong> from the back of the wall before discarding. If you upgrade an exposed Pong with the 4th tile on your turn (<strong>Added Kong</strong>), opponents who need that tile to win get a brief <strong>Robbing the Kong</strong> window before your replacement draw.
+                  Strict server-side priority: <strong>Win &gt; Pong / Kong &gt; Chow</strong>. If two players call Win on the same tile, the player closest counter-clockwise after the discarder wins.
                 </p>
               </div>
             </div>
@@ -196,19 +240,19 @@ export function LearnModal({ open, onClose }: LearnModalProps) {
           {tab === 'controls' && (
             <div className="mj-guide-stack">
               <div className="mj-guide-card">
-                <h4>Touch & Mobile Controls</h4>
+                <h4>Mobile &amp; Touch Controls</h4>
                 <ul className="mj-guide-list">
-                  <li><strong>Tap + Confirm:</strong> Tap any tile to lift & inspect it, then tap the <strong>Discard</strong> button to confirm. Selecting and confirming are always separate taps.</li>
-                  <li><strong>Flick-to-Discard:</strong> On your turn, swipe/flick any tile smoothly upward into the launch zone to toss it directly into your discard river!</li>
+                  <li><strong>Tap + Discard:</strong> Tap a tile to lift it &amp; see live 叫糊/Tenpai waits, then tap <strong>Discard</strong>.</li>
+                  <li><strong>Flick-Up Discard:</strong> Swipe any tile smoothly upward to toss it immediately!</li>
+                  <li><strong>Topbar ⋮ Menu:</strong> Quickly switch between 3D, VR Fun, Club, Zen, Sound, and 3D Settings without cluttering your screen.</li>
                 </ul>
               </div>
               <div className="mj-guide-card">
-                <h4>Desktop & Keyboard Shortcuts</h4>
+                <h4>Desktop Keyboard Shortcuts</h4>
                 <ul className="mj-guide-list">
-                  <li><kbd>←</kbd> / <kbd>→</kbd> — Move selection across your rack</li>
-                  <li><kbd>Enter</kbd> or <kbd>Space</kbd> — Select tile, or discard the selected tile on your turn</li>
-                  <li><kbd>W</kbd> Win · <kbd>K</kbd> Kong · <kbd>P</kbd> Pong · <kbd>C</kbd> Chow · <kbd>X</kbd> / <kbd>Esc</kbd> Pass or Deselect</li>
-                  <li><kbd>T</kbd> — Switch between <strong>Club (3D Table)</strong> and <strong>Zen (Top-Down)</strong> views anytime without losing your turn or selection</li>
+                  <li><kbd>←</kbd> / <kbd>→</kbd> — Select tiles · <kbd>Enter</kbd> / <kbd>Space</kbd> — Confirm discard</li>
+                  <li><kbd>W</kbd> Win · <kbd>R</kbd> Riichi · <kbd>K</kbd> Kong · <kbd>P</kbd> Pong · <kbd>C</kbd> Chow · <kbd>X</kbd> / <kbd>Esc</kbd> Pass</li>
+                  <li><kbd>T</kbd> Cycle 3D / VR Fun / Club / Zen · <kbd>M</kbd> Mute · <kbd>V</kbd> Voice Mute · <kbd>,</kbd> 3D Settings</li>
                 </ul>
               </div>
             </div>

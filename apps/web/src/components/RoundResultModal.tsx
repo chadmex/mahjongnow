@@ -1,6 +1,6 @@
 import React from 'react';
 import { Trophy, RefreshCw, Home, Scale } from 'lucide-react';
-import { SEAT_WINDS, WIND_LABELS } from '@mahjongnow/engine';
+import { SEAT_WINDS, WIND_LABELS, getNextDoraKind, formatTileShort } from '@mahjongnow/engine';
 import type { ClientRoomState, SeatIndex } from '@mahjongnow/engine';
 import { MahjongTile } from './MahjongTile';
 
@@ -30,7 +30,13 @@ export function RoundResultModal({
         <div className="mj-result-header">
           <div className={`mj-result-badge ${isWin ? 'is-win' : 'is-draw'}`}>
             {isWin ? <Trophy size={18} /> : <Scale size={18} />}
-            <span>{isWin ? 'Winning Hand' : 'Exhaustive Draw'}</span>
+            <span>
+              {isWin
+                ? result.tierLabel
+                  ? `${room.rulesetShortName} · ${result.tierLabel}`
+                  : `${room.rulesetShortName} · Winning Hand`
+                : `${room.rulesetShortName} · Exhaustive Draw`}
+            </span>
           </div>
           <h2>
             {isWin && winnerSeat
@@ -53,10 +59,10 @@ export function RoundResultModal({
 
         {isWin && (
           <>
-            {/* Winning hand melds + pair */}
+            {/* Winning hand melds + pair / special hand */}
             <div className="mj-result-section">
               <div className="mj-section-label">
-                <span>Winning Hand (4 Melds + 1 Pair)</span>
+                <span>Winning Hand</span>
               </div>
               <div className="mj-winning-groups">
                 {result.melds.map((group, gi) => (
@@ -69,9 +75,11 @@ export function RoundResultModal({
                     <span className="mj-winning-group__tag">
                       {group.type === 'pair'
                         ? 'Pair'
-                        : group.exposed
-                          ? `Exposed ${group.type}`
-                          : group.type}
+                        : group.type === 'special'
+                          ? 'Special Hand'
+                          : group.exposed
+                            ? `Exposed ${group.type}`
+                            : group.type}
                     </span>
                   </div>
                 ))}
@@ -82,12 +90,46 @@ export function RoundResultModal({
               </div>
             </div>
 
-            {/* Fan breakdown */}
+            {/* Riichi Dora & Ura-Dora Strip */}
+            {result.doraIndicators && result.doraIndicators.length > 0 && (
+              <div className="mj-result-section">
+                <div className="mj-section-label-row">
+                  <span>Dora Indicators</span>
+                  {result.riichiPotWon && (
+                    <strong className="mj-fan-total">+{result.riichiPotWon} Riichi Pot</strong>
+                  )}
+                </div>
+                <div className="mj-dora-result-row">
+                  <div className="mj-dora-group">
+                    <span className="mj-dora-group__lbl">Dora:</span>
+                    {result.doraIndicators.map((ind, i) => (
+                      <span key={i} className="mj-dora-pair">
+                        <MahjongTile kind={ind} size="xs" showIndex={false} />
+                        <span>→ {formatTileShort(getNextDoraKind(ind))}</span>
+                      </span>
+                    ))}
+                  </div>
+                  {result.uraDoraIndicators && result.uraDoraIndicators.length > 0 && (
+                    <div className="mj-dora-group">
+                      <span className="mj-dora-group__lbl">Ura-Dora:</span>
+                      {result.uraDoraIndicators.map((ind, i) => (
+                        <span key={i} className="mj-dora-pair">
+                          <MahjongTile kind={ind} size="xs" showIndex={false} />
+                          <span>→ {formatTileShort(getNextDoraKind(ind))}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Fan / Yaku / Points breakdown */}
             <div className="mj-result-section">
               <div className="mj-section-label-row">
-                <span>Why It Qualifies (Hong Kong 136-Tile · 0 Min Fan)</span>
+                <span>Scoring Breakdown ({room.rulesetName})</span>
                 <strong className="mj-fan-total">
-                  {result.cappedFan} Fan · {result.basePoints} Base Pts
+                  {result.cappedFan} {result.unitLabel} · {result.basePoints} Pts
                 </strong>
               </div>
               <ul className="mj-fan-list">
@@ -99,7 +141,9 @@ export function RoundResultModal({
                       </span>
                       <span className="mj-fan-desc">{f.description}</span>
                     </div>
-                    <span className="mj-fan-pts">+{f.fan} Fan</span>
+                    <span className="mj-fan-pts">
+                      +{f.fan} {result.unitLabel}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -107,11 +151,29 @@ export function RoundResultModal({
           </>
         )}
 
+        {/* Riichi Exhaustive Draw Tenpai Seats */}
+        {!isWin && result.tenpaiSeats && (
+          <div className="mj-result-section">
+            <div className="mj-section-label">
+              <span>
+                Tenpai Seats ({result.tenpaiSeats.length}/4):{' '}
+                {result.tenpaiSeats.length > 0
+                  ? result.tenpaiSeats.map((s) => room.seats[s].name).join(', ')
+                  : 'None'}
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* Score changes */}
         <div className="mj-result-section">
           <div className="mj-section-label-row">
             <span>Free-Play Score Changes</span>
-            <span className="mj-freeplay-note">Valueless practice points</span>
+            <span className="mj-freeplay-note">
+              {room.rulesetId === 'orama-18'
+                ? 'ORAMA non-negative sport points'
+                : 'Valueless practice points'}
+            </span>
           </div>
           <div className="mj-score-grid">
             {([0, 1, 2, 3] as SeatIndex[]).map((s) => {

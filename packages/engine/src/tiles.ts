@@ -53,6 +53,52 @@ export function isHonorTile(kind: TileKind): boolean {
   return !isSuitTile(kind);
 }
 
+export function isTerminalTile(kind: TileKind): boolean {
+  if (!isSuitTile(kind)) return false;
+  const r = Number(kind[0]);
+  return r === 1 || r === 9;
+}
+
+export function isTerminalOrHonor(kind: TileKind): boolean {
+  return isHonorTile(kind) || isTerminalTile(kind);
+}
+
+export function isSimpleTile(kind: TileKind): boolean {
+  if (!isSuitTile(kind)) return false;
+  const r = Number(kind[0]);
+  return r >= 2 && r <= 8;
+}
+
+export const GREEN_TILE_KINDS = new Set<TileKind>(['2s', '3s', '4s', '6s', '8s', 'F']);
+export const REVERSIBLE_TILE_KINDS = new Set<TileKind>([
+  '1p', '2p', '3p', '4p', '5p', '8p', '9p',
+  '2s', '4s', '5s', '6s', '8s', '9s',
+  'B',
+]);
+export const THIRTEEN_ORPHAN_KINDS: readonly TileKind[] = [
+  '1m', '9m', '1p', '9p', '1s', '9s',
+  'E', 'S', 'W', 'N', 'C', 'F', 'B',
+] as const;
+
+/** Given a Riichi Dora indicator tile, returns the actual Dora tile kind */
+export function getNextDoraKind(indicator: TileKind): TileKind {
+  if (isSuitTile(indicator)) {
+    const suit = indicator[1] as Suit;
+    const rank = Number(indicator[0]);
+    const nextRank = rank === 9 ? 1 : rank + 1;
+    return `${nextRank}${suit}` as TileKind;
+  }
+  // Winds: E -> S -> W -> N -> E
+  if (indicator === 'E') return 'S';
+  if (indicator === 'S') return 'W';
+  if (indicator === 'W') return 'N';
+  if (indicator === 'N') return 'E';
+  // Dragons: White (B) -> Green (F) -> Red (C) -> White (B)
+  if (indicator === 'B') return 'F';
+  if (indicator === 'F') return 'C';
+  return 'B';
+}
+
 export function getTileSuit(kind: TileKind): Suit | null {
   if (!isSuitTile(kind)) return null;
   return kind[1] as Suit;

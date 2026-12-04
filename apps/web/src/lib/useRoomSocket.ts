@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AmbientPresetId, ClientRoomState, PlayerAction } from '@mahjongnow/engine';
+import type { AmbientPresetId, ClientRoomState, PlayerAction, SeatIndex, TileKind } from '@mahjongnow/engine';
 import { ApiError, buildWsUrl, fetchRoom, submitRoomActionHttp } from './api';
 
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'error';
@@ -33,12 +33,26 @@ export interface IncomingTableReaction {
   label: string;
 }
 
+export type ChaosEventKind = 'slap' | 'tile_bonk' | 'boba' | 'duck' | 'table_slam';
+
+export interface IncomingChaosEvent {
+  id: number;
+  fromGuestId: string;
+  fromName: string;
+  fromSeat: SeatIndex | null;
+  targetSeat: SeatIndex | null;
+  kind: ChaosEventKind;
+  tileKind: TileKind | null;
+  timestamp: number;
+}
+
 export interface RoomMediaHandlers {
   onVoiceSignal?: (msg: IncomingVoiceSignal) => void;
   onVoicePeerLeft?: (guestId: string) => void;
   onMusicSignal?: (msg: IncomingMusicSignal) => void;
   onWatchSignal?: (msg: IncomingMusicSignal) => void;
   onTableReaction?: (reaction: IncomingTableReaction) => void;
+  onChaosEvent?: (event: IncomingChaosEvent) => void;
 }
 
 function makeActionId(): string {
@@ -123,6 +137,11 @@ export function useRoomConnection(roomCode: string | null) {
             emoji?: string;
             label?: string;
             id?: number;
+            fromSeat?: SeatIndex | null;
+            targetSeat?: SeatIndex | null;
+            kind?: ChaosEventKind;
+            tileKind?: TileKind | null;
+            timestamp?: number;
             signal?: IncomingVoiceSignal['signal'];
           };
 
@@ -165,6 +184,17 @@ export function useRoomConnection(roomCode: string | null) {
               name: msg.name ?? 'Guest',
               emoji: msg.emoji ?? '',
               label: msg.label ?? '',
+            });
+          } else if (msg.type === 'chaos_event' && msg.kind) {
+            mediaHandlersRef.current.onChaosEvent?.({
+              id: msg.id ?? Date.now(),
+              fromGuestId: msg.fromGuestId ?? '',
+              fromName: msg.fromName ?? 'Player',
+              fromSeat: msg.fromSeat ?? null,
+              targetSeat: msg.targetSeat ?? null,
+              kind: msg.kind,
+              tileKind: msg.tileKind ?? null,
+              timestamp: msg.timestamp ?? Date.now(),
             });
           } else if (msg.type === 'error' && msg.reason === 'not_found') {
             setLoadError({ message: msg.error ?? 'Table not found.', reason: 'not_found' });
@@ -328,6 +358,12 @@ export function useRoomConnection(roomCode: string | null) {
     [sendRaw],
   );
 
+  const sendChaosEvent = useCallback(
+    (kind: ChaosEventKind, targetSeat: SeatIndex | null, tileKind?: TileKind) =>
+      sendRaw({ type: 'chaos_send', chaosKind: kind, targetSeat, tileKind }),
+    [sendRaw],
+  );
+
   const sendVoiceJoin = useCallback(
     (muted: boolean) => sendRaw({ type: 'voice_join', muted }),
     [sendRaw],
@@ -376,6 +412,7 @@ export function useRoomConnection(roomCode: string | null) {
     sendWatchSignal,
     sendChatMessage,
     sendReaction,
+    sendChaosEvent,
     sendVoiceJoin,
     sendVoiceLeave,
     sendVoiceMute,

@@ -6,7 +6,8 @@ import cookie from '@fastify/cookie';
 import websocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { AmbientPresetId, PlayerAction, SeatIndex } from '@mahjongnow/engine';
+import { isValidRulesetId } from '@mahjongnow/engine';
+import type { AmbientPresetId, PlayerAction, RulesetId, SeatIndex, TileKind } from '@mahjongnow/engine';
 import { RoomManager } from './rooms.js';
 import type { RoomManagerOptions } from './rooms.js';
 import { SessionStore } from './sessions.js';
@@ -137,8 +138,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     };
   });
 
-  // Create room (solo or private)
-  app.post<{ Body: { mode?: 'solo' | 'private'; name?: string } }>(
+  // Create room (solo or private) with selectable ruleset
+  app.post<{ Body: { mode?: 'solo' | 'private'; name?: string; rulesetId?: RulesetId } }>(
     '/api/rooms',
     async (request, reply) => {
       const session = resolveSession(request, reply);
@@ -146,8 +147,27 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
         sessions.updateName(session.token, request.body.name);
       }
       const mode = request.body?.mode === 'private' ? 'private' : 'solo';
-      const state = rooms.createRoom(session, mode);
+      const rulesetId: RulesetId = isValidRulesetId(request.body?.rulesetId)
+        ? request.body.rulesetId
+        : 'hk-136-v1';
+      const state = rooms.createRoom(session, mode, rulesetId);
       return reply.code(201).send(state);
+    },
+  );
+
+  // Switch ruleset in a private lobby before the hand starts
+  app.patch<{ Params: { code: string }; Body: { rulesetId?: RulesetId } }>(
+    '/api/rooms/:code/ruleset',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      if (!isValidRulesetId(request.body?.rulesetId)) {
+        return reply.code(400).send({ error: 'Invalid ruleset ID.' });
+      }
+      const res = rooms.setRoomRuleset(request.params.code, session, request.body.rulesetId);
+      if (!res.ok) {
+        return reply.code(400).send({ error: res.error });
+      }
+      return res.state;
     },
   );
 
@@ -278,6 +298,9 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             text?: string;
             emoji?: string;
             label?: string;
+            chaosKind?: 'slap' | 'tile_bonk' | 'boba' | 'duck' | 'table_slam';
+            targetSeat?: SeatIndex | null;
+            tileKind?: TileKind;
           };
 
           if (parsed.type === 'ping') {
@@ -363,6 +386,18 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
               typeof parsed.emoji === 'string' ? parsed.emoji : '',
               typeof parsed.label === 'string' ? parsed.label : '',
             );
+            return;
+          }
+
+          if (parsed.type === 'chaos_send' && parsed.chaosKind) {
+            rooms.broadcastChaosEvent(roomCode, session, {
+              kind: parsed.chaosKind,
+              targetSeat:
+                parsed.targetSeat !== undefined && parsed.targetSeat !== null
+                  ? parsed.targetSeat
+                  : null,
+              tileKind: parsed.tileKind,
+            });
             return;
           }
 

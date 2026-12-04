@@ -1,4 +1,5 @@
 export * from './types.js';
+export * from './rulesets.js';
 export * from './tiles.js';
 export * from './evaluator.js';
 export * from './game.js';

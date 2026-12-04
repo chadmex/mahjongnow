@@ -1,4 +1,4 @@
-import type { ClientRoomState, PlayerAction, SeatIndex } from '@mahjongnow/engine';
+import type { ClientRoomState, PlayerAction, RulesetId, SeatIndex } from '@mahjongnow/engine';
 
 export interface GuestProfile {
   guestId: string;
@@ -128,10 +128,24 @@ export function updateSessionName(name: string): Promise<GuestProfile> {
   });
 }
 
-export function createRoom(mode: 'solo' | 'private', name?: string): Promise<ClientRoomState> {
+export function createRoom(
+  mode: 'solo' | 'private',
+  name?: string,
+  rulesetId?: RulesetId,
+): Promise<ClientRoomState> {
   return requestJson<ClientRoomState>('/api/rooms', {
     method: 'POST',
-    body: JSON.stringify({ mode, name }),
+    body: JSON.stringify({ mode, name, rulesetId }),
+  });
+}
+
+export function updateRoomRuleset(
+  code: string,
+  rulesetId: RulesetId,
+): Promise<ClientRoomState> {
+  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/ruleset`, {
+    method: 'PATCH',
+    body: JSON.stringify({ rulesetId }),
   });
 }
 

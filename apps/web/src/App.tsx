@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, ArrowLeft } from 'lucide-react';
-import type { SeatIndex } from '@mahjongnow/engine';
+import { isValidRulesetId } from '@mahjongnow/engine';
+import type { RulesetId, SeatIndex } from '@mahjongnow/engine';
 import {
   ApiError,
   createRoom,
@@ -8,10 +9,11 @@ import {
   joinRoom,
   startNextHand,
   startPrivateRoom,
+  updateRoomRuleset,
   updateSessionName,
 } from './lib/api';
 import { useRoomConnection } from './lib/useRoomSocket';
-import type { IncomingTableReaction } from './lib/useRoomSocket';
+import type { IncomingChaosEvent, IncomingTableReaction } from './lib/useRoomSocket';
 import { useVoiceChat } from './lib/useVoiceChat';
 import { useTabMusicStream } from './lib/useTabMusicStream';
 import { useWatchTogether } from './lib/useWatchTogether';
@@ -30,10 +32,23 @@ function parseRoomCodeFromPath(pathname: string): string | null {
   return match ? match[1]!.toUpperCase() : null;
 }
 
+const RULESET_STORAGE_KEY = 'mahjongnow:ruleset-v1';
+
+function readInitialRuleset(): RulesetId {
+  try {
+    const raw = window.localStorage.getItem(RULESET_STORAGE_KEY);
+    if (isValidRulesetId(raw)) return raw;
+  } catch {
+    // ignore
+  }
+  return 'hk-136-v1';
+}
+
 function MahjongNowApp() {
   const [roomCode, setRoomCode] = useState<string | null>(() =>
     parseRoomCodeFromPath(window.location.pathname),
   );
+  const [selectedRuleset, setSelectedRulesetState] = useState<RulesetId>(readInitialRuleset);
   const [guestName, setGuestName] = useState<string>('');
   const [learnOpen, setLearnOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -43,6 +58,16 @@ function MahjongNowApp() {
   const [roomActionErr, setRoomActionErr] = useState<string | null>(null);
   const [loadingNext, setLoadingNext] = useState(false);
   const [seatReactions, setSeatReactions] = useState<Record<string, IncomingTableReaction>>({});
+  const [latestChaosEvent, setLatestChaosEvent] = useState<IncomingChaosEvent | null>(null);
+
+  const setSelectedRuleset = useCallback((id: RulesetId) => {
+    setSelectedRulesetState(id);
+    try {
+      window.localStorage.setItem(RULESET_STORAGE_KEY, id);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const {
     roomState,
@@ -66,6 +91,7 @@ function MahjongNowApp() {
     sendWatchSignal,
     sendChatMessage,
     sendReaction,
+    sendChaosEvent,
     sendVoiceJoin,
     sendVoiceLeave,
     sendVoiceMute,
@@ -106,7 +132,7 @@ function MahjongNowApp() {
     setMediaHandlers,
   });
 
-  // Ephemeral floating banter reaction bubbles above seats
+  // Ephemeral floating banter reaction bubbles & VR Chaos slapstick events
   useEffect(() => {
     setMediaHandlers({
       onTableReaction: (reaction) => {
@@ -119,6 +145,9 @@ function MahjongNowApp() {
             return copy;
           });
         }, 3200);
+      },
+      onChaosEvent: (event) => {
+        setLatestChaosEvent(event);
       },
     });
   }, [setMediaHandlers]);
@@ -175,7 +204,7 @@ function MahjongNowApp() {
     setBusyMode('solo');
     setLandingError(null);
     try {
-      const created = await createRoom('solo', guestName);
+      const created = await createRoom('solo', guestName, selectedRuleset);
       setRoomState(created);
       navigateToRoom(created.roomCode);
     } catch (err: unknown) {
@@ -183,13 +212,13 @@ function MahjongNowApp() {
     } finally {
       setBusyMode(null);
     }
-  }, [guestName, navigateToRoom, setRoomState]);
+  }, [guestName, selectedRuleset, navigateToRoom, setRoomState]);
 
   const handleCreatePrivate = useCallback(async () => {
     setBusyMode('private');
     setLandingError(null);
     try {
-      const created = await createRoom('private', guestName);
+      const created = await createRoom('private', guestName, selectedRuleset);
       setRoomState(created);
       navigateToRoom(created.roomCode);
     } catch (err: unknown) {
@@ -197,7 +226,25 @@ function MahjongNowApp() {
     } finally {
       setBusyMode(null);
     }
-  }, [guestName, navigateToRoom, setRoomState]);
+  }, [guestName, selectedRuleset, navigateToRoom, setRoomState]);
+
+  const handleChangeLobbyRuleset = useCallback(
+    async (nextRuleset: RulesetId) => {
+      if (!roomCode) return;
+      setRoomActionBusy(true);
+      setRoomActionErr(null);
+      try {
+        const updated = await updateRoomRuleset(roomCode, nextRuleset);
+        setRoomState(updated);
+        setSelectedRuleset(nextRuleset);
+      } catch (err: unknown) {
+        setRoomActionErr(err instanceof Error ? err.message : 'Could not switch ruleset.');
+      } finally {
+        setRoomActionBusy(false);
+      }
+    },
+    [roomCode, setRoomState, setSelectedRuleset],
+  );
 
   const handleJoinSeat = useCallback(
     async (seat?: SeatIndex, customName?: string) => {
@@ -292,6 +339,8 @@ function MahjongNowApp() {
       {!roomCode ? (
         <LandingView
           guestName={guestName}
+          selectedRuleset={selectedRuleset}
+          onSelectRuleset={setSelectedRuleset}
           onUpdateGuestName={handleUpdateGuestName}
           onPlaySolo={handlePlaySolo}
           onCreatePrivate={handleCreatePrivate}
@@ -326,6 +375,7 @@ function MahjongNowApp() {
           onUpdateGuestName={handleUpdateGuestName}
           onJoinSeat={handleJoinSeat}
           onStartTable={handleStartPrivate}
+          onChangeRuleset={handleChangeLobbyRuleset}
           onGoHome={navigateHome}
           onOpenLearn={() => setLearnOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -350,14 +400,20 @@ function MahjongNowApp() {
           mediaControls={roomMediaControls}
           speakingGuestIds={voice.speakingGuestIds}
           seatReactions={seatReactions}
+          latestChaosEvent={latestChaosEvent}
           onSendChat={sendChatMessage}
           onSendReaction={sendReaction}
+          onSendChaos={sendChaosEvent}
           onToggleVoiceMute={voice.inVoice ? voice.toggleMute : undefined}
           loadingNext={loadingNext}
         />
       )}
 
-      <LearnModal open={learnOpen} onClose={() => setLearnOpen(false)} />
+      <LearnModal
+        open={learnOpen}
+        onClose={() => setLearnOpen(false)}
+        activeRuleset={roomState?.rulesetId ?? selectedRuleset}
+      />
       <TableSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );

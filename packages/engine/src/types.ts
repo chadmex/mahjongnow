@@ -1,3 +1,20 @@
+export type RulesetId = 'hk-136-v1' | 'hk-new18' | 'riichi' | 'mcr' | 'orama-18';
+
+export interface RulesetMeta {
+  id: RulesetId;
+  shortName: string;
+  name: string;
+  chinese: string;
+  tagline: string;
+  unitLabel: 'Fan' | 'Han' | 'Pts';
+  startingScore: number;
+  minScoreToWin: number;
+  supportsRiichi: boolean;
+  supportsSpecialHands: boolean;
+  deadWallSize: number;
+  roundTargetHands: number | null;
+}
+
 export type Suit = 'm' | 'p' | 's'; // m = Characters (Wan), p = Dots (Tong), s = Bamboos (Tiao)
 export type WindCode = 'E' | 'S' | 'W' | 'N';
 export type DragonCode = 'C' | 'F' | 'B'; // C = Red (中), F = Green (發), B = White (白)
@@ -33,6 +50,8 @@ export interface DiscardEntry {
   tile: TileInstance;
   turnNumber: number;
   claimedBy: SeatIndex | null;
+  /** True when this tile was discarded to declare Riichi (shown sideways in Riichi) */
+  isRiichiDeclaration?: boolean;
 }
 
 export interface PlayerHandState {
@@ -42,6 +61,12 @@ export interface PlayerHandState {
   drawnTileId: number | null;
   melds: Meld[];
   discards: DiscardEntry[];
+  /** Riichi-mode state */
+  isRiichi: boolean;
+  riichiTurn: number | null;
+  ippatsuEligible: boolean;
+  tempFuriten: boolean;
+  riichiFuriten: boolean;
 }
 
 export type HandPhase = 'discard' | 'claim' | 'finished';
@@ -62,6 +87,7 @@ export interface PendingClaim {
 
 export type TurnAction =
   | { type: 'discard'; tileId: number }
+  | { type: 'riichi'; tileId: number }
   | { type: 'win_tsumo' }
   | { type: 'kong_concealed'; kind: TileKind }
   | { type: 'kong_added'; tileId: number };
@@ -91,13 +117,16 @@ export interface FanItem {
 }
 
 export interface WinningMeldGroup {
-  type: 'chow' | 'pong' | 'kong' | 'pair';
+  type: 'chow' | 'pong' | 'kong' | 'pair' | 'special';
   kinds: TileKind[];
   exposed: boolean;
 }
 
 export interface WinResult {
   type: 'win';
+  rulesetId: RulesetId;
+  unitLabel: 'Fan' | 'Han' | 'Pts';
+  tierLabel?: string;
   winner: SeatIndex;
   winMethod: 'tsumo' | 'ron' | 'robbing_kong';
   fromSeat: SeatIndex | null;
@@ -107,6 +136,9 @@ export interface WinResult {
   totalFan: number;
   cappedFan: number;
   basePoints: number;
+  doraIndicators?: TileKind[];
+  uraDoraIndicators?: TileKind[];
+  riichiPotWon?: number;
   scoreDeltas: Record<SeatIndex, number>;
   summary: string;
 }
@@ -114,6 +146,7 @@ export interface WinResult {
 export interface DrawResult {
   type: 'draw';
   reason: 'wall_exhausted';
+  tenpaiSeats?: SeatIndex[];
   scoreDeltas: Record<SeatIndex, number>;
   summary: string;
 }
@@ -124,13 +157,24 @@ export interface HistoryEntry {
   id: number;
   turnNumber: number;
   seat: SeatIndex | null;
-  kind: 'deal' | 'draw' | 'discard' | 'chow' | 'pong' | 'kong' | 'win' | 'draw_game' | 'system';
+  kind:
+    | 'deal'
+    | 'draw'
+    | 'discard'
+    | 'riichi'
+    | 'chow'
+    | 'pong'
+    | 'kong'
+    | 'win'
+    | 'draw_game'
+    | 'system';
   text: string;
   tileKind?: TileKind;
   timestamp: number;
 }
 
 export interface HandState {
+  rulesetId: RulesetId;
   handNumber: number;
   prevalentWind: WindCode;
   /** Dealer seat index (always 0 = East in seat-wind coordinates) */
@@ -140,6 +184,13 @@ export interface HandState {
   turnNumber: number;
   wall: TileInstance[];
   wallInitialCount: number;
+  /** Riichi dead wall (14 tiles in Riichi mode; empty in other modes) */
+  deadWall: TileInstance[];
+  doraIndicators: TileInstance[];
+  uraDoraIndicators: TileInstance[];
+  riichiSticksOnTable: number;
+  hadAnyCall: boolean;
+  drawCountBySeat: Record<SeatIndex, number>;
   players: Record<SeatIndex, PlayerHandState>;
   pendingClaim: PendingClaim | null;
   lastDiscard: { seat: SeatIndex; tile: TileInstance; turnNumber: number } | null;
@@ -158,6 +209,8 @@ export interface ClientPlayerHandView {
   drawnTileId: number | null;
   melds: Meld[];
   discards: DiscardEntry[];
+  isRiichi: boolean;
+  isFuriten: boolean;
 }
 
 export interface ClientPendingClaimView {
@@ -172,6 +225,7 @@ export interface ClientPendingClaimView {
 }
 
 export interface ClientHandState {
+  rulesetId: RulesetId;
   handNumber: number;
   prevalentWind: WindCode;
   dealerSeat: SeatIndex;
@@ -180,6 +234,8 @@ export interface ClientHandState {
   turnNumber: number;
   wallRemaining: number;
   wallInitialCount: number;
+  doraIndicators: TileKind[];
+  riichiSticksOnTable: number;
   players: Record<SeatIndex, ClientPlayerHandView>;
   pendingClaim: ClientPendingClaimView | null;
   lastDiscard: { seat: SeatIndex; tile: TileInstance; turnNumber: number } | null;
@@ -263,8 +319,10 @@ export interface ClientRoomState {
   roomCode: string;
   mode: RoomMode;
   status: RoomStatus;
-  rulesetId: 'hk-136-v1';
+  rulesetId: RulesetId;
+  rulesetShortName: string;
   rulesetName: string;
+  roundTargetHands: number | null;
   seats: Record<SeatIndex, SeatParticipant>;
   viewerSeat: SeatIndex | null;
   viewerIsHost: boolean;

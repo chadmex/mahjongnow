@@ -1,6 +1,6 @@
 /**
- * Procedural Web Audio synthesizer for authentic physical Mahjong tile acoustics.
- * Zero external audio assets needed — works offline and locally.
+ * Procedural Web Audio synthesizer for authentic physical Mahjong tile acoustics
+ * plus slapstick VR Chaos sound effects. Zero external audio assets needed.
  */
 
 class MahjongSoundEngine {
@@ -13,6 +13,18 @@ class MahjongSoundEngine {
 
   isEnabled(): boolean {
     return this.enabled;
+  }
+
+  /** Subtle mobile haptic pulse where supported */
+  haptic(ms: number | number[] = 8): void {
+    if (!this.enabled || typeof navigator === 'undefined') return;
+    try {
+      if (typeof navigator.vibrate === 'function') {
+        navigator.vibrate(ms);
+      }
+    } catch {
+      // ignore unsupported browsers
+    }
   }
 
   private getContext(): AudioContext | null {
@@ -53,11 +65,11 @@ class MahjongSoundEngine {
 
   /** Authentic sharp Mahjong tile clack landing on baize felt */
   playDiscard(): void {
+    this.haptic(10);
     const ctx = this.getContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // 1. Short filtered noise burst (ivory click transient)
     const bufferSize = Math.floor(ctx.sampleRate * 0.045);
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -83,7 +95,6 @@ class MahjongSoundEngine {
     noiseGain.connect(ctx.destination);
     noise.start(now);
 
-    // 2. Warm felt/wood table body thud
     const bodyOsc = ctx.createOscillator();
     const bodyGain = ctx.createGain();
     bodyOsc.type = 'sine';
@@ -133,13 +144,39 @@ class MahjongSoundEngine {
 
   /** Crisp triple tile clatter for Chow / Pong / Kong calls */
   playClaim(): void {
+    this.haptic([12, 30, 12]);
     this.playDiscard();
     window.setTimeout(() => this.playDiscard(), 65);
     window.setTimeout(() => this.playSelect(), 125);
   }
 
+  /** Dramatic Riichi stick drop + bright tension chime */
+  playRiichi(): void {
+    this.haptic([18, 24, 18]);
+    this.playDiscard();
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = [440, 659.25, 880];
+    notes.forEach((freq, i) => {
+      const t = now + 0.04 + i * 0.055;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.12, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.36);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.38);
+    });
+  }
+
   /** Warm celebratory parlor chime on a winning hand */
   playWin(): void {
+    this.haptic([20, 40, 20, 40, 35]);
     const ctx = this.getContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -161,6 +198,148 @@ class MahjongSoundEngine {
       osc.start(t);
       osc.stop(t + 0.58);
     });
+  }
+
+  /** VR Chaos: Crisp slapstick comic palm SLAP! */
+  playSlap(): void {
+    this.haptic([25, 18, 15]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Sharp wide-band slap crack
+    const bufferSize = Math.floor(ctx.sampleRate * 0.11);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i += 1) {
+      const t = i / bufferSize;
+      const env = Math.pow(1 - t, 2.4);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1700, now);
+    filter.Q.setValueAtTime(1.1, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.55, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+
+    // Punchy low palm thump
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(280, now);
+    osc.frequency.exponentialRampToValueAtTime(75, now + 0.085);
+    oscGain.gain.setValueAtTime(0.28, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(oscGain);
+    oscGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.095);
+  }
+
+  /** VR Chaos: Classic hollow cartoon coconut/wood BONK! */
+  playBonk(): void {
+    this.haptic(20);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(490, now);
+    osc.frequency.exponentialRampToValueAtTime(175, now + 0.055);
+    osc.frequency.exponentialRampToValueAtTime(320, now + 0.13);
+
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  /** VR Chaos: Squeaky rubber duck honk! */
+  playDuckSqueak(): void {
+    this.haptic(15);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(980, now);
+    osc.frequency.exponentialRampToValueAtTime(1450, now + 0.06);
+    osc.frequency.exponentialRampToValueAtTime(760, now + 0.15);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1300, now);
+    filter.Q.setValueAtTime(4.5, now);
+
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  /** VR Chaos: Comic throw whoosh */
+  playYeet(): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(280, now);
+    osc.frequency.exponentialRampToValueAtTime(860, now + 0.12);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  /** VR Chaos: Heavy cartoon table slam + tile rattle */
+  playTableSlam(): void {
+    this.haptic([35, 25, 20]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(135, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.22);
+    gain.gain.setValueAtTime(0.45, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.25);
+
+    window.setTimeout(() => this.playSelect(), 45);
+    window.setTimeout(() => this.playSelect(), 95);
+    window.setTimeout(() => this.playSelect(), 150);
   }
 }
 

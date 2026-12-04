@@ -1,4 +1,4 @@
-export type ThemeId = 'table-3d' | 'club' | 'zen';
+export type ThemeId = 'table-3d' | 'vr-chaos' | 'club' | 'zen';
 
 export type TileStyleId = 'sculpted-3d' | 'classic-flat';
 export type TileBackMaterial = 'jade' | 'cobalt' | 'amber' | 'obsidian';
@@ -224,8 +224,19 @@ export const THEME_CONFIGS: Record<ThemeId, ThemeConfig> = {
     viewLabel: 'Real 3D',
     perspective: 'webgl-3d',
     description:
-      'Traditional square 3D Mahjong table with double-stacked tile walls and real-life draw & throw animations.',
+      'Traditional square 3D Mahjong table with fixed steady camera, double-stacked walls, and smooth throw animations.',
     badge: 'Default · 3D',
+    tokens: SHARED_PARLOR_TOKENS,
+  },
+  'vr-chaos': {
+    id: 'vr-chaos',
+    name: 'VR Chaos',
+    shortLabel: 'VR Fun',
+    viewLabel: 'Slapstick',
+    perspective: 'webgl-3d',
+    description:
+      'PokerStars-VR style slapstick 3D mode! Goofy avatars across the table — slap friends, chuck tiles at faces, throw rubber ducks & boba!',
+    badge: 'Fun · VR Chaos',
     tokens: SHARED_PARLOR_TOKENS,
   },
   club: {
@@ -325,6 +336,7 @@ export const THEME_CONFIGS: Record<ThemeId, ThemeConfig> = {
 
 export const THEME_LIST: ThemeConfig[] = [
   THEME_CONFIGS['table-3d'],
+  THEME_CONFIGS['vr-chaos'],
   THEME_CONFIGS.club,
   THEME_CONFIGS.zen,
 ];

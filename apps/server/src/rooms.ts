@@ -7,6 +7,7 @@ import {
   chooseBotAction,
   createInitialHand,
   expirePendingClaim,
+  getRulesetMeta,
   projectClientHandState,
 } from '@mahjongnow/engine';
 import type {
@@ -20,16 +21,16 @@ import type {
   RoomMusicState,
   RoomStatus,
   RoomWatchState,
+  RulesetId,
   SeatIndex,
   SeatParticipant,
+  TileKind,
   VoiceParticipant,
   WindCode,
 } from '@mahjongnow/engine';
 import type { GuestSession } from './sessions.js';
 
 const BOT_NAMES = ['Bot Mei', 'Bot Kenji', 'Bot Siu', 'Bot Lin'];
-const STARTING_SCORE = 1000;
-const RULESET_NAME = 'Hong Kong 136-Tile (v1 · 0 Min Fan)';
 
 interface SeatSlot {
   seat: SeatIndex;
@@ -200,12 +201,14 @@ interface VoicePeerSlot {
 interface RoomRecord {
   code: string;
   mode: RoomMode;
+  rulesetId: RulesetId;
   status: RoomStatus;
   hostGuestId: string;
   seats: Record<SeatIndex, SeatSlot>;
   hand: HandState | null;
   handCount: number;
   prevalentWindIndex: number;
+  carryoverRiichiSticks: number;
   music: RoomMusicState;
   watch: RoomWatchState;
   voicePeers: Map<string, VoicePeerSlot>;
@@ -249,7 +252,7 @@ export class RoomManager {
   private readonly claimTimeoutMs: number | undefined;
 
   constructor(options: RoomManagerOptions = {}) {
-    this.botDelayMs = options.botDelayMs ?? 620;
+    this.botDelayMs = options.botDelayMs ?? 450;
     this.claimTimeoutMs = options.claimTimeoutMs;
   }
 
@@ -278,13 +281,15 @@ export class RoomManager {
     this.rooms.clear();
   }
 
-  createRoom(host: GuestSession, mode: RoomMode): ClientRoomState {
+  createRoom(host: GuestSession, mode: RoomMode, rulesetId: RulesetId = 'hk-136-v1'): ClientRoomState {
     let code = generateRoomCode();
     while (this.rooms.has(code)) {
       code = generateRoomCode();
     }
 
     const now = Date.now();
+    const meta = getRulesetMeta(rulesetId);
+    const startingScore = meta.startingScore;
     const seats: Record<SeatIndex, SeatSlot> = {
       0: {
         seat: 0,
@@ -292,7 +297,7 @@ export class RoomManager {
         guestId: host.guestId,
         name: host.name,
         isHost: true,
-        score: STARTING_SCORE,
+        score: startingScore,
       },
       1: {
         seat: 1,
@@ -300,7 +305,7 @@ export class RoomManager {
         guestId: null,
         name: mode === 'solo' ? BOT_NAMES[0]! : 'Open Seat',
         isHost: false,
-        score: STARTING_SCORE,
+        score: startingScore,
       },
       2: {
         seat: 2,
@@ -308,7 +313,7 @@ export class RoomManager {
         guestId: null,
         name: mode === 'solo' ? BOT_NAMES[1]! : 'Open Seat',
         isHost: false,
-        score: STARTING_SCORE,
+        score: startingScore,
       },
       3: {
         seat: 3,
@@ -316,19 +321,21 @@ export class RoomManager {
         guestId: null,
         name: mode === 'solo' ? BOT_NAMES[2]! : 'Open Seat',
         isHost: false,
-        score: STARTING_SCORE,
+        score: startingScore,
       },
     };
 
     const room: RoomRecord = {
       code,
       mode,
+      rulesetId,
       status: mode === 'solo' ? 'playing' : 'lobby',
       hostGuestId: host.guestId,
       seats,
       hand: null,
       handCount: 0,
       prevalentWindIndex: 0,
+      carryoverRiichiSticks: 0,
       music: createDefaultRoomMusicState(now),
       watch: createEmptyWatchState(),
       voicePeers: new Map(),
@@ -349,6 +356,25 @@ export class RoomManager {
     }
 
     return this.projectRoomForGuest(room, host);
+  }
+
+  setRoomRuleset(code: string, requester: GuestSession, rulesetId: RulesetId): RoomActionResult {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return { ok: false, error: 'Table not found.' };
+    if (room.hostGuestId !== requester.guestId) {
+      return { ok: false, error: 'Only the table host can change the ruleset.' };
+    }
+    if (room.status !== 'lobby') {
+      return { ok: false, error: 'Ruleset can only be changed before the first hand starts.' };
+    }
+    room.rulesetId = rulesetId;
+    const startingScore = getRulesetMeta(rulesetId).startingScore;
+    for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+      room.seats[s].score = startingScore;
+    }
+    room.updatedAt = Date.now();
+    this.broadcastRoom(room);
+    return { ok: true, state: this.projectRoomForGuest(room, requester) };
   }
 
   getRoomState(code: string, viewer: GuestSession): ClientRoomState | null {
@@ -455,7 +481,7 @@ export class RoomManager {
       guestId: guest.guestId,
       name: guest.name,
       isHost: false,
-      score: STARTING_SCORE,
+      score: getRulesetMeta(room.rulesetId).startingScore,
     };
     room.updatedAt = Date.now();
 
@@ -476,6 +502,7 @@ export class RoomManager {
     }
 
     // Fill any empty seats with clearly labeled bots
+    const startingScore = getRulesetMeta(room.rulesetId).startingScore;
     let botIdx = 0;
     for (const s of [0, 1, 2, 3] as SeatIndex[]) {
       if (room.seats[s].kind === 'empty') {
@@ -485,7 +512,7 @@ export class RoomManager {
           guestId: null,
           name: BOT_NAMES[botIdx % BOT_NAMES.length]!,
           isHost: false,
-          score: STARTING_SCORE,
+          score: startingScore,
         };
         botIdx += 1;
       }
@@ -535,8 +562,10 @@ export class RoomManager {
     room.handCount += 1;
     const prevalentWind: WindCode = WINDS[room.prevalentWindIndex]!;
     room.hand = createInitialHand({
+      rulesetId: room.rulesetId,
       handNumber: room.handCount,
       prevalentWind,
+      carryoverRiichiSticks: room.carryoverRiichiSticks,
       now: Date.now(),
     });
     room.status = 'playing';
@@ -608,6 +637,10 @@ export class RoomManager {
         for (const s of [0, 1, 2, 3] as SeatIndex[]) {
           room.seats[s].score += nextHand.result.scoreDeltas[s];
         }
+        if (room.rulesetId === 'riichi') {
+          room.carryoverRiichiSticks =
+            nextHand.result.type === 'draw' ? nextHand.riichiSticksOnTable : 0;
+        }
       }
     } else {
       room.status = 'playing';
@@ -644,7 +677,7 @@ export class RoomManager {
         room.botTimer = setTimeout(() => {
           room.botTimer = null;
           this.runBotStep(room.code);
-        }, Math.min(360, this.botDelayMs));
+        }, Math.min(240, this.botDelayMs));
       }
 
       const pendingHumanExists = pc.eligibleSeats.some(
@@ -1153,6 +1186,41 @@ export class RoomManager {
     return true;
   }
 
+  /** Ephemeral VR Chaos slapstick shenanigans (slap, tile bonk, flying boba/duck, table slam) */
+  broadcastChaosEvent(
+    code: string,
+    sender: GuestSession,
+    input: {
+      kind: 'slap' | 'tile_bonk' | 'boba' | 'duck' | 'table_slam';
+      targetSeat: SeatIndex | null;
+      tileKind?: TileKind;
+    },
+  ): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return false;
+    const validKinds = new Set(['slap', 'tile_bonk', 'boba', 'duck', 'table_slam']);
+    if (!validKinds.has(input.kind)) return false;
+
+    const fromSeat = this.findSeatForGuest(room, sender.guestId);
+    const targetSeat =
+      input.targetSeat !== null && [0, 1, 2, 3].includes(input.targetSeat)
+        ? input.targetSeat
+        : null;
+
+    this.broadcastJson(room, {
+      type: 'chaos_event',
+      id: Date.now() + Math.random(),
+      fromGuestId: sender.guestId,
+      fromName: sender.name,
+      fromSeat,
+      targetSeat,
+      kind: input.kind,
+      tileKind: input.tileKind ?? null,
+      timestamp: Date.now(),
+    });
+    return true;
+  }
+
   private broadcastJson(room: RoomRecord, payload: Record<string, unknown>): void {
     const serialized = JSON.stringify(payload);
     for (const ws of room.sockets.keys()) {
@@ -1232,12 +1300,15 @@ export class RoomManager {
       }),
     );
 
+    const meta = getRulesetMeta(room.rulesetId);
     return {
       roomCode: room.code,
       mode: room.mode,
       status: room.status,
-      rulesetId: 'hk-136-v1',
-      rulesetName: RULESET_NAME,
+      rulesetId: room.rulesetId,
+      rulesetShortName: meta.shortName,
+      rulesetName: meta.name,
+      roundTargetHands: meta.roundTargetHands,
       seats,
       viewerSeat,
       viewerIsHost: room.hostGuestId === viewer.guestId,

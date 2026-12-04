@@ -29,7 +29,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 function readInitialTheme(): ThemeId {
   try {
     const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (stored === 'table-3d' || stored === 'club' || stored === 'zen') {
+    if (stored === 'table-3d' || stored === 'vr-chaos' || stored === 'club' || stored === 'zen') {
       return stored;
     }
   } catch {
@@ -84,7 +84,7 @@ function applyThemeAndPrefsToDom(config: ThemeConfig, prefs: TablePreferences): 
     root.style.setProperty(key, value);
   }
 
-  if (config.id === 'table-3d') {
+  if (config.id === 'table-3d' || config.id === 'vr-chaos') {
     const felt = FELT_PRESETS[prefs.feltColor];
     root.style.setProperty('--table-felt-bg', felt.swatch);
     root.style.setProperty(

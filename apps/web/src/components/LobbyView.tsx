@@ -12,8 +12,9 @@ import {
   Crown,
   SlidersHorizontal,
 } from 'lucide-react';
-import { SEAT_WINDS, WIND_LABELS } from '@mahjongnow/engine';
-import type { ClientRoomState, SeatIndex } from '@mahjongnow/engine';
+import { RULESET_LIST, SEAT_WINDS, WIND_LABELS, getRulesetMeta } from '@mahjongnow/engine';
+import type { ClientRoomState, RulesetId, SeatIndex } from '@mahjongnow/engine';
+import { soundEngine } from '../lib/sound';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
 interface LobbyViewProps {
@@ -22,6 +23,7 @@ interface LobbyViewProps {
   onUpdateGuestName: (name: string) => Promise<void>;
   onJoinSeat: (seat?: SeatIndex, customName?: string) => Promise<void>;
   onStartTable: () => Promise<void>;
+  onChangeRuleset?: (rulesetId: RulesetId) => Promise<void>;
   onGoHome: () => void;
   onOpenLearn: () => void;
   onOpenSettings: () => void;
@@ -36,6 +38,7 @@ export function LobbyView({
   onUpdateGuestName,
   onJoinSeat,
   onStartTable,
+  onChangeRuleset,
   onGoHome,
   onOpenLearn,
   onOpenSettings,
@@ -45,6 +48,7 @@ export function LobbyView({
 }: LobbyViewProps) {
   const [copied, setCopied] = useState(false);
   const [nameInput, setNameInput] = useState(guestName);
+  const rulesetMeta = getRulesetMeta(room.rulesetId);
 
   const inviteUrl =
     typeof window !== 'undefined'
@@ -137,6 +141,41 @@ export function LobbyView({
                       ? 'All 4 seats are currently occupied.'
                       : 'This hand is already underway. Ask the host for a fresh table or open your own.'}
             </p>
+          </div>
+
+          <div className="mj-invite-box">
+            <div className="mj-invite-box__label">Ruleset</div>
+            {room.viewerIsHost && room.status === 'lobby' && onChangeRuleset ? (
+              <div className="mj-lobby-ruleset-wrap">
+                <div className="mj-ruleset-pills mj-ruleset-pills--compact" role="radiogroup" aria-label="Room Ruleset">
+                  {RULESET_LIST.map((r) => {
+                    const active = room.rulesetId === r.id;
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={actionBusy}
+                        className={`mj-ruleset-pill ${active ? 'is-active' : ''}`}
+                        onClick={() => {
+                          soundEngine.playSelect();
+                          void onChangeRuleset(r.id);
+                        }}
+                      >
+                        <strong>{r.shortName}</strong>
+                        <span>{r.chinese}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mj-ruleset-tagline">{rulesetMeta.tagline}</div>
+              </div>
+            ) : (
+              <div className="mj-ruleset-tagline" style={{ textAlign: 'left', marginTop: 2 }}>
+                <strong>{rulesetMeta.name}</strong> — {rulesetMeta.tagline}
+              </div>
+            )}
           </div>
 
           <div className="mj-invite-box">

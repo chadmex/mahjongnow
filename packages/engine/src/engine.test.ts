@@ -1,28 +1,62 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyAction,
+  calculateScoreDeltas,
   chooseBotAction,
   createFullDeck,
   createInitialHand,
   evaluateWinningHand,
   getLegalActions,
   getWaitingTiles,
+  isSeatFuriten,
   isStandardWinningHand,
   projectClientHandState,
 } from './index.js';
-import type { HandState, Meld, SeatIndex, TileInstance, TileKind } from './index.js';
+import type {
+  HandState,
+  Meld,
+  PlayerHandState,
+  RulesetId,
+  SeatIndex,
+  TileInstance,
+  TileKind,
+} from './index.js';
 
 function makeTiles(kinds: TileKind[], startId = 0): TileInstance[] {
   return kinds.map((kind, i) => ({ id: startId + i, kind }));
 }
 
+function makeSeat(
+  seat: SeatIndex,
+  concealed: TileInstance[],
+  overrides: Partial<PlayerHandState> = {},
+): PlayerHandState {
+  return {
+    seat,
+    concealed,
+    drawnTileId: null,
+    melds: [],
+    discards: [],
+    isRiichi: false,
+    riichiTurn: null,
+    ippatsuEligible: false,
+    tempFuriten: false,
+    riichiFuriten: false,
+    ...overrides,
+  };
+}
+
 function makeCustomHand(overrides: Partial<HandState>): HandState {
-  const base = createInitialHand({ rng: () => 0.42, now: 1000 });
+  const base = createInitialHand({
+    rulesetId: overrides.rulesetId ?? 'hk-136-v1',
+    rng: () => 0.42,
+    now: 1000,
+  });
   return { ...base, ...overrides };
 }
 
-describe('Hong Kong 136-Tile Rules Engine', () => {
-  it('deals 136 tiles: East 14, South/West/North 13, wall 83', () => {
+describe('Hong Kong 136-Tile & Multi-Ruleset Engine', () => {
+  it('deals 136 tiles: East 14, South/West/North 13, wall 83 (and 69 + 14 dead wall in Riichi)', () => {
     const deck = createFullDeck();
     expect(deck).toHaveLength(136);
 
@@ -35,10 +69,15 @@ describe('Hong Kong 136-Tile Rules Engine', () => {
     expect(hand.wall).toHaveLength(83);
     expect(hand.activeSeat).toBe(0);
     expect(hand.phase).toBe('discard');
+
+    const riichiHand = createInitialHand({ rulesetId: 'riichi', rng: () => 0.5, now: 1000 });
+    expect(riichiHand.deadWall).toHaveLength(14);
+    expect(riichiHand.doraIndicators).toHaveLength(1);
+    expect(riichiHand.uraDoraIndicators).toHaveLength(1);
+    expect(riichiHand.wall).toHaveLength(69);
   });
 
   it('recognizes standard 4-meld + 1-pair wins including 0-fan and Kongs', () => {
-    // 0-fan hand with 1 exposed pong, 3 chows, 1 pair
     const exposedPong: Meld = {
       type: 'pong',
       tiles: makeTiles(['2m', '2m', '2m'], 100),
@@ -65,7 +104,6 @@ describe('Hong Kong 136-Tile Rules Engine', () => {
     expect(result!.basePoints).toBe(8);
     expect(result!.fans[0]!.code).toBe('chicken_hand');
 
-    // Kong counts as 1 meld (4 tiles in meld + 3 concealed melds + 1 pair = 11 concealed tiles)
     const exposedKong: Meld = {
       type: 'kong_exposed',
       tiles: makeTiles(['C', 'C', 'C', 'C'], 200),
@@ -89,22 +127,206 @@ describe('Hong Kong 136-Tile Rules Engine', () => {
     });
 
     expect(kongWin).not.toBeNull();
-    // Self-Draw (1) + Red Dragon Kong (1) + All Pongs (3) + Mixed One Suit (3) + Replacement Draw (1) = 9 Fan
     expect(kongWin!.totalFan).toBe(9);
     expect(kongWin!.fans.some((f) => f.code === 'kong_bloom')).toBe(true);
     expect(kongWin!.fans.some((f) => f.code === 'all_pongs')).toBe(true);
     expect(kongWin!.fans.some((f) => f.code === 'mixed_one_suit')).toBe(true);
   });
 
-  it('rejects non-standard hands like 7 pairs in v1', () => {
-    const sevenPairs: TileKind[] = [
+  it('rejects non-standard hands like 7 pairs in hk-136-v1 but supports them in Riichi, MCR, HK New 18, and ORAMA', () => {
+    const sevenPairsKinds: TileKind[] = [
       '1m', '1m', '2m', '2m', '3p', '3p', '4p', '4p', '5s', '5s', 'E', 'E', 'C', 'C',
     ];
-    expect(isStandardWinningHand(sevenPairs, 0)).toBe(false);
+    expect(isStandardWinningHand(sevenPairsKinds, 0)).toBe(false);
+
+    const tiles = makeTiles(sevenPairsKinds, 0);
+    for (const rulesetId of ['riichi', 'mcr', 'hk-new18', 'orama-18'] as RulesetId[]) {
+      const ev = evaluateWinningHand({
+        rulesetId,
+        concealed: tiles,
+        melds: [],
+        winningTile: tiles[13]!,
+        winningTileInConcealed: true,
+        seatWind: 'S',
+        prevalentWind: 'E',
+        winMethod: 'tsumo',
+        isReplacementDraw: false,
+        isLastTile: false,
+      });
+      expect(ev).not.toBeNull();
+    }
+  });
+
+  it('enforces Riichi 1-Yaku min, Dora bonus, Riichi declaration, and Discard Furiten', () => {
+    // Open hand with 0 Yaku (only a Dora tile 3m from indicator 2m) -> MUST be rejected in Riichi!
+    const exposedPong: Meld = {
+      type: 'pong',
+      tiles: makeTiles(['2m', '2m', '2m'], 100),
+      fromSeat: 1,
+      claimedTileId: 102,
+    };
+    const zeroYaku = makeTiles(['1p', '2p', '3p', '3m', '4m', '5m', '7s', '8s', '9s', '5p'], 0);
+    const rejected = evaluateWinningHand({
+      rulesetId: 'riichi',
+      concealed: zeroYaku,
+      melds: [exposedPong],
+      winningTile: { id: 99, kind: '5p' },
+      winningTileInConcealed: false,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'ron',
+      isReplacementDraw: false,
+      isLastTile: false,
+      doraIndicators: ['2m'], // 3m is Dora, still 0 Yaku!
+    });
+    expect(rejected).toBeNull();
+
+    // Closed Tanyao + Riichi + Dora -> valid!
+    const tanyao = makeTiles(
+      ['2m', '3m', '4m', '3p', '4p', '5p', '5s', '6s', '7s', '6m', '7m', '8m', '4s', '4s'],
+      0,
+    );
+    const riichiWin = evaluateWinningHand({
+      rulesetId: 'riichi',
+      concealed: tanyao,
+      melds: [],
+      winningTile: tanyao[13]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'tsumo',
+      isReplacementDraw: false,
+      isLastTile: false,
+      isRiichi: true,
+      isIppatsu: true,
+      doraIndicators: ['2m'], // 3m is Dora (+1)
+      uraDoraIndicators: ['3s'], // 4s is Ura-Dora (+2!)
+    });
+    expect(riichiWin).not.toBeNull();
+    expect(riichiWin!.unitLabel).toBe('Han');
+    expect(riichiWin!.fans.some((f) => f.code === 'riichi')).toBe(true);
+    expect(riichiWin!.fans.some((f) => f.code === 'ippatsu')).toBe(true);
+    expect(riichiWin!.fans.some((f) => f.code === 'tanyao')).toBe(true);
+    expect(riichiWin!.fans.some((f) => f.code === 'dora')).toBe(true);
+    expect(riichiWin!.fans.some((f) => f.code === 'ura_dora')).toBe(true);
+
+    // Discard Furiten blocks Ron!
+    const furitenHand = makeCustomHand({
+      rulesetId: 'riichi',
+      activeSeat: 0,
+      phase: 'discard',
+      players: {
+        0: makeSeat(0, makeTiles(['6m', '1p', '2p', '4p', '6p', '8p', '1s', '3s', '5s', '7s', '9s', 'N', 'W', 'S'], 0), { drawnTileId: 0 }),
+        1: makeSeat(
+          1,
+          // Waiting on 3m or 6m, already discarded 3m -> Furiten!
+          makeTiles(['2m', '3m', '4m', '4p', '5p', '6p', '2s', '3s', '4s', '4m', '5m', '5s', '5s'], 20),
+          {
+            discards: [{ tile: { id: 90, kind: '3m' }, turnNumber: 1, claimedBy: null }],
+          },
+        ),
+        2: makeSeat(2, makeTiles(['1m', '2m', '7p', '8p', '9p', '1s', '2s', '3s', '4s', '5s', '6s', 'E', 'S'], 40)),
+        3: makeSeat(3, makeTiles(['1m', '2m', '7p', '8p', '9p', '1s', '2s', '3s', '4s', '5s', '6s', 'E', 'S'], 60)),
+      },
+    });
+    expect(isSeatFuriten(furitenHand, 1)).toBe(true);
+    const afterDisc = applyAction(furitenHand, 0, { type: 'discard', tileId: 0 }, 2000);
+    const seat1Actions = getLegalActions(afterDisc, 1).map((o) => o.action.type);
+    expect(seat1Actions).not.toContain('win_ron');
+  });
+
+  it('enforces MCR 8-Fan minimum and authentic MCR payout', () => {
+    // Exposed hand worth only 3 Fan (Dragon Pung 2 + Self-Draw 1) -> rejected in MCR (< 8 Fan)!
+    const exposedDragon: Meld = {
+      type: 'pong',
+      tiles: makeTiles(['C', 'C', 'C'], 100),
+      fromSeat: 1,
+      claimedTileId: 102,
+    };
+    const lowMcr = makeTiles(['1m', '2m', '3m', '3p', '4p', '5p', '6s', '7s', '8s', '5m', '5m'], 0);
+    const rejected = evaluateWinningHand({
+      rulesetId: 'mcr',
+      concealed: lowMcr,
+      melds: [exposedDragon],
+      winningTile: lowMcr[10]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'tsumo',
+      isReplacementDraw: false,
+      isLastTile: false,
+    });
+    expect(rejected).toBeNull();
+
+    // Pure Straight (16 Fan) -> valid MCR win!
+    const straight = makeTiles(
+      ['1m', '2m', '3m', '4m', '5m', '6m', '7m', '8m', '9m', '2p', '3p', '4p', 'C', 'C'],
+      0,
+    );
+    const mcrWin = evaluateWinningHand({
+      rulesetId: 'mcr',
+      concealed: straight,
+      melds: [],
+      winningTile: straight[13]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'tsumo',
+      isReplacementDraw: false,
+      isLastTile: false,
+    });
+    expect(mcrWin).not.toBeNull();
+    expect(mcrWin!.totalFan).toBeGreaterThanOrEqual(16);
+    expect(mcrWin!.fans.some((f) => f.code === 'mcr_pure_straight')).toBe(true);
+  });
+
+  it('scores HK New 18 patterns (Pure Straight, Five Families) and Indonesia ORAMA non-negative ×8 / ×6 payout', () => {
+    // HK New 18: Pure Straight (3) + Concealed (1) + Self-Draw (1) >= 3 min
+    const straight = makeTiles(
+      ['1m', '2m', '3m', '4m', '5m', '6m', '7m', '8m', '9m', '2p', '3p', '4p', 'C', 'C'],
+      0,
+    );
+    const new18 = evaluateWinningHand({
+      rulesetId: 'hk-new18',
+      concealed: straight,
+      melds: [],
+      winningTile: straight[13]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'tsumo',
+      isReplacementDraw: false,
+      isLastTile: false,
+    });
+    expect(new18).not.toBeNull();
+    expect(new18!.fans.some((f) => f.code === 'pure_straight')).toBe(true);
+    expect(new18!.totalFan).toBeGreaterThanOrEqual(5);
+
+    // Indonesia ORAMA 108: Non-negative discard payout (Winner ×6, Neutrals ×1, Discarder 0)
+    const oramaWin = evaluateWinningHand({
+      rulesetId: 'orama-18',
+      concealed: straight,
+      melds: [],
+      winningTile: straight[13]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'ron',
+      isReplacementDraw: false,
+      isLastTile: false,
+    });
+    expect(oramaWin).not.toBeNull();
+    const oramaDeltas = calculateScoreDeltas(1, 'ron', 0, oramaWin!.basePoints, {
+      rulesetId: 'orama-18',
+      totalFan: oramaWin!.totalFan,
+    });
+    expect(oramaDeltas[1]).toBe(oramaWin!.totalFan * 6);
+    expect(oramaDeltas[0]).toBe(0); // Discarder gets 0 (non-negative!)
+    expect(oramaDeltas[2]).toBe(oramaWin!.totalFan);
+    expect(oramaDeltas[3]).toBe(oramaWin!.totalFan);
   });
 
   it('computes exact Tenpai waiting tiles for a 13-tile ready hand', () => {
-    // 1m 2m 3m | 4p 5p 6p | 7s 8s 9s | C C | 4m 5m -> waiting on 3m or 6m
     const readyHand = makeTiles(
       ['1m', '2m', '3m', '4p', '5p', '6p', '7s', '8s', '9s', 'C', 'C', '4m', '5m'],
       0,
@@ -117,54 +339,29 @@ describe('Hong Kong 136-Tile Rules Engine', () => {
       activeSeat: 0,
       phase: 'discard',
       players: {
-        0: {
-          seat: 0,
-          concealed: makeTiles(
-            ['3m', '1p', '1p', '2p', '4p', '6p', '8p', '1s', '3s', '5s', '7s', '9s', 'N', 'W'],
-            0,
-          ),
-          drawnTileId: 0,
-          melds: [],
-          discards: [],
-        },
-        1: {
-          seat: 1,
-          concealed: makeTiles(
-            ['1m', '2m', '7p', '8p', '9p', '1s', '2s', '3s', '4s', '5s', '6s', 'E', 'S'],
-            20,
-          ),
-          drawnTileId: null,
-          melds: [],
-          discards: [],
-        },
-        2: {
-          seat: 2,
-          concealed: makeTiles(
-            ['1m', '2m', '7p', '8p', '9p', '1s', '2s', '3s', '4s', '5s', '6s', 'E', 'S'],
-            40,
-          ),
-          drawnTileId: null,
-          melds: [],
-          discards: [],
-        },
-        3: {
-          seat: 3,
-          concealed: makeTiles(
-            ['1m', '2m', '7p', '8p', '9p', '1s', '2s', '3s', '4s', '5s', '6s', 'E', 'S'],
-            60,
-          ),
-          drawnTileId: null,
-          melds: [],
-          discards: [],
-        },
+        0: makeSeat(
+          0,
+          makeTiles(['3m', '1p', '1p', '2p', '4p', '6p', '8p', '1s', '3s', '5s', '7s', '9s', 'N', 'W'], 0),
+          { drawnTileId: 0 },
+        ),
+        1: makeSeat(
+          1,
+          makeTiles(['1m', '2m', '7p', '8p', '9p', '1s', '2s', '3s', '4s', '5s', '6s', 'E', 'S'], 20),
+        ),
+        2: makeSeat(
+          2,
+          makeTiles(['1m', '2m', '7p', '8p', '9p', '1s', '2s', '3s', '4s', '5s', '6s', 'E', 'S'], 40),
+        ),
+        3: makeSeat(
+          3,
+          makeTiles(['1m', '2m', '7p', '8p', '9p', '1s', '2s', '3s', '4s', '5s', '6s', 'E', 'S'], 60),
+        ),
       },
     });
 
-    // Seat 0 discards 3m
     const afterDiscard = applyAction(hand, 0, { type: 'discard', tileId: 0 }, 2000);
     expect(afterDiscard.phase).toBe('claim');
 
-    // Only Seat 1 (South) gets Chow; Seat 2 and Seat 3 do NOT
     const seat1Actions = getLegalActions(afterDiscard, 1).map((o) => o.action.type);
     const seat2Actions = getLegalActions(afterDiscard, 2).map((o) => o.action.type);
     const seat3Actions = getLegalActions(afterDiscard, 3).map((o) => o.action.type);
@@ -175,72 +372,43 @@ describe('Hong Kong 136-Tile Rules Engine', () => {
   });
 
   it('resolves competing claims with Win > Pong > Chow and counter-clockwise tie-break', () => {
-    // Seat 0 discards 5m.
-    // Seat 1 can Chow (3m 4m) AND Pong (5m 5m)
-    // Seat 2 can Win (Ron on 5m)
-    // Seat 3 can Win (Ron on 5m)
     const hand = makeCustomHand({
       activeSeat: 0,
       phase: 'discard',
       players: {
-        0: {
-          seat: 0,
-          concealed: makeTiles(
-            ['5m', '1p', '1p', '2p', '4p', '6p', '8p', '1s', '3s', '5s', '7s', '9s', 'N', 'W'],
-            0,
-          ),
-          drawnTileId: 0,
-          melds: [],
-          discards: [],
-        },
-        1: {
-          seat: 1,
-          concealed: makeTiles(
-            ['3m', '4m', '5m', '5m', '1p', '2p', '3p', '7s', '8s', '9s', 'E', 'W', 'N'],
-            20,
-          ),
-          drawnTileId: null,
-          melds: [],
-          discards: [],
-        },
-        2: {
-          seat: 2,
-          concealed: makeTiles(
-            ['1m', '2m', '3m', '4m', '6m', '2p', '3p', '4p', '7s', '8s', '9s', 'C', 'C'],
-            40,
-          ),
-          drawnTileId: null,
-          melds: [],
-          discards: [],
-        },
-        3: {
-          seat: 3,
-          concealed: makeTiles(
-            ['1m', '2m', '3m', '5m', '5m', '2p', '3p', '4p', '7s', '8s', '9s', 'F', 'F'],
-            60,
-          ),
-          drawnTileId: null,
-          melds: [],
-          discards: [],
-        },
+        0: makeSeat(
+          0,
+          makeTiles(['5m', '1p', '1p', '2p', '4p', '6p', '8p', '1s', '3s', '5s', '7s', '9s', 'N', 'W'], 0),
+          { drawnTileId: 0 },
+        ),
+        1: makeSeat(
+          1,
+          makeTiles(['3m', '4m', '5m', '5m', '1p', '2p', '3p', '7s', '8s', '9s', 'E', 'W', 'N'], 20),
+        ),
+        2: makeSeat(
+          2,
+          makeTiles(['1m', '2m', '3m', '4m', '6m', '2p', '3p', '4p', '7s', '8s', '9s', 'C', 'C'], 40),
+        ),
+        3: makeSeat(
+          3,
+          makeTiles(['1m', '2m', '3m', '5m', '5m', '2p', '3p', '4p', '7s', '8s', '9s', 'F', 'F'], 60),
+        ),
       },
     });
 
     let state = applyAction(hand, 0, { type: 'discard', tileId: 0 }, 2000);
     expect(state.phase).toBe('claim');
 
-    // Seat 1 chooses Pong, Seat 3 chooses Win, Seat 2 chooses Win
     state = applyAction(state, 1, { type: 'pong' }, 2100);
-    expect(state.phase).toBe('claim'); // Still waiting on win claimants
+    expect(state.phase).toBe('claim');
 
     state = applyAction(state, 3, { type: 'win_ron' }, 2200);
-    expect(state.phase).toBe('claim'); // Seat 2 is closer to discarder (seat 0) and can also win!
+    expect(state.phase).toBe('claim');
 
     state = applyAction(state, 2, { type: 'win_ron' }, 2300);
     expect(state.phase).toBe('finished');
     expect(state.result?.type).toBe('win');
     if (state.result?.type === 'win') {
-      // Seat 2 (West, distance 2) beats Seat 3 (North, distance 3) and Seat 1's Pong!
       expect(state.result.winner).toBe(2);
       expect(state.result.fromSeat).toBe(0);
     }
@@ -251,58 +419,39 @@ describe('Hong Kong 136-Tile Rules Engine', () => {
       activeSeat: 0,
       phase: 'discard',
       players: {
-        0: {
-          seat: 0,
-          concealed: makeTiles(['2m', '1p', '2p', '3p', '4s', '5s', '6s', '7s', '8s', '9s', 'E'], 0),
-          drawnTileId: 0,
-          melds: [
-            {
-              type: 'pong',
-              tiles: makeTiles(['2m', '2m', '2m'], 100),
-              fromSeat: 2,
-              claimedTileId: 102,
-            },
-          ],
-          discards: [],
-        },
-        1: {
-          seat: 1,
-          // Needs 2m to complete 1m-2m-3m chow and win!
-          concealed: makeTiles(
-            ['1m', '3m', '4m', '5m', '6m', '1p', '2p', '3p', '7s', '8s', '9s', 'B', 'B'],
-            20,
-          ),
-          drawnTileId: null,
-          melds: [],
-          discards: [],
-        },
-        2: {
-          seat: 2,
-          concealed: makeTiles(
-            ['4p', '4p', '5p', '6p', '7p', '8p', '9p', '1s', '2s', '3s', 'E', 'S', 'W'],
-            40,
-          ),
-          drawnTileId: null,
-          melds: [],
-          discards: [],
-        },
-        3: {
-          seat: 3,
-          concealed: makeTiles(
-            ['4p', '4p', '5p', '6p', '7p', '8p', '9p', '1s', '2s', '3s', 'N', 'C', 'F'],
-            60,
-          ),
-          drawnTileId: null,
-          melds: [],
-          discards: [],
-        },
+        0: makeSeat(
+          0,
+          makeTiles(['2m', '1p', '2p', '3p', '4s', '5s', '6s', '7s', '8s', '9s', 'E'], 0),
+          {
+            drawnTileId: 0,
+            melds: [
+              {
+                type: 'pong',
+                tiles: makeTiles(['2m', '2m', '2m'], 100),
+                fromSeat: 2,
+                claimedTileId: 102,
+              },
+            ],
+          },
+        ),
+        1: makeSeat(
+          1,
+          makeTiles(['1m', '3m', '4m', '5m', '6m', '1p', '2p', '3p', '7s', '8s', '9s', 'B', 'B'], 20),
+        ),
+        2: makeSeat(
+          2,
+          makeTiles(['4p', '4p', '5p', '6p', '7p', '8p', '9p', '1s', '2s', '3s', 'E', 'S', 'W'], 40),
+        ),
+        3: makeSeat(
+          3,
+          makeTiles(['4p', '4p', '5p', '6p', '7p', '8p', '9p', '1s', '2s', '3s', 'N', 'C', 'F'], 60),
+        ),
       },
     });
 
     const legal = getLegalActions(hand, 0);
     expect(legal.some((o) => o.action.type === 'kong_added')).toBe(true);
 
-    // Seat 0 upgrades Pong to Added Kong -> triggers Robbing the Kong for Seat 1
     let state = applyAction(hand, 0, { type: 'kong_added', tileId: 0 }, 3000);
     expect(state.phase).toBe('claim');
     expect(state.pendingClaim?.kind).toBe('robbing_kong');
@@ -310,7 +459,6 @@ describe('Hong Kong 136-Tile Rules Engine', () => {
     const seat1Legal = getLegalActions(state, 1);
     expect(seat1Legal.some((o) => o.action.type === 'win_ron')).toBe(true);
 
-    // Seat 1 robs the Kong!
     state = applyAction(state, 1, { type: 'win_ron' }, 3100);
     expect(state.phase).toBe('finished');
     if (state.result?.type === 'win') {
@@ -334,35 +482,37 @@ describe('Hong Kong 136-Tile Rules Engine', () => {
     expect(view0.wallRemaining).toBe(83);
   });
 
-  it('plays a complete 4-bot hand cleanly to a win or exhaustive draw', () => {
-    let seed = 1337;
-    const rng = () => {
-      seed = (seed * 1664525 + 1013904223) % 4294967296;
-      return seed / 4294967296;
-    };
+  it('plays complete 4-bot hands cleanly across all 5 rulesets', () => {
+    for (const rulesetId of ['hk-136-v1', 'hk-new18', 'riichi', 'mcr', 'orama-18'] as RulesetId[]) {
+      let seed = 1337;
+      const rng = () => {
+        seed = (seed * 1664525 + 1013904223) % 4294967296;
+        return seed / 4294967296;
+      };
 
-    let state = createInitialHand({ rng, now: 1000 });
-    let steps = 0;
+      let state = createInitialHand({ rulesetId, rng, now: 1000 });
+      let steps = 0;
 
-    while (state.phase !== 'finished' && steps < 600) {
-      steps += 1;
-      if (state.phase === 'discard') {
-        const action = chooseBotAction(state, state.activeSeat);
-        expect(action).not.toBeNull();
-        state = applyAction(state, state.activeSeat, action!, 1000 + steps * 100);
-      } else if (state.phase === 'claim' && state.pendingClaim) {
-        const nextPendingSeat = state.pendingClaim.eligibleSeats.find(
-          (s) => state.pendingClaim!.responses[s] === undefined,
-        ) as SeatIndex | undefined;
-        expect(nextPendingSeat).toBeDefined();
-        const action = chooseBotAction(state, nextPendingSeat!);
-        expect(action).not.toBeNull();
-        state = applyAction(state, nextPendingSeat!, action!, 1000 + steps * 100);
+      while (state.phase !== 'finished' && steps < 600) {
+        steps += 1;
+        if (state.phase === 'discard') {
+          const action = chooseBotAction(state, state.activeSeat);
+          expect(action).not.toBeNull();
+          state = applyAction(state, state.activeSeat, action!, 1000 + steps * 100);
+        } else if (state.phase === 'claim' && state.pendingClaim) {
+          const nextPendingSeat = state.pendingClaim.eligibleSeats.find(
+            (s) => state.pendingClaim!.responses[s] === undefined,
+          ) as SeatIndex | undefined;
+          expect(nextPendingSeat).toBeDefined();
+          const action = chooseBotAction(state, nextPendingSeat!);
+          expect(action).not.toBeNull();
+          state = applyAction(state, nextPendingSeat!, action!, 1000 + steps * 100);
+        }
       }
-    }
 
-    expect(state.phase).toBe('finished');
-    expect(state.result).not.toBeNull();
-    expect(['win', 'draw']).toContain(state.result!.type);
+      expect(state.phase).toBe('finished');
+      expect(state.result).not.toBeNull();
+      expect(['win', 'draw']).toContain(state.result!.type);
+    }
   });
 });

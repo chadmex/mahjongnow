@@ -1,4 +1,9 @@
-import { calculateScoreDeltas, evaluateWinningHand, isStandardWinningHand } from './evaluator.js';
+import {
+  calculateScoreDeltas,
+  evaluateWinningHand,
+  getWaitingTiles,
+} from './evaluator.js';
+import { getRulesetMeta } from './rulesets.js';
 import {
   SEAT_WINDS,
   WIND_LABELS,
@@ -23,6 +28,7 @@ import type {
   PendingClaim,
   PlayerAction,
   PlayerHandState,
+  RulesetId,
   SeatIndex,
   TileInstance,
   TileKind,
@@ -32,8 +38,10 @@ import type {
 export const CLAIM_WINDOW_MS = 12_000;
 
 export interface CreateHandOptions {
+  rulesetId?: RulesetId;
   handNumber?: number;
   prevalentWind?: WindCode;
+  carryoverRiichiSticks?: number;
   rng?: () => number;
   customWall?: TileInstance[];
   now?: number;
@@ -49,10 +57,41 @@ function addHistory(
   return [...trimmed, { ...entry, id: nextId, timestamp: now }];
 }
 
+function makePlayerState(
+  seat: SeatIndex,
+  concealed: TileInstance[],
+  drawnTileId: number | null,
+): PlayerHandState {
+  return {
+    seat,
+    concealed,
+    drawnTileId,
+    melds: [],
+    discards: [],
+    isRiichi: false,
+    riichiTurn: null,
+    ippatsuEligible: false,
+    tempFuriten: false,
+    riichiFuriten: false,
+  };
+}
+
 export function createInitialHand(options: CreateHandOptions = {}): HandState {
   const now = options.now ?? Date.now();
+  const rulesetId: RulesetId = options.rulesetId ?? 'hk-136-v1';
+  const meta = getRulesetMeta(rulesetId);
   const wall = options.customWall ? [...options.customWall] : shuffleWall(options.rng);
   const wallInitialCount = wall.length;
+
+  // For Riichi mode, reserve 14 tiles from the back as the Dead Wall (only if wall is large enough)
+  let deadWall: TileInstance[] = [];
+  const doraIndicators: TileInstance[] = [];
+  const uraDoraIndicators: TileInstance[] = [];
+  if (meta.deadWallSize > 0 && wall.length >= 53 + meta.deadWallSize) {
+    deadWall = wall.splice(wall.length - meta.deadWallSize, meta.deadWallSize);
+    if (deadWall[4]) doraIndicators.push(deadWall[4]);
+    if (deadWall[5]) uraDoraIndicators.push(deadWall[5]);
+  }
 
   const dealTiles = (count: number): TileInstance[] => {
     const taken = wall.splice(0, count);
@@ -67,20 +106,15 @@ export function createInitialHand(options: CreateHandOptions = {}): HandState {
   const eastOpeningDraw = wall.shift()!;
 
   const players: Record<SeatIndex, PlayerHandState> = {
-    0: {
-      seat: 0,
-      concealed: sortTiles([...p0Base, eastOpeningDraw]),
-      drawnTileId: eastOpeningDraw.id,
-      melds: [],
-      discards: [],
-    },
-    1: { seat: 1, concealed: p1Base, drawnTileId: null, melds: [], discards: [] },
-    2: { seat: 2, concealed: p2Base, drawnTileId: null, melds: [], discards: [] },
-    3: { seat: 3, concealed: p3Base, drawnTileId: null, melds: [], discards: [] },
+    0: makePlayerState(0, sortTiles([...p0Base, eastOpeningDraw]), eastOpeningDraw.id),
+    1: makePlayerState(1, p1Base, null),
+    2: makePlayerState(2, p2Base, null),
+    3: makePlayerState(3, p3Base, null),
   };
 
   const handNumber = options.handNumber ?? 1;
   const prevalentWind = options.prevalentWind ?? 'E';
+  const riichiSticksOnTable = rulesetId === 'riichi' ? (options.carryoverRiichiSticks ?? 0) : 0;
 
   const history = addHistory(
     [],
@@ -88,12 +122,13 @@ export function createInitialHand(options: CreateHandOptions = {}): HandState {
       turnNumber: 1,
       seat: 0,
       kind: 'deal',
-      text: `Hand #${handNumber} dealt (${WIND_LABELS[prevalentWind].en} Round). East starts with 14 tiles.`,
+      text: `Hand #${handNumber} dealt (${meta.shortName} · ${WIND_LABELS[prevalentWind].en} Round). East starts with 14 tiles.`,
     },
     now,
   );
 
   return {
+    rulesetId,
     handNumber,
     prevalentWind,
     dealerSeat: 0,
@@ -102,6 +137,12 @@ export function createInitialHand(options: CreateHandOptions = {}): HandState {
     turnNumber: 1,
     wall,
     wallInitialCount,
+    deadWall,
+    doraIndicators,
+    uraDoraIndicators,
+    riichiSticksOnTable,
+    hadAnyCall: false,
+    drawCountBySeat: { 0: 1, 1: 0, 2: 0, 3: 0 },
     players,
     pendingClaim: null,
     lastDiscard: null,
@@ -112,7 +153,10 @@ export function createInitialHand(options: CreateHandOptions = {}): HandState {
   };
 }
 
-function getLegalChowCombos(concealed: readonly TileInstance[], discardKind: TileKind): [TileInstance, TileInstance][] {
+function getLegalChowCombos(
+  concealed: readonly TileInstance[],
+  discardKind: TileKind,
+): [TileInstance, TileInstance][] {
   if (!isSuitTile(discardKind)) return [];
   const suit = getTileSuit(discardKind)!;
   const rank = getTileRank(discardKind)!;
@@ -137,6 +181,60 @@ function getLegalChowCombos(concealed: readonly TileInstance[], discardKind: Til
   return combos;
 }
 
+export function isSeatFuriten(state: HandState, seat: SeatIndex): boolean {
+  if (state.rulesetId !== 'riichi') return false;
+  const player = state.players[seat];
+  if (player.tempFuriten || player.riichiFuriten) return true;
+
+  const expectedReady = (4 - player.melds.length) * 3 + 1;
+  if (player.concealed.length !== expectedReady) return false;
+
+  const waits = getWaitingTiles(player.concealed, player.melds.length, 'riichi');
+  if (waits.length === 0) return false;
+
+  return player.discards.some((d) => waits.includes(d.tile.kind));
+}
+
+function canDeclareRiichiWithTile(state: HandState, seat: SeatIndex, tileId: number): boolean {
+  if (state.rulesetId !== 'riichi') return false;
+  const player = state.players[seat];
+  if (player.isRiichi) return false;
+  // Must have a closed hand (only concealed kongs allowed)
+  if (player.melds.some((m) => m.type !== 'kong_concealed')) return false;
+  // Must have at least 4 live tiles left in wall so the player gets another turn
+  if (state.wall.length < 4) return false;
+
+  const remaining = player.concealed.filter((t) => t.id !== tileId);
+  return getWaitingTiles(remaining, player.melds.length, 'riichi').length > 0;
+}
+
+function buildEvalInput(
+  state: HandState,
+  seat: SeatIndex,
+  winningTile: TileInstance,
+  winMethod: 'tsumo' | 'ron' | 'robbing_kong',
+  winningTileInConcealed: boolean,
+) {
+  const player = state.players[seat];
+  return {
+    rulesetId: state.rulesetId,
+    concealed: player.concealed,
+    melds: player.melds,
+    winningTile,
+    winningTileInConcealed,
+    seatWind: SEAT_WINDS[seat],
+    prevalentWind: state.prevalentWind,
+    winMethod,
+    isReplacementDraw: winMethod === 'tsumo' && state.lastDrawWasReplacement,
+    isLastTile: state.wall.length === 0,
+    isRiichi: player.isRiichi,
+    isDoubleRiichi: player.isRiichi && player.riichiTurn === 1 && !state.hadAnyCall,
+    isIppatsu: player.isRiichi && player.ippatsuEligible,
+    doraIndicators: state.doraIndicators.map((d) => d.kind),
+    uraDoraIndicators: state.uraDoraIndicators.map((d) => d.kind),
+  };
+}
+
 export function getLegalClaimActionsForSeat(
   state: HandState,
   seat: SeatIndex,
@@ -148,23 +246,46 @@ export function getLegalClaimActionsForSeat(
   const player = state.players[seat];
   const options: LegalActionOption[] = [];
 
-  // 1. Win (Ron / Robbing the Kong)
-  const testKinds = [...player.concealed.map((t) => t.kind), tile.kind];
-  if (isStandardWinningHand(testKinds, player.melds.length)) {
-    options.push({
-      action: { type: 'win_ron' },
-      label: claimKind === 'robbing_kong' ? 'Rob Kong & Win' : 'Win',
-    });
+  // 1. Win (Ron / Robbing the Kong) — enforces ruleset minimum Fan/Yaku & Riichi Furiten
+  const furitenBlocked = state.rulesetId === 'riichi' && isSeatFuriten(state, seat);
+  if (!furitenBlocked) {
+    const winMethod = claimKind === 'robbing_kong' ? 'robbing_kong' : 'ron';
+    const evalWin = evaluateWinningHand(buildEvalInput(state, seat, tile, winMethod, false));
+    if (evalWin) {
+      const labelBase =
+        claimKind === 'robbing_kong'
+          ? 'Rob Kong & Win'
+          : state.rulesetId === 'riichi'
+            ? 'Ron (榮和)'
+            : 'Win';
+      options.push({
+        action: { type: 'win_ron' },
+        label: labelBase,
+      });
+    }
   }
 
-  if (claimKind === 'discard') {
+  // Players in Riichi cannot call Exposed Kong, Pong, or Chow!
+  if (claimKind === 'discard' && !player.isRiichi) {
     const matching = player.concealed.filter((t) => t.kind === tile.kind);
+    const totalKongs = ([0, 1, 2, 3] as SeatIndex[]).reduce<number>(
+      (sum, s) =>
+        sum +
+        state.players[s].melds.filter(
+          (m) =>
+            m.type === 'kong_exposed' ||
+            m.type === 'kong_concealed' ||
+            m.type === 'kong_added',
+        ).length,
+      0,
+    );
+    const canKanMore = state.rulesetId !== 'riichi' || totalKongs < 4;
 
     // 2. Exposed Kong (requires 3 matching in hand + wall tile for replacement)
-    if (matching.length >= 3 && state.wall.length > 0) {
+    if (matching.length >= 3 && state.wall.length > 0 && canKanMore) {
       options.push({
         action: { type: 'kong_exposed' },
-        label: 'Kong',
+        label: state.rulesetId === 'riichi' ? 'Kan' : 'Kong',
         previewKinds: [tile.kind, tile.kind, tile.kind, tile.kind],
       });
     }
@@ -173,7 +294,7 @@ export function getLegalClaimActionsForSeat(
     if (matching.length >= 2) {
       options.push({
         action: { type: 'pong' },
-        label: 'Pong',
+        label: state.rulesetId === 'riichi' ? 'Pon' : 'Pong',
         previewKinds: [tile.kind, tile.kind, tile.kind],
       });
     }
@@ -185,7 +306,7 @@ export function getLegalClaimActionsForSeat(
         const preview = sortTiles([tA, tB, tile]).map((t) => t.kind);
         options.push({
           action: { type: 'chow', tileIds: [tA.id, tB.id] },
-          label: `Chow (${preview.join(' ')})`,
+          label: `${state.rulesetId === 'riichi' ? 'Chi' : 'Chow'} (${preview.join(' ')})`,
           previewKinds: preview,
         });
       }
@@ -211,16 +332,82 @@ export function getLegalActions(state: HandState, seat: SeatIndex): LegalActionO
     const options: LegalActionOption[] = [];
 
     // 1. Self-Draw Win (Tsumo)
-    const concealedKinds = player.concealed.map((t) => t.kind);
-    if (isStandardWinningHand(concealedKinds, player.melds.length)) {
-      options.push({
-        action: { type: 'win_tsumo' },
-        label: 'Win (Self-Draw)',
-      });
+    const winningTile =
+      (player.drawnTileId !== null
+        ? player.concealed.find((t) => t.id === player.drawnTileId)
+        : undefined) ?? player.concealed[player.concealed.length - 1];
+    if (winningTile) {
+      const evalTsumo = evaluateWinningHand(buildEvalInput(state, seat, winningTile, 'tsumo', true));
+      if (evalTsumo) {
+        options.push({
+          action: { type: 'win_tsumo' },
+          label: state.rulesetId === 'riichi' ? 'Tsumo (自摸)' : 'Win (Self-Draw)',
+        });
+      }
     }
 
-    // 2. Concealed Kong (4 of a kind in concealed hand, requires replacement tile available)
-    if (state.wall.length > 0) {
+    // Count total table kongs (Riichi caps at 4 kans because dead wall has 4 replacement tiles)
+    const totalKongs = ([0, 1, 2, 3] as SeatIndex[]).reduce<number>(
+      (sum, s) =>
+        sum +
+        state.players[s].melds.filter(
+          (m) =>
+            m.type === 'kong_exposed' ||
+            m.type === 'kong_concealed' ||
+            m.type === 'kong_added',
+        ).length,
+      0,
+    );
+    const canKanMore = state.rulesetId !== 'riichi' || totalKongs < 4;
+
+    // 2. If in Riichi lock, can only discard newly drawn tile (or wait-preserving concealed Kan)
+    if (player.isRiichi) {
+      const drawn =
+        (player.drawnTileId !== null
+          ? player.concealed.find((t) => t.id === player.drawnTileId)
+          : undefined) ?? player.concealed[player.concealed.length - 1];
+
+      // Allow Concealed Kan in Riichi ONLY if it doesn't alter waits
+      if (drawn && state.wall.length > 0 && canKanMore) {
+        const copies = player.concealed.filter((t) => t.kind === drawn.kind);
+        if (copies.length === 4) {
+          const waitsBefore = getWaitingTiles(
+            player.concealed.filter((t) => t.id !== drawn.id),
+            player.melds.length,
+            'riichi',
+          );
+          const remainingAfterKan = player.concealed.filter((t) => t.kind !== drawn.kind);
+          // After concealed Kan, player draws 1 replacement tile, so waits stay same only if 3 tiles weren't part of a chow wait
+          const waitsAfter = getWaitingTiles(
+            remainingAfterKan,
+            player.melds.length + 1,
+            'riichi',
+          );
+          if (
+            waitsBefore.length > 0 &&
+            waitsBefore.length === waitsAfter.length &&
+            waitsBefore.every((w, idx) => w === waitsAfter[idx])
+          ) {
+            options.push({
+              action: { type: 'kong_concealed', kind: drawn.kind },
+              label: `Concealed Kan (${formatTileName(drawn.kind)})`,
+              previewKinds: [drawn.kind, drawn.kind, drawn.kind, drawn.kind],
+            });
+          }
+        }
+      }
+
+      if (drawn) {
+        options.push({
+          action: { type: 'discard', tileId: drawn.id },
+          label: `Discard ${formatTileName(drawn.kind)}`,
+        });
+      }
+      return options;
+    }
+
+    // 3. Concealed Kong & Added Kong (not in Riichi)
+    if (state.wall.length > 0 && canKanMore) {
       const countByKind = new Map<TileKind, number>();
       for (const t of player.concealed) {
         countByKind.set(t.kind, (countByKind.get(t.kind) ?? 0) + 1);
@@ -229,13 +416,12 @@ export function getLegalActions(state: HandState, seat: SeatIndex): LegalActionO
         if (count === 4) {
           options.push({
             action: { type: 'kong_concealed', kind },
-            label: `Concealed Kong (${formatTileName(kind)})`,
+            label: `${state.rulesetId === 'riichi' ? 'Concealed Kan' : 'Concealed Kong'} (${formatTileName(kind)})`,
             previewKinds: [kind, kind, kind, kind],
           });
         }
       }
 
-      // 3. Added Kong (holding 4th tile matching an existing exposed Pong)
       for (const meld of player.melds) {
         if (meld.type === 'pong') {
           const pongKind = meld.tiles[0]!.kind;
@@ -243,7 +429,7 @@ export function getLegalActions(state: HandState, seat: SeatIndex): LegalActionO
           if (fourth) {
             options.push({
               action: { type: 'kong_added', tileId: fourth.id },
-              label: `Add Kong (${formatTileName(pongKind)})`,
+              label: `${state.rulesetId === 'riichi' ? 'Add Kan' : 'Add Kong'} (${formatTileName(pongKind)})`,
               previewKinds: [pongKind, pongKind, pongKind, pongKind],
             });
           }
@@ -251,7 +437,19 @@ export function getLegalActions(state: HandState, seat: SeatIndex): LegalActionO
       }
     }
 
-    // 4. Discard any concealed tile
+    // 4. Riichi Declaration Options (Riichi mode only, closed hand, Tenpai after discard)
+    if (state.rulesetId === 'riichi') {
+      for (const tile of player.concealed) {
+        if (canDeclareRiichiWithTile(state, seat, tile.id)) {
+          options.push({
+            action: { type: 'riichi', tileId: tile.id },
+            label: `Riichi · Discard ${formatTileName(tile.kind)}`,
+          });
+        }
+      }
+    }
+
+    // 5. Discard any concealed tile
     for (const tile of player.concealed) {
       options.push({
         action: { type: 'discard', tileId: tile.id },
@@ -275,6 +473,7 @@ export function getLegalActions(state: HandState, seat: SeatIndex): LegalActionO
 function actionMatches(a: PlayerAction, b: PlayerAction): boolean {
   if (a.type !== b.type) return false;
   if (a.type === 'discard' && b.type === 'discard') return a.tileId === b.tileId;
+  if (a.type === 'riichi' && b.type === 'riichi') return a.tileId === b.tileId;
   if (a.type === 'kong_concealed' && b.type === 'kong_concealed') return a.kind === b.kind;
   if (a.type === 'kong_added' && b.type === 'kong_added') return a.tileId === b.tileId;
   if (a.type === 'chow' && b.type === 'chow') {
@@ -285,16 +484,75 @@ function actionMatches(a: PlayerAction, b: PlayerAction): boolean {
   return true;
 }
 
-function clonePlayers(players: Record<SeatIndex, PlayerHandState>): Record<SeatIndex, PlayerHandState> {
+function clonePlayers(
+  players: Record<SeatIndex, PlayerHandState>,
+): Record<SeatIndex, PlayerHandState> {
   return {
-    0: { ...players[0], concealed: [...players[0].concealed], melds: players[0].melds.map((m) => ({ ...m, tiles: [...m.tiles] })), discards: [...players[0].discards] },
-    1: { ...players[1], concealed: [...players[1].concealed], melds: players[1].melds.map((m) => ({ ...m, tiles: [...m.tiles] })), discards: [...players[1].discards] },
-    2: { ...players[2], concealed: [...players[2].concealed], melds: players[2].melds.map((m) => ({ ...m, tiles: [...m.tiles] })), discards: [...players[2].discards] },
-    3: { ...players[3], concealed: [...players[3].concealed], melds: players[3].melds.map((m) => ({ ...m, tiles: [...m.tiles] })), discards: [...players[3].discards] },
+    0: {
+      ...players[0],
+      concealed: [...players[0].concealed],
+      melds: players[0].melds.map((m) => ({ ...m, tiles: [...m.tiles] })),
+      discards: [...players[0].discards],
+    },
+    1: {
+      ...players[1],
+      concealed: [...players[1].concealed],
+      melds: players[1].melds.map((m) => ({ ...m, tiles: [...m.tiles] })),
+      discards: [...players[1].discards],
+    },
+    2: {
+      ...players[2],
+      concealed: [...players[2].concealed],
+      melds: players[2].melds.map((m) => ({ ...m, tiles: [...m.tiles] })),
+      discards: [...players[2].discards],
+    },
+    3: {
+      ...players[3],
+      concealed: [...players[3].concealed],
+      melds: players[3].melds.map((m) => ({ ...m, tiles: [...m.tiles] })),
+      discards: [...players[3].discards],
+    },
   };
 }
 
-function drawNextTurnTile(state: HandState, seat: SeatIndex, fromBack: boolean, now: number): HandState {
+function clearAllIppatsu(players: Record<SeatIndex, PlayerHandState>): void {
+  for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+    players[s].ippatsuEligible = false;
+  }
+}
+
+function revealNextKanDora(state: HandState): {
+  doraIndicators: TileInstance[];
+  uraDoraIndicators: TileInstance[];
+} {
+  if (state.rulesetId !== 'riichi') {
+    return {
+      doraIndicators: state.doraIndicators,
+      uraDoraIndicators: state.uraDoraIndicators,
+    };
+  }
+  const idx = state.doraIndicators.length; // 1..4
+  if (idx >= 5) {
+    return {
+      doraIndicators: state.doraIndicators,
+      uraDoraIndicators: state.uraDoraIndicators,
+    };
+  }
+  const nextDoraSlot = 4 + idx * 2;
+  const nextUraSlot = 5 + idx * 2;
+  const doraIndicators = [...state.doraIndicators];
+  const uraDoraIndicators = [...state.uraDoraIndicators];
+  if (state.deadWall[nextDoraSlot]) doraIndicators.push(state.deadWall[nextDoraSlot]!);
+  if (state.deadWall[nextUraSlot]) uraDoraIndicators.push(state.deadWall[nextUraSlot]!);
+  return { doraIndicators, uraDoraIndicators };
+}
+
+function drawNextTurnTile(
+  state: HandState,
+  seat: SeatIndex,
+  fromBack: boolean,
+  now: number,
+): HandState {
   const wall = [...state.wall];
   if (wall.length === 0) {
     return finishAsDraw(state, now);
@@ -305,6 +563,13 @@ function drawNextTurnTile(state: HandState, seat: SeatIndex, fromBack: boolean, 
   const player = players[seat];
   player.concealed = sortTiles([...player.concealed, drawn]);
   player.drawnTileId = drawn.id;
+  // Temporary furiten resets on your own draw
+  player.tempFuriten = false;
+
+  const drawCountBySeat = { ...state.drawCountBySeat };
+  if (!fromBack) {
+    drawCountBySeat[seat] = (drawCountBySeat[seat] ?? 0) + 1;
+  }
 
   const turnNumber = fromBack ? state.turnNumber : state.turnNumber + 1;
   const seatLabel = WIND_LABELS[SEAT_WINDS[seat]].en;
@@ -327,6 +592,7 @@ function drawNextTurnTile(state: HandState, seat: SeatIndex, fromBack: boolean, 
     activeSeat: seat,
     turnNumber,
     wall,
+    drawCountBySeat,
     players,
     pendingClaim: null,
     lastDrawWasReplacement: fromBack,
@@ -335,14 +601,57 @@ function drawNextTurnTile(state: HandState, seat: SeatIndex, fromBack: boolean, 
   };
 }
 
+function applyRiichiDepositDeltas(
+  state: HandState,
+  deltas: Record<SeatIndex, number>,
+): Record<SeatIndex, number> {
+  if (state.rulesetId !== 'riichi') return deltas;
+  const adjusted = { ...deltas };
+  for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+    if (state.players[s].isRiichi) {
+      adjusted[s] -= 1000;
+    }
+  }
+  return adjusted;
+}
+
 function finishAsDraw(state: HandState, now: number): HandState {
+  let scoreDeltas: Record<SeatIndex, number> = { 0: 0, 1: 0, 2: 0, 3: 0 };
+  let tenpaiSeats: SeatIndex[] | undefined;
+  let summary = 'Exhaustive Draw — no tiles remain in the wall.';
+
+  if (state.rulesetId === 'riichi') {
+    tenpaiSeats = [];
+    for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+      const p = state.players[s];
+      if (getWaitingTiles(p.concealed, p.melds.length, 'riichi').length > 0) {
+        tenpaiSeats.push(s);
+      }
+    }
+    const n = tenpaiSeats.length;
+    if (n > 0 && n < 4) {
+      const gain = Math.round(3000 / n);
+      const loss = Math.round(3000 / (4 - n));
+      for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+        scoreDeltas[s] = tenpaiSeats.includes(s) ? gain : -loss;
+      }
+      summary = `Exhaustive Draw — ${n} player${n > 1 ? 's' : ''} in Tenpai (3,000-pt Tenpai split).`;
+    } else {
+      summary =
+        n === 4
+          ? 'Exhaustive Draw — all 4 players in Tenpai (0 pts exchanged).'
+          : 'Exhaustive Draw — no players in Tenpai.';
+    }
+    scoreDeltas = applyRiichiDepositDeltas(state, scoreDeltas);
+  }
+
   const history = addHistory(
     state.history,
     {
       turnNumber: state.turnNumber,
       seat: null,
       kind: 'draw_game',
-      text: 'Wall exhausted — hand ended in an exhaustive draw.',
+      text: summary,
     },
     now,
   );
@@ -354,8 +663,9 @@ function finishAsDraw(state: HandState, now: number): HandState {
     result: {
       type: 'draw',
       reason: 'wall_exhausted',
-      scoreDeltas: { 0: 0, 1: 0, 2: 0, 3: 0 },
-      summary: 'Exhaustive Draw — no tiles remain in the wall.',
+      tenpaiSeats,
+      scoreDeltas,
+      summary,
     },
     history,
     version: state.version + 1,
@@ -377,13 +687,10 @@ function claimPriority(action: ClaimAction): number {
 }
 
 function canResolvePendingClaim(state: HandState, pc: PendingClaim): boolean {
-  // Check if all eligible seats have responded
   if (pc.eligibleSeats.every((s) => pc.responses[s] !== undefined)) {
     return true;
   }
 
-  // Early resolution: if someone declared win_ron, check whether any closer seat
-  // still hasn't responded AND actually has win_ron legal.
   const ronSeats = pc.eligibleSeats
     .filter((s) => pc.responses[s]?.type === 'win_ron')
     .sort((a, b) => seatDistance(pc.fromSeat, a) - seatDistance(pc.fromSeat, b));
@@ -404,6 +711,24 @@ function canResolvePendingClaim(state: HandState, pc: PendingClaim): boolean {
 }
 
 function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): HandState {
+  // Record Furiten for any Riichi seat that passed a legal win_ron!
+  const playersWithFuriten = clonePlayers(state.players);
+  if (state.rulesetId === 'riichi') {
+    for (const s of pc.eligibleSeats) {
+      if (pc.responses[s]?.type === 'pass') {
+        const legal = getLegalClaimActionsForSeat(state, s, pc.tile, pc.fromSeat, pc.kind);
+        if (legal.some((opt) => opt.action.type === 'win_ron')) {
+          playersWithFuriten[s].tempFuriten = true;
+          if (playersWithFuriten[s].isRiichi) {
+            playersWithFuriten[s].riichiFuriten = true;
+          }
+        }
+      }
+    }
+  }
+
+  const stateAfterPassCheck: HandState = { ...state, players: playersWithFuriten };
+
   const activeChoices: { seat: SeatIndex; action: ClaimAction }[] = [];
   for (const seat of pc.eligibleSeats) {
     const resp = pc.responses[seat];
@@ -415,14 +740,17 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
   // Everyone passed
   if (activeChoices.length === 0) {
     if (pc.kind === 'robbing_kong') {
-      // No one robbed the Kong: declarer draws replacement tile
-      return drawNextTurnTile({ ...state, pendingClaim: null }, pc.fromSeat, true, now);
+      return drawNextTurnTile({ ...stateAfterPassCheck, pendingClaim: null }, pc.fromSeat, true, now);
     }
-    // Discard claim: if wall empty -> exhaustive draw, else next seat draws
-    if (state.wall.length === 0) {
-      return finishAsDraw({ ...state, pendingClaim: null }, now);
+    if (stateAfterPassCheck.wall.length === 0) {
+      return finishAsDraw({ ...stateAfterPassCheck, pendingClaim: null }, now);
     }
-    return drawNextTurnTile({ ...state, pendingClaim: null }, nextSeat(pc.fromSeat), false, now);
+    return drawNextTurnTile(
+      { ...stateAfterPassCheck, pendingClaim: null },
+      nextSeat(pc.fromSeat),
+      false,
+      now,
+    );
   }
 
   // Sort by priority desc, then counter-clockwise distance from discarder asc
@@ -437,32 +765,35 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
 
   // 1. Win (Ron or Robbing the Kong)
   if (winner.action.type === 'win_ron') {
-    const player = state.players[winner.seat];
     const winMethod = pc.kind === 'robbing_kong' ? 'robbing_kong' : 'ron';
-    const evaluated = evaluateWinningHand({
-      concealed: player.concealed,
-      melds: player.melds,
-      winningTile: pc.tile,
-      winningTileInConcealed: false,
-      seatWind: SEAT_WINDS[winner.seat],
-      prevalentWind: state.prevalentWind,
-      winMethod,
-      isReplacementDraw: false,
-      isLastTile: state.wall.length === 0,
-    });
+    const evaluated = evaluateWinningHand(
+      buildEvalInput(stateAfterPassCheck, winner.seat, pc.tile, winMethod, false),
+    );
     if (!evaluated) {
       throw new Error('Internal error: legal win_ron failed evaluation');
     }
 
-    const scoreDeltas = calculateScoreDeltas(winner.seat, winMethod, pc.fromSeat, evaluated.basePoints);
+    const rawDeltas = calculateScoreDeltas(
+      winner.seat,
+      winMethod,
+      pc.fromSeat,
+      evaluated.basePoints,
+      {
+        rulesetId: state.rulesetId,
+        totalFan: evaluated.totalFan,
+        dealerSeat: state.dealerSeat,
+        riichiSticksOnTable: state.riichiSticksOnTable,
+      },
+    );
+    const scoreDeltas = applyRiichiDepositDeltas(stateAfterPassCheck, rawDeltas);
     const fromLabel = WIND_LABELS[SEAT_WINDS[pc.fromSeat]].en;
     const summary =
       winMethod === 'robbing_kong'
-        ? `${seatLabel} robbed ${fromLabel}'s Kong on ${formatTileName(pc.tile.kind)} (${evaluated.cappedFan} Fan).`
-        : `${seatLabel} won off ${fromLabel}'s ${formatTileName(pc.tile.kind)} (${evaluated.cappedFan} Fan).`;
+        ? `${seatLabel} robbed ${fromLabel}'s Kong on ${formatTileName(pc.tile.kind)} (${evaluated.cappedFan} ${evaluated.unitLabel}).`
+        : `${seatLabel} won off ${fromLabel}'s ${formatTileName(pc.tile.kind)} (${evaluated.cappedFan} ${evaluated.unitLabel}).`;
 
     const history = addHistory(
-      state.history,
+      stateAfterPassCheck.history,
       {
         turnNumber: state.turnNumber,
         seat: winner.seat,
@@ -473,13 +804,17 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
       now,
     );
 
+    const winnerPlayer = stateAfterPassCheck.players[winner.seat];
     return {
-      ...state,
+      ...stateAfterPassCheck,
       phase: 'finished',
       activeSeat: winner.seat,
       pendingClaim: null,
       result: {
         type: 'win',
+        rulesetId: state.rulesetId,
+        unitLabel: evaluated.unitLabel,
+        tierLabel: evaluated.tierLabel,
         winner: winner.seat,
         winMethod,
         fromSeat: pc.fromSeat,
@@ -489,6 +824,16 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
         totalFan: evaluated.totalFan,
         cappedFan: evaluated.cappedFan,
         basePoints: evaluated.basePoints,
+        doraIndicators:
+          state.rulesetId === 'riichi' ? state.doraIndicators.map((d) => d.kind) : undefined,
+        uraDoraIndicators:
+          state.rulesetId === 'riichi' && winnerPlayer.isRiichi
+            ? state.uraDoraIndicators.map((d) => d.kind)
+            : undefined,
+        riichiPotWon:
+          state.rulesetId === 'riichi' && state.riichiSticksOnTable > 0
+            ? state.riichiSticksOnTable * 1000
+            : undefined,
         scoreDeltas,
         summary,
       },
@@ -497,8 +842,9 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
     };
   }
 
-  // Mark the discard as claimed in discarder's discard river
-  const players = clonePlayers(state.players);
+  // Mark discard as claimed in discarder's discard river + cancel Ippatsu for all seats
+  const players = clonePlayers(stateAfterPassCheck.players);
+  clearAllIppatsu(players);
   const discarderDiscards = players[pc.fromSeat].discards;
   const lastDisc = discarderDiscards[discarderDiscards.length - 1];
   if (lastDisc && lastDisc.tile.id === pc.tile.id) {
@@ -524,22 +870,26 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
     };
     claimer.melds.push(newMeld);
 
+    const { doraIndicators, uraDoraIndicators } = revealNextKanDora(stateAfterPassCheck);
     const history = addHistory(
-      state.history,
+      stateAfterPassCheck.history,
       {
         turnNumber: state.turnNumber + 1,
         seat: winner.seat,
         kind: 'kong',
-        text: `${seatLabel} claimed Kong on ${formatTileName(pc.tile.kind)}.`,
+        text: `${seatLabel} claimed ${state.rulesetId === 'riichi' ? 'Kan' : 'Kong'} on ${formatTileName(pc.tile.kind)}.`,
         tileKind: pc.tile.kind,
       },
       now,
     );
 
     const updatedState: HandState = {
-      ...state,
+      ...stateAfterPassCheck,
       activeSeat: winner.seat,
       turnNumber: state.turnNumber + 1,
+      hadAnyCall: true,
+      doraIndicators,
+      uraDoraIndicators,
       players,
       pendingClaim: null,
       history,
@@ -564,22 +914,23 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
     claimer.melds.push(newMeld);
 
     const history = addHistory(
-      state.history,
+      stateAfterPassCheck.history,
       {
         turnNumber: state.turnNumber + 1,
         seat: winner.seat,
         kind: 'pong',
-        text: `${seatLabel} claimed Pong on ${formatTileName(pc.tile.kind)}.`,
+        text: `${seatLabel} claimed ${state.rulesetId === 'riichi' ? 'Pon' : 'Pong'} on ${formatTileName(pc.tile.kind)}.`,
         tileKind: pc.tile.kind,
       },
       now,
     );
 
     return {
-      ...state,
+      ...stateAfterPassCheck,
       phase: 'discard',
       activeSeat: winner.seat,
       turnNumber: state.turnNumber + 1,
+      hadAnyCall: true,
       players,
       pendingClaim: null,
       lastDrawWasReplacement: false,
@@ -605,22 +956,23 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
     claimer.melds.push(newMeld);
 
     const history = addHistory(
-      state.history,
+      stateAfterPassCheck.history,
       {
         turnNumber: state.turnNumber + 1,
         seat: winner.seat,
         kind: 'chow',
-        text: `${seatLabel} claimed Chow (${meldTiles.map((t) => t.kind).join(' ')}).`,
+        text: `${seatLabel} claimed ${state.rulesetId === 'riichi' ? 'Chi' : 'Chow'} (${meldTiles.map((t) => t.kind).join(' ')}).`,
         tileKind: pc.tile.kind,
       },
       now,
     );
 
     return {
-      ...state,
+      ...stateAfterPassCheck,
       phase: 'discard',
       activeSeat: winner.seat,
       turnNumber: state.turnNumber + 1,
+      hadAnyCall: true,
       players,
       pendingClaim: null,
       lastDrawWasReplacement: false,
@@ -629,7 +981,7 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
     };
   }
 
-  return state;
+  return stateAfterPassCheck;
 }
 
 export function applyAction(
@@ -678,23 +1030,19 @@ export function applyAction(
           ? player.concealed.find((t) => t.id === player.drawnTileId)
           : undefined) ?? player.concealed[player.concealed.length - 1]!;
 
-      const evaluated = evaluateWinningHand({
-        concealed: player.concealed,
-        melds: player.melds,
-        winningTile,
-        winningTileInConcealed: true,
-        seatWind: SEAT_WINDS[seat],
-        prevalentWind: state.prevalentWind,
-        winMethod: 'tsumo',
-        isReplacementDraw: state.lastDrawWasReplacement,
-        isLastTile: state.wall.length === 0,
-      });
+      const evaluated = evaluateWinningHand(buildEvalInput(state, seat, winningTile, 'tsumo', true));
       if (!evaluated) {
         throw new Error('Internal error: legal win_tsumo failed evaluation');
       }
 
-      const scoreDeltas = calculateScoreDeltas(seat, 'tsumo', null, evaluated.basePoints);
-      const summary = `${seatLabel} won by Self-Draw on ${formatTileName(winningTile.kind)} (${evaluated.cappedFan} Fan).`;
+      const rawDeltas = calculateScoreDeltas(seat, 'tsumo', null, evaluated.basePoints, {
+        rulesetId: state.rulesetId,
+        totalFan: evaluated.totalFan,
+        dealerSeat: state.dealerSeat,
+        riichiSticksOnTable: state.riichiSticksOnTable,
+      });
+      const scoreDeltas = applyRiichiDepositDeltas(state, rawDeltas);
+      const summary = `${seatLabel} won by Self-Draw on ${formatTileName(winningTile.kind)} (${evaluated.cappedFan} ${evaluated.unitLabel}).`;
       const history = addHistory(
         state.history,
         {
@@ -713,6 +1061,9 @@ export function applyAction(
         pendingClaim: null,
         result: {
           type: 'win',
+          rulesetId: state.rulesetId,
+          unitLabel: evaluated.unitLabel,
+          tierLabel: evaluated.tierLabel,
           winner: seat,
           winMethod: 'tsumo',
           fromSeat: null,
@@ -722,6 +1073,16 @@ export function applyAction(
           totalFan: evaluated.totalFan,
           cappedFan: evaluated.cappedFan,
           basePoints: evaluated.basePoints,
+          doraIndicators:
+            state.rulesetId === 'riichi' ? state.doraIndicators.map((d) => d.kind) : undefined,
+          uraDoraIndicators:
+            state.rulesetId === 'riichi' && player.isRiichi
+              ? state.uraDoraIndicators.map((d) => d.kind)
+              : undefined,
+          riichiPotWon:
+            state.rulesetId === 'riichi' && state.riichiSticksOnTable > 0
+              ? state.riichiSticksOnTable * 1000
+              : undefined,
           scoreDeltas,
           summary,
         },
@@ -732,6 +1093,7 @@ export function applyAction(
 
     // 2. Concealed Kong
     if (action.type === 'kong_concealed') {
+      clearAllIppatsu(players);
       const matching = player.concealed.filter((t) => t.kind === action.kind);
       const removeIds = new Set(matching.map((t) => t.id));
       player.concealed = player.concealed.filter((t) => !removeIds.has(t.id));
@@ -743,13 +1105,14 @@ export function applyAction(
         claimedTileId: null,
       });
 
+      const { doraIndicators, uraDoraIndicators } = revealNextKanDora(state);
       const history = addHistory(
         state.history,
         {
           turnNumber: state.turnNumber,
           seat,
           kind: 'kong',
-          text: `${seatLabel} declared a Concealed Kong (${formatTileName(action.kind)}).`,
+          text: `${seatLabel} declared a Concealed ${state.rulesetId === 'riichi' ? 'Kan' : 'Kong'} (${formatTileName(action.kind)}).`,
           tileKind: action.kind,
         },
         now,
@@ -757,6 +1120,9 @@ export function applyAction(
 
       const updated: HandState = {
         ...state,
+        hadAnyCall: true,
+        doraIndicators,
+        uraDoraIndicators,
         players,
         history,
         version: state.version + 1,
@@ -766,6 +1132,7 @@ export function applyAction(
 
     // 3. Added Kong (upgrade existing exposed Pong -> check Robbing the Kong)
     if (action.type === 'kong_added') {
+      clearAllIppatsu(players);
       const tile = player.concealed.find((t) => t.id === action.tileId)!;
       player.concealed = player.concealed.filter((t) => t.id !== action.tileId);
       player.drawnTileId = null;
@@ -780,13 +1147,14 @@ export function applyAction(
         tiles: sortTiles([...existingPong.tiles, tile]),
       };
 
+      const { doraIndicators, uraDoraIndicators } = revealNextKanDora(state);
       const history = addHistory(
         state.history,
         {
           turnNumber: state.turnNumber,
           seat,
           kind: 'kong',
-          text: `${seatLabel} upgraded Pong to an Added Kong (${formatTileName(tile.kind)}).`,
+          text: `${seatLabel} upgraded Pong to an Added ${state.rulesetId === 'riichi' ? 'Kan' : 'Kong'} (${formatTileName(tile.kind)}).`,
           tileKind: tile.kind,
         },
         now,
@@ -794,12 +1162,14 @@ export function applyAction(
 
       const intermediate: HandState = {
         ...state,
+        hadAnyCall: true,
+        doraIndicators,
+        uraDoraIndicators,
         players,
         history,
         version: state.version + 1,
       };
 
-      // Check if any other seat can rob this Added Kong
       const robbingSeats: SeatIndex[] = [];
       for (const other of [0, 1, 2, 3] as SeatIndex[]) {
         if (other === seat) continue;
@@ -828,24 +1198,43 @@ export function applyAction(
       return drawNextTurnTile(intermediate, seat, true, now);
     }
 
-    // 4. Discard
-    if (action.type === 'discard') {
+    // 4. Discard OR Riichi Declaration Discard
+    if (action.type === 'discard' || action.type === 'riichi') {
+      const isRiichiDecl = action.type === 'riichi';
       const tile = player.concealed.find((t) => t.id === action.tileId)!;
       player.concealed = sortTiles(player.concealed.filter((t) => t.id !== action.tileId));
       player.drawnTileId = null;
+
+      if (isRiichiDecl) {
+        player.isRiichi = true;
+        player.riichiTurn = state.drawCountBySeat[seat] ?? 1;
+        player.ippatsuEligible = true;
+        player.tempFuriten = false;
+      } else if (player.isRiichi) {
+        // Player discarded without winning after their Riichi draw -> Ippatsu window expires
+        player.ippatsuEligible = false;
+      }
+
       player.discards.push({
         tile,
         turnNumber: state.turnNumber,
         claimedBy: null,
+        isRiichiDeclaration: isRiichiDecl || undefined,
       });
+
+      const riichiSticksOnTable = isRiichiDecl
+        ? state.riichiSticksOnTable + 1
+        : state.riichiSticksOnTable;
 
       const history = addHistory(
         state.history,
         {
           turnNumber: state.turnNumber,
           seat,
-          kind: 'discard',
-          text: `${seatLabel} discarded ${formatTileName(tile.kind)}.`,
+          kind: isRiichiDecl ? 'riichi' : 'discard',
+          text: isRiichiDecl
+            ? `${seatLabel} declared RIICHI (立直) with ${formatTileName(tile.kind)}!`
+            : `${seatLabel} discarded ${formatTileName(tile.kind)}.`,
           tileKind: tile.kind,
         },
         now,
@@ -853,6 +1242,7 @@ export function applyAction(
 
       const postDiscard: HandState = {
         ...state,
+        riichiSticksOnTable,
         players,
         lastDiscard: { seat, tile, turnNumber: state.turnNumber },
         lastDrawWasReplacement: false,
@@ -860,7 +1250,6 @@ export function applyAction(
         version: state.version + 1,
       };
 
-      // Check for legal claims from other seats
       const eligibleSeats: SeatIndex[] = [];
       for (const other of [0, 1, 2, 3] as SeatIndex[]) {
         if (other === seat) continue;
@@ -886,7 +1275,6 @@ export function applyAction(
         };
       }
 
-      // No claims available -> check wall exhaustion or draw for next player
       if (postDiscard.wall.length === 0) {
         return finishAsDraw(postDiscard, now);
       }
@@ -925,11 +1313,12 @@ export function projectClientHandState(
       seat,
       seatWind: SEAT_WINDS[seat],
       concealedCount: p.concealed.length,
-      // Strictly hide other seats' concealed hands!
       concealed: isViewer ? p.concealed : null,
       drawnTileId: isViewer ? p.drawnTileId : null,
       melds: p.melds,
       discards: p.discards,
+      isRiichi: p.isRiichi,
+      isFuriten: isViewer ? isSeatFuriten(state, seat) : false,
     };
   }
 
@@ -953,6 +1342,7 @@ export function projectClientHandState(
     : null;
 
   return {
+    rulesetId: state.rulesetId,
     handNumber: state.handNumber,
     prevalentWind: state.prevalentWind,
     dealerSeat: state.dealerSeat,
@@ -961,6 +1351,8 @@ export function projectClientHandState(
     turnNumber: state.turnNumber,
     wallRemaining: state.wall.length,
     wallInitialCount: state.wallInitialCount,
+    doraIndicators: state.doraIndicators.map((d) => d.kind),
+    riichiSticksOnTable: state.riichiSticksOnTable,
     players,
     pendingClaim,
     lastDiscard: state.lastDiscard,

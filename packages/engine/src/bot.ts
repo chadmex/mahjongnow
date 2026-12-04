@@ -7,20 +7,30 @@ import {
   getTileSuit,
   isDragonTile,
   isHonorTile,
+  isSimpleTile,
   isSuitTile,
   makeSuitKind,
 } from './tiles.js';
-import type { HandState, PlayerAction, SeatIndex, TileInstance, TileKind } from './types.js';
+import type {
+  HandState,
+  PlayerAction,
+  RulesetId,
+  SeatIndex,
+  Suit,
+  TileInstance,
+  TileKind,
+} from './types.js';
 
 /**
- * Heuristic score for how coherent a concealed hand is (higher = closer to winning).
- * Uses ONLY the bot's own tiles and public information (prevalent wind, seat wind, public discards).
+ * Heuristic score for how coherent and ruleset-aligned a concealed hand is.
+ * Uses ONLY the bot's own tiles and public information.
  */
 function scoreConcealedStructure(
   kinds: readonly TileKind[],
   seatWind: TileKind,
   prevalentWind: TileKind,
   publicCounts: Record<TileKind, number>,
+  rulesetId: RulesetId,
 ): number {
   const counts = new Array<number>(ALL_TILE_KINDS.length).fill(0);
   for (const k of kinds) {
@@ -29,19 +39,38 @@ function scoreConcealedStructure(
 
   let score = 0;
 
-  // Greedily reward complete triples and pairs
+  // Flush bias for higher-minimum rulesets (MCR / HK New 18 / ORAMA)
+  if (rulesetId === 'mcr' || rulesetId === 'hk-new18' || rulesetId === 'orama-18') {
+    const suitTotals: Record<Suit, number> = { m: 0, p: 0, s: 0 };
+    for (const k of kinds) {
+      const s = getTileSuit(k);
+      if (s) suitTotals[s] += 1;
+    }
+    const maxSuitCount = Math.max(suitTotals.m, suitTotals.p, suitTotals.s);
+    if (maxSuitCount >= 7) {
+      score += (maxSuitCount - 6) * 4.5;
+    }
+  }
+
+  // Greedily reward complete triples
   const working = [...counts];
   for (let i = 0; i < working.length; i += 1) {
     if (working[i]! >= 3) {
+      const k = ALL_TILE_KINDS[i]!;
       working[i]! -= 3;
-      score += 36;
+      const isValueHonor = isDragonTile(k) || k === seatWind || k === prevalentWind;
+      score += isValueHonor ? 44 : 36;
     }
   }
 
   // Greedily reward complete sequences
   for (let suitBase = 0; suitBase < 27; suitBase += 9) {
     for (let r = 0; r <= 6; r += 1) {
-      while (working[suitBase + r]! > 0 && working[suitBase + r + 1]! > 0 && working[suitBase + r + 2]! > 0) {
+      while (
+        working[suitBase + r]! > 0 &&
+        working[suitBase + r + 1]! > 0 &&
+        working[suitBase + r + 2]! > 0
+      ) {
         working[suitBase + r]! -= 1;
         working[suitBase + r + 1]! -= 1;
         working[suitBase + r + 2]! -= 1;
@@ -58,17 +87,16 @@ function scoreConcealedStructure(
       working[i]! -= 2;
       pairs += 1;
       const isValueHonor = isDragonTile(k) || k === seatWind || k === prevalentWind;
-      score += pairs === 1 ? (isValueHonor ? 19 : 16) : (isValueHonor ? 15 : 11);
+      score += pairs === 1 ? (isValueHonor ? 20 : 16) : isValueHonor ? 16 : 11;
     }
   }
 
-  // Reward connected proto-sequences (ryanmen / kanchan / penchan)
+  // Reward connected proto-sequences
   for (let suitBase = 0; suitBase < 27; suitBase += 9) {
     for (let r = 0; r <= 7; r += 1) {
       if (working[suitBase + r]! > 0 && working[suitBase + r + 1]! > 0) {
         working[suitBase + r]! -= 1;
         working[suitBase + r + 1]! -= 1;
-        // Open-ended wait (e.g. 4-5) is stronger than edge wait (1-2 / 8-9)
         const isEdge = r === 0 || r === 7;
         score += isEdge ? 7 : 12;
       }
@@ -82,18 +110,18 @@ function scoreConcealedStructure(
     }
   }
 
-  // Remaining singletons: prefer flexible middle suit tiles over isolated honors or dead tiles
+  // Remaining singletons
   for (let i = 0; i < working.length; i += 1) {
     if (working[i]! > 0) {
       const k = ALL_TILE_KINDS[i]!;
       const deadCount = publicCounts[k] ?? 0;
       if (isHonorTile(k)) {
         const isValue = isDragonTile(k) || k === seatWind || k === prevalentWind;
-        score += isValue && deadCount === 0 ? 1.5 : -4 - deadCount;
+        score += isValue && deadCount === 0 ? 2 : -4.5 - deadCount;
       } else {
         const rank = getTileRank(k)!;
         const centrality = 4 - Math.abs(5 - rank);
-        score += centrality * 0.8 - deadCount * 0.4;
+        score += centrality * 0.85 - deadCount * 0.4;
       }
     }
   }
@@ -125,6 +153,7 @@ function chooseBestDiscard(
   seatWind: TileKind,
   prevalentWind: TileKind,
   publicCounts: Record<TileKind, number>,
+  rulesetId: RulesetId,
 ): TileInstance {
   let bestTile = concealed[0]!;
   let bestScore = -Infinity;
@@ -136,12 +165,16 @@ function chooseBestDiscard(
       if (i !== j) remaining.push(concealed[j]!.kind);
     }
 
-    let score = scoreConcealedStructure(remaining, seatWind, prevalentWind, publicCounts);
+    let score = scoreConcealedStructure(
+      remaining,
+      seatWind,
+      prevalentWind,
+      publicCounts,
+      rulesetId,
+    );
 
-    // Slight tie-breaker: prefer discarding tiles already seen in discards (safer)
     score += (publicCounts[candidate.kind] ?? 0) * 0.35;
 
-    // Slight penalty for keeping isolated terminals when middle tiles exist
     if (isSuitTile(candidate.kind)) {
       const suit = getTileSuit(candidate.kind)!;
       const rank = getTileRank(candidate.kind)!;
@@ -180,7 +213,19 @@ export function chooseBotAction(state: HandState, seat: SeatIndex): PlayerAction
 
   // 2. Own turn ('discard' phase)
   if (state.phase === 'discard') {
-    // Concealed Kong: always worth taking when wall has tiles left
+    // In Riichi mode, declare Riichi immediately when Tenpai & closed!
+    const riichiOpt = legal.find((o) => o.action.type === 'riichi');
+    if (riichiOpt) {
+      return riichiOpt.action;
+    }
+
+    // If locked in Riichi, only legal discard is the newly drawn tile
+    if (player.isRiichi) {
+      const onlyDiscard = legal.find((o) => o.action.type === 'discard');
+      return onlyDiscard ? onlyDiscard.action : legal[0]!.action;
+    }
+
+    // Concealed Kong: worth taking when wall has tiles left
     const concealedKong = legal.find((o) => o.action.type === 'kong_concealed');
     if (concealedKong && state.wall.length >= 4) {
       return concealedKong.action;
@@ -192,39 +237,74 @@ export function chooseBotAction(state: HandState, seat: SeatIndex): PlayerAction
       return addedKong.action;
     }
 
-    // Discard highest-EV tile
-    const discardTile = chooseBestDiscard(player.concealed, seatWind, prevalentWind, publicCounts);
+    const discardTile = chooseBestDiscard(
+      player.concealed,
+      seatWind,
+      prevalentWind,
+      publicCounts,
+      state.rulesetId,
+    );
     return { type: 'discard', tileId: discardTile.id };
   }
 
   // 3. Claim phase: evaluate Exposed Kong, Pong, Chow vs Pass
   if (state.phase === 'claim' && state.pendingClaim) {
+    const tileKind = state.pendingClaim.tile.kind;
+    const isValueHonor =
+      isDragonTile(tileKind) || tileKind === seatWind || tileKind === prevalentWind;
+
+    // In Riichi mode, stay closed unless calling a guaranteed Yaku (Yakuhai or Tanyao)
+    const alreadyHasOpenYaku =
+      player.melds.some(
+        (m) =>
+          (m.type === 'pong' || m.type === 'kong_exposed' || m.type === 'kong_added') &&
+          (isDragonTile(m.tiles[0]!.kind) ||
+            m.tiles[0]!.kind === seatWind ||
+            m.tiles[0]!.kind === prevalentWind),
+      ) ||
+      (player.concealed.every((t) => isSimpleTile(t.kind)) && isSimpleTile(tileKind));
+
+    if (state.rulesetId === 'riichi' && !isValueHonor && !alreadyHasOpenYaku) {
+      return { type: 'pass' };
+    }
+
     const currentScore = scoreConcealedStructure(
       player.concealed.map((t) => t.kind),
       seatWind,
       prevalentWind,
       publicCounts,
+      state.rulesetId,
     );
 
     // Check Exposed Kong
     const kongOpt = legal.find((o) => o.action.type === 'kong_exposed');
-    if (kongOpt && state.wall.length >= 6) {
+    if (kongOpt && state.wall.length >= 6 && (state.rulesetId !== 'riichi' || isValueHonor)) {
       return kongOpt.action;
     }
 
     // Check Pong
     const pongOpt = legal.find((o) => o.action.type === 'pong');
     if (pongOpt) {
-      const tileKind = state.pendingClaim.tile.kind;
-      const isValueHonor = isDragonTile(tileKind) || tileKind === seatWind || tileKind === prevalentWind;
       const afterPong = player.concealed.filter((t) => t.kind !== tileKind);
-      // Remove only 2 matching tiles
       const matching = player.concealed.filter((t) => t.kind === tileKind);
       const kept = [...afterPong, ...matching.slice(2)];
-      const bestDiscard = chooseBestDiscard(kept, seatWind, prevalentWind, publicCounts);
+      const bestDiscard = chooseBestDiscard(
+        kept,
+        seatWind,
+        prevalentWind,
+        publicCounts,
+        state.rulesetId,
+      );
       const afterDiscardKinds = kept.filter((t) => t.id !== bestDiscard.id).map((t) => t.kind);
       const newScore =
-        36 + scoreConcealedStructure(afterDiscardKinds, seatWind, prevalentWind, publicCounts);
+        36 +
+        scoreConcealedStructure(
+          afterDiscardKinds,
+          seatWind,
+          prevalentWind,
+          publicCounts,
+          state.rulesetId,
+        );
 
       if (isValueHonor || newScore >= currentScore + 8) {
         return pongOpt.action;
@@ -239,12 +319,26 @@ export function chooseBotAction(state: HandState, seat: SeatIndex): PlayerAction
       const [idA, idB] = opt.action.tileIds;
       const kept = player.concealed.filter((t) => t.id !== idA && t.id !== idB);
       if (kept.length === 0) continue;
-      const bestDiscard = chooseBestDiscard(kept, seatWind, prevalentWind, publicCounts);
+      const bestDiscard = chooseBestDiscard(
+        kept,
+        seatWind,
+        prevalentWind,
+        publicCounts,
+        state.rulesetId,
+      );
       const afterDiscardKinds = kept.filter((t) => t.id !== bestDiscard.id).map((t) => t.kind);
       const newScore =
-        34 + scoreConcealedStructure(afterDiscardKinds, seatWind, prevalentWind, publicCounts);
+        34 +
+        scoreConcealedStructure(
+          afterDiscardKinds,
+          seatWind,
+          prevalentWind,
+          publicCounts,
+          state.rulesetId,
+        );
       const gain = newScore - currentScore;
-      if (gain >= 14 && (!bestChow || gain > bestChow.gain)) {
+      const threshold = state.rulesetId === 'mcr' || state.rulesetId === 'hk-new18' ? 18 : 14;
+      if (gain >= threshold && (!bestChow || gain > bestChow.gain)) {
         bestChow = { action: opt.action, gain };
       }
     }
