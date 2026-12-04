@@ -25,6 +25,7 @@ interface LobbyViewProps {
   onGoHome: () => void;
   onOpenLearn: () => void;
   onOpenSettings: () => void;
+  mediaControls?: React.ReactNode;
   actionBusy: boolean;
   error: string | null;
 }
@@ -38,6 +39,7 @@ export function LobbyView({
   onGoHome,
   onOpenLearn,
   onOpenSettings,
+  mediaControls,
   actionBusy,
   error,
 }: LobbyViewProps) {
@@ -90,6 +92,7 @@ export function LobbyView({
         </div>
 
         <div className="mj-topbar__actions">
+          {mediaControls}
           <ThemeSwitcher compact />
           <button
             type="button"

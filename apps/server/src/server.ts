@@ -6,7 +6,7 @@ import cookie from '@fastify/cookie';
 import websocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { PlayerAction, SeatIndex } from '@mahjongnow/engine';
+import type { AmbientPresetId, PlayerAction, SeatIndex } from '@mahjongnow/engine';
 import { RoomManager } from './rooms.js';
 import type { RoomManagerOptions } from './rooms.js';
 import { SessionStore } from './sessions.js';
@@ -266,6 +266,18 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             action?: PlayerAction;
             actionId?: string;
             expectedVersion?: number;
+            url?: string;
+            presetId?: AmbientPresetId;
+            title?: string;
+            source?: 'tab_stream' | 'screen_share';
+            command?: 'play' | 'pause' | 'seek' | 'stop';
+            positionSec?: number;
+            muted?: boolean;
+            toGuestId?: string;
+            signal?: unknown;
+            text?: string;
+            emoji?: string;
+            label?: string;
           };
 
           if (parsed.type === 'ping') {
@@ -288,6 +300,112 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
                 }),
               );
             }
+            return;
+          }
+
+          if (parsed.type === 'music_set') {
+            const res = rooms.setRoomMusic(roomCode, session, {
+              url: parsed.url,
+              presetId: parsed.presetId,
+              title: parsed.title,
+              source: parsed.source === 'tab_stream' ? 'tab_stream' : undefined,
+            });
+            if (!res.ok) {
+              socket.send(JSON.stringify({ type: 'music_error', error: res.error }));
+            }
+            return;
+          }
+
+          if (parsed.type === 'watch_set') {
+            const res = rooms.setRoomWatch(roomCode, session, {
+              url: parsed.url,
+              source: parsed.source === 'screen_share' ? 'screen_share' : undefined,
+              title: parsed.title,
+            });
+            if (!res.ok) {
+              socket.send(JSON.stringify({ type: 'watch_error', error: res.error }));
+            }
+            return;
+          }
+
+          if (parsed.type === 'watch_control' && parsed.command) {
+            const res = rooms.controlRoomWatch(
+              roomCode,
+              session,
+              parsed.command,
+              parsed.positionSec,
+            );
+            if (!res.ok) {
+              socket.send(JSON.stringify({ type: 'watch_error', error: res.error }));
+            }
+            return;
+          }
+
+          if (parsed.type === 'watch_stream_request') {
+            rooms.requestWatchStream(roomCode, session);
+            return;
+          }
+
+          if (parsed.type === 'watch_signal' && typeof parsed.toGuestId === 'string' && parsed.signal) {
+            rooms.relayWatchSignal(roomCode, session, parsed.toGuestId, parsed.signal);
+            return;
+          }
+
+          if (parsed.type === 'chat_send' && typeof parsed.text === 'string') {
+            rooms.addChatMessage(roomCode, session, parsed.text);
+            return;
+          }
+
+          if (parsed.type === 'react_send') {
+            rooms.broadcastReaction(
+              roomCode,
+              session,
+              typeof parsed.emoji === 'string' ? parsed.emoji : '',
+              typeof parsed.label === 'string' ? parsed.label : '',
+            );
+            return;
+          }
+
+          if (parsed.type === 'music_stream_request') {
+            rooms.requestMusicStream(roomCode, session);
+            return;
+          }
+
+          if (parsed.type === 'music_signal' && typeof parsed.toGuestId === 'string' && parsed.signal) {
+            rooms.relayMusicSignal(roomCode, session, parsed.toGuestId, parsed.signal);
+            return;
+          }
+
+          if (parsed.type === 'music_control' && parsed.command) {
+            const res = rooms.controlRoomMusic(
+              roomCode,
+              session,
+              parsed.command,
+              parsed.positionSec,
+            );
+            if (!res.ok) {
+              socket.send(JSON.stringify({ type: 'music_error', error: res.error }));
+            }
+            return;
+          }
+
+          if (parsed.type === 'voice_join') {
+            rooms.joinVoice(roomCode, session, Boolean(parsed.muted));
+            return;
+          }
+
+          if (parsed.type === 'voice_leave') {
+            rooms.leaveVoice(roomCode, session);
+            return;
+          }
+
+          if (parsed.type === 'voice_mute') {
+            rooms.setVoiceMute(roomCode, session, Boolean(parsed.muted));
+            return;
+          }
+
+          if (parsed.type === 'voice_signal' && typeof parsed.toGuestId === 'string' && parsed.signal) {
+            rooms.relayVoiceSignal(roomCode, session, parsed.toGuestId, parsed.signal);
           }
         } catch {
           socket.send(JSON.stringify({ type: 'error', error: 'Malformed WebSocket message.' }));

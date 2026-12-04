@@ -203,6 +203,62 @@ export interface SeatParticipant {
 export type RoomMode = 'solo' | 'private';
 export type RoomStatus = 'lobby' | 'playing' | 'hand_over';
 
+export type MusicSource =
+  | 'none'
+  | 'soundcloud'
+  | 'youtube'
+  | 'spotify'
+  | 'spotify_jam'
+  | 'tab_stream'
+  | 'ambient';
+export type AmbientPresetId = 'hk-lofi' | 'teahouse-rain' | 'midnight-jazz';
+
+export interface RoomMusicState {
+  source: MusicSource;
+  url: string;
+  title: string;
+  presetId?: AmbientPresetId;
+  /** Guest ID of the player broadcasting live browser tab audio when source === 'tab_stream' */
+  djGuestId?: string;
+  isPlaying: boolean;
+  /** Playback position in seconds at `startedAt` */
+  positionSec: number;
+  /** Server epoch ms when `isPlaying` last started/resumed or seeked */
+  startedAt: number;
+  updatedBy: string;
+  version: number;
+}
+
+export interface VoiceParticipant {
+  guestId: string;
+  name: string;
+  seat: SeatIndex | null;
+  muted: boolean;
+}
+
+export type WatchSource = 'none' | 'youtube' | 'screen_share';
+
+export interface RoomWatchState {
+  source: WatchSource;
+  url: string;
+  title: string;
+  hostGuestId?: string;
+  isPlaying: boolean;
+  positionSec: number;
+  startedAt: number;
+  updatedBy: string;
+  version: number;
+}
+
+export interface ChatMessage {
+  id: number;
+  guestId: string;
+  name: string;
+  seat: SeatIndex | null;
+  text: string;
+  timestamp: number;
+}
+
 export interface ClientRoomState {
   roomCode: string;
   mode: RoomMode;
@@ -215,6 +271,10 @@ export interface ClientRoomState {
   viewerGuestId: string;
   viewerName: string;
   hand: ClientHandState | null;
+  music: RoomMusicState;
+  watch: RoomWatchState;
+  voiceParticipants: VoiceParticipant[];
+  chatMessages: ChatMessage[];
   invitePath: string;
   canJoin: boolean;
   joinBlockedReason: 'full' | 'started' | null;

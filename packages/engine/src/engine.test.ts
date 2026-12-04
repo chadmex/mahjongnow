@@ -6,6 +6,7 @@ import {
   createInitialHand,
   evaluateWinningHand,
   getLegalActions,
+  getWaitingTiles,
   isStandardWinningHand,
   projectClientHandState,
 } from './index.js';
@@ -100,6 +101,15 @@ describe('Hong Kong 136-Tile Rules Engine', () => {
       '1m', '1m', '2m', '2m', '3p', '3p', '4p', '4p', '5s', '5s', 'E', 'E', 'C', 'C',
     ];
     expect(isStandardWinningHand(sevenPairs, 0)).toBe(false);
+  });
+
+  it('computes exact Tenpai waiting tiles for a 13-tile ready hand', () => {
+    // 1m 2m 3m | 4p 5p 6p | 7s 8s 9s | C C | 4m 5m -> waiting on 3m or 6m
+    const readyHand = makeTiles(
+      ['1m', '2m', '3m', '4p', '5p', '6p', '7s', '8s', '9s', 'C', 'C', '4m', '5m'],
+      0,
+    );
+    expect(getWaitingTiles(readyHand, 0)).toEqual(['3m', '6m']);
   });
 
   it('allows Chow only for the immediately next seat after the discarder', () => {

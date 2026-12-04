@@ -1,5 +1,21 @@
 import React, { useState } from 'react';
-import { Play, Users, BookOpen, Pencil, Check, SlidersHorizontal } from 'lucide-react';
+import {
+  Play,
+  Users,
+  BookOpen,
+  Pencil,
+  Check,
+  SlidersHorizontal,
+  ArrowRight,
+  Layers,
+  Mic,
+  Music2,
+  Tv,
+} from 'lucide-react';
+import type { TileKind } from '@mahjongnow/engine';
+import { useTheme } from '../theme/ThemeContext';
+import { FELT_LIST, FELT_PRESETS } from '../theme/themes';
+import { soundEngine } from '../lib/sound';
 import { MahjongTile } from './MahjongTile';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
@@ -8,10 +24,59 @@ interface LandingViewProps {
   onUpdateGuestName: (name: string) => Promise<void>;
   onPlaySolo: () => Promise<void>;
   onCreatePrivate: () => Promise<void>;
+  onJoinRoomCode: (code: string) => void;
   onOpenLearn: () => void;
   onOpenSettings: () => void;
   busyMode: 'solo' | 'private' | null;
   error: string | null;
+}
+
+const SHOWCASE_TILES: ReadonlyArray<{ kind: TileKind; zh: string; en: string }> = [
+  { kind: '1m', zh: '一萬', en: '1 Character' },
+  { kind: '2m', zh: '二萬', en: '2 Characters' },
+  { kind: '3m', zh: '三萬', en: '3 Characters' },
+  { kind: '5p', zh: '五筒', en: '5 Dots' },
+  { kind: '1s', zh: '一索', en: '1 Bamboo · Sparrow' },
+  { kind: 'E', zh: '東', en: 'East Wind' },
+  { kind: 'C', zh: '中', en: 'Red Dragon' },
+  { kind: 'F', zh: '發', en: 'Green Dragon' },
+];
+
+const PARLOR_FEATURES = [
+  {
+    icon: Layers,
+    title: 'Real 3D Table',
+    zh: '立體牌桌',
+    body: 'Double-stacked walls, curved throw & draw physics, custom felts, plus instant Club and Zen modes.',
+  },
+  {
+    icon: Mic,
+    title: 'Built-In Voice Chat',
+    zh: '語音吹水',
+    body: 'Talk and banter straight from your seat with live speaking rings — no Discord call needed.',
+  },
+  {
+    icon: Music2,
+    title: 'Shared Music & DJ',
+    zh: '同步聽歌',
+    body: 'Preloaded SoundCloud playlist, Spotify Jam links, Parlor Radio, or stream any browser tab live.',
+  },
+  {
+    icon: Tv,
+    title: 'Watch Together',
+    zh: '同步睇片',
+    body: 'Watch YouTube in sync or share your screen live in a draggable theater window beside your hand.',
+  },
+] as const;
+
+function extractRoomCode(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const urlMatch = /\/room\/([A-Za-z0-9_-]{3,16})/i.exec(trimmed);
+  if (urlMatch?.[1]) return urlMatch[1].toUpperCase();
+  const clean = trimmed.replace(/[^A-Za-z0-9_-]/g, '');
+  if (clean.length >= 3 && clean.length <= 16) return clean.toUpperCase();
+  return null;
 }
 
 export function LandingView({
@@ -19,13 +84,18 @@ export function LandingView({
   onUpdateGuestName,
   onPlaySolo,
   onCreatePrivate,
+  onJoinRoomCode,
   onOpenLearn,
   onOpenSettings,
   busyMode,
   error,
 }: LandingViewProps) {
+  const { themeId, prefs, updatePrefs } = useTheme();
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(guestName);
+  const [roomInput, setRoomInput] = useState('');
+  const [roomInputErr, setRoomInputErr] = useState<string | null>(null);
+  const [selectedShowcase, setSelectedShowcase] = useState<TileKind>('C');
 
   const startEdit = () => {
     setDraftName(guestName);
@@ -40,6 +110,30 @@ export function LandingView({
       await onUpdateGuestName(trimmed);
     }
   };
+
+  const handleJoinCodeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = extractRoomCode(roomInput);
+    if (!code) {
+      setRoomInputErr('Enter a valid room code or invite link.');
+      return;
+    }
+    setRoomInputErr(null);
+    soundEngine.playSelect();
+    onJoinRoomCode(code);
+  };
+
+  const activeTileInfo =
+    SHOWCASE_TILES.find((t) => t.kind === selectedShowcase) ?? SHOWCASE_TILES[6]!;
+  const activeFelt = FELT_PRESETS[prefs.feltColor];
+
+  const trayFeltStyle =
+    themeId !== 'zen'
+      ? {
+          backgroundColor: activeFelt.swatch,
+          backgroundImage: `radial-gradient(ellipse at 50% 42%, ${activeFelt.centerHex} 0%, ${activeFelt.swatch} 58%, ${activeFelt.edgeHex} 100%)`,
+        }
+      : undefined;
 
   return (
     <div className="mj-landing">
@@ -81,7 +175,7 @@ export function LandingView({
           </h1>
 
           <p className="mj-hero__sub">
-            Instant browser Hong Kong Mahjong — no accounts, no downloads, no chips. Practice solo with three bots or share a private table link with friends.
+            Instant browser Hong Kong Mahjong — no accounts, no downloads, no chips. Play solo with bots or invite friends to a private 3D table with built-in voice chat, shared music, and watch-together screen share.
           </p>
 
           {/* Direct Play Actions */}
@@ -107,64 +201,172 @@ export function LandingView({
             </button>
           </div>
 
-          {/* Quiet optional guest name row */}
-          <div className="mj-guest-pill-wrap">
-            <span className="mj-guest-pill__label">Seat name</span>
-            {editingName ? (
-              <form className="mj-guest-form" onSubmit={commitName}>
-                <input
-                  type="text"
-                  className="mj-input mj-input--sm"
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                  maxLength={24}
-                  autoFocus
-                  aria-label="Guest display name"
-                  placeholder="Optional guest name"
-                />
-                <button type="submit" className="mj-btn mj-btn--primary mj-btn--sm" aria-label="Save guest name">
-                  <Check size={14} />
-                  <span>Save</span>
+          {/* Quiet utility row: Seat Name + Join by Room Code */}
+          <div className="mj-hero-utility-row">
+            <div className="mj-guest-pill-wrap">
+              <span className="mj-guest-pill__label">Seat name</span>
+              {editingName ? (
+                <form className="mj-guest-form" onSubmit={commitName}>
+                  <input
+                    type="text"
+                    className="mj-input mj-input--sm"
+                    value={draftName}
+                    onChange={(e) => setDraftName(e.target.value)}
+                    maxLength={24}
+                    autoFocus
+                    aria-label="Guest display name"
+                    placeholder="Optional guest name"
+                  />
+                  <button
+                    type="submit"
+                    className="mj-btn mj-btn--primary mj-btn--sm"
+                    aria-label="Save guest name"
+                  >
+                    <Check size={14} />
+                    <span>Save</span>
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  className="mj-guest-inline-btn"
+                  onClick={startEdit}
+                  title="Optional — click to change your guest name"
+                >
+                  <strong>{guestName || 'Guest'}</strong>
+                  <Pencil size={12} />
                 </button>
-              </form>
-            ) : (
+              )}
+            </div>
+
+            <span className="mj-hero-utility-sep" aria-hidden="true" />
+
+            <form className="mj-join-code-form" onSubmit={handleJoinCodeSubmit}>
+              <input
+                type="text"
+                className="mj-input mj-input--sm mj-join-code-input"
+                value={roomInput}
+                onChange={(e) => {
+                  setRoomInput(e.target.value);
+                  if (roomInputErr) setRoomInputErr(null);
+                }}
+                placeholder="Room code…"
+                aria-label="Join by room code or invite link"
+                maxLength={64}
+              />
               <button
-                type="button"
-                className="mj-guest-inline-btn"
-                onClick={startEdit}
-                title="Optional — click to change your guest name"
+                type="submit"
+                className="mj-btn mj-btn--ghost mj-btn--sm"
+                disabled={!roomInput.trim()}
               >
-                <strong>{guestName || 'Guest'}</strong>
-                <Pencil size={12} />
+                <span>Join</span>
+                <ArrowRight size={13} />
               </button>
-            )}
+            </form>
           </div>
 
-          {error && (
+          {(error || roomInputErr) && (
             <div className="mj-banner mj-banner--error" role="alert">
-              {error}
+              {error ?? roomInputErr}
             </div>
           )}
 
-          {/* Physical-feeling sculpted Mahjong tiles resting on a miniature parlor felt strip */}
-          <div className="mj-hero-tray" aria-hidden="true">
-            <div className="mj-hero-tray__felt">
-              {(['1m', '2m', '3m', '5p', '1s', 'E', 'C', 'F'] as const).map((kind, i) => (
-                <div
-                  key={kind}
-                  className="mj-hero-tray__tile"
-                  style={{ '--tile-i': i } as React.CSSProperties}
-                >
-                  <MahjongTile kind={kind} size="md" />
+          {/* Interactive sculpted Mahjong tiles on a live parlor felt tray */}
+          <div className="mj-hero-tray">
+            <div className="mj-hero-tray__felt" style={trayFeltStyle}>
+              <div className="mj-hero-tray__tiles" role="group" aria-label="Interactive Mahjong tiles">
+                {SHOWCASE_TILES.map((tile, i) => {
+                  const isSelected = selectedShowcase === tile.kind;
+                  return (
+                    <button
+                      key={tile.kind}
+                      type="button"
+                      className={`mj-hero-tray__tile ${isSelected ? 'is-selected' : ''}`}
+                      style={{ '--tile-i': i } as React.CSSProperties}
+                      onClick={() => {
+                        setSelectedShowcase(tile.kind);
+                        soundEngine.playSelect();
+                      }}
+                      aria-pressed={isSelected}
+                      aria-label={`${tile.en} (${tile.zh})`}
+                      title={`${tile.zh} · ${tile.en}`}
+                    >
+                      <MahjongTile kind={tile.kind} size="md" selected={isSelected} />
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mj-hero-tray__footer">
+                <div className="mj-hero-tray__caption">
+                  <span className="mj-hero-tray__zh">{activeTileInfo.zh}</span>
+                  <span>{activeTileInfo.en}</span>
+                  <span className="mj-hero-tray__hint">· Click tiles to clack</span>
                 </div>
-              ))}
+
+                <div className="mj-hero-swatches" role="radiogroup" aria-label="Preview table felt">
+                  {FELT_LIST.map((felt) => {
+                    const active = prefs.feltColor === felt.id;
+                    return (
+                      <button
+                        key={felt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={`mj-hero-swatch ${active ? 'is-active' : ''}`}
+                        onClick={() => {
+                          updatePrefs({ feltColor: felt.id });
+                          soundEngine.playSelect();
+                        }}
+                        title={`Table felt: ${felt.label}`}
+                        aria-label={`Table felt: ${felt.label}`}
+                      >
+                        <span style={{ background: felt.swatch }} />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Around the Table — Social Parlor Feature Plaques */}
+          <div className="mj-parlor-section" aria-label="Table hangout features">
+            <div className="mj-parlor-section__head">
+              <span className="mj-parlor-rule" aria-hidden="true" />
+              <span className="mj-parlor-eyebrow">Around the Table</span>
+              <span className="mj-parlor-rule" aria-hidden="true" />
+            </div>
+
+            <div className="mj-parlor-grid">
+              {PARLOR_FEATURES.map((feat) => {
+                const Icon = feat.icon;
+                return (
+                  <article key={feat.title} className="mj-parlor-plaque">
+                    <div className="mj-parlor-plaque__top">
+                      <span className="mj-parlor-plaque__icon" aria-hidden="true">
+                        <Icon size={15} />
+                      </span>
+                      <div className="mj-parlor-plaque__titles">
+                        <h3>{feat.title}</h3>
+                        <span className="mj-parlor-plaque__zh" aria-hidden="true">
+                          {feat.zh}
+                        </span>
+                      </div>
+                    </div>
+                    <p>{feat.body}</p>
+                  </article>
+                );
+              })}
             </div>
           </div>
 
           <div className="mj-hero__footnote">
             <span>Server-dealt 136-tile wall</span>
             <span aria-hidden="true">·</span>
-            <span>Private hands per browser</span>
+            <span>Live 叫糊 Tenpai wait helper</span>
+            <span aria-hidden="true">·</span>
+            <span>Table chat &amp; quick reactions</span>
             <span aria-hidden="true">·</span>
             <button type="button" className="mj-text-link" onClick={onOpenSettings}>
               Customize 3D tiles &amp; sound

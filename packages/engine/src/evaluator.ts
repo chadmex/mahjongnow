@@ -145,6 +145,27 @@ export function isStandardWinningHand(
   return findStandardDecompositions(concealedKinds, exposedMeldCount).length > 0;
 }
 
+/**
+ * Computes all tile kinds that would complete a 4-meld + 1-pair win for a 13-tile-equivalent hand (Tenpai / 叫糊).
+ * Operates strictly on a player's own concealed tiles and melds.
+ */
+export function getWaitingTiles(
+  concealed: readonly TileInstance[],
+  exposedMeldCount: number,
+): TileKind[] {
+  const expectedCount = (4 - exposedMeldCount) * 3 + 1;
+  if (concealed.length !== expectedCount) return [];
+
+  const baseKinds = concealed.map((t) => t.kind);
+  const waits: TileKind[] = [];
+  for (const candidate of ALL_TILE_KINDS) {
+    if (isStandardWinningHand([...baseKinds, candidate], exposedMeldCount)) {
+      waits.push(candidate);
+    }
+  }
+  return waits;
+}
+
 export function getBasePointsForFan(cappedFan: number): number {
   if (cappedFan <= 0) return 8;
   if (cappedFan === 1) return 16;

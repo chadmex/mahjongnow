@@ -205,4 +205,86 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
     expect(reloadRes.statusCode).toBe(200);
     expect(reloadRes.json<ClientRoomState>().viewerSeat).toBe(0);
   });
+
+  it('validates and syncs shared table music (SoundCloud / YouTube / Ambient) and voice presence', async () => {
+    const built = await buildServer({ roomManagerOptions: { botDelayMs: 5000 } });
+    app = built.app;
+
+    const host = built.sessions.create('DJHost');
+    const guest = built.sessions.create('VoiceFriend');
+    const created = built.rooms.createRoom(host, 'private');
+    built.rooms.joinRoom(created.roomCode, guest);
+
+    // Rejects untrusted / non-HTTPS URLs
+    const badMusic = built.rooms.setRoomMusic(created.roomCode, host, {
+      url: 'javascript:alert(1)',
+    });
+    expect(badMusic.ok).toBe(false);
+
+    // Accepts valid SoundCloud URL and syncs across room
+    const scMusic = built.rooms.setRoomMusic(created.roomCode, host, {
+      url: 'https://soundcloud.com/lofi-girl/late-night-mahjong',
+    });
+    expect(scMusic.ok).toBe(true);
+    expect(scMusic.state?.music.source).toBe('soundcloud');
+    expect(scMusic.state?.music.isPlaying).toBe(true);
+
+    const guestView = built.rooms.getRoomState(created.roomCode, guest)!;
+    expect(guestView.music.url).toBe('https://soundcloud.com/lofi-girl/late-night-mahjong');
+    expect(guestView.music.updatedBy).toBe('DJHost');
+
+    // Pause syncs cleanly
+    const paused = built.rooms.controlRoomMusic(created.roomCode, host, 'pause', 42);
+    expect(paused.ok).toBe(true);
+    expect(paused.state?.music.isPlaying).toBe(false);
+    expect(paused.state?.music.positionSec).toBe(42);
+
+    // Accepts Spotify track, Spotify Jam, and Live Tab DJ stream
+    const spTrack = built.rooms.setRoomMusic(created.roomCode, host, {
+      url: 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT?si=abc',
+    });
+    expect(spTrack.ok).toBe(true);
+    expect(spTrack.state?.music.source).toBe('spotify');
+
+    const spJam = built.rooms.setRoomMusic(created.roomCode, host, {
+      url: 'https://spotify.link/abc123jam',
+    });
+    expect(spJam.ok).toBe(true);
+    expect(spJam.state?.music.source).toBe('spotify_jam');
+
+    const tabStream = built.rooms.setRoomMusic(created.roomCode, host, {
+      source: 'tab_stream',
+    });
+    expect(tabStream.ok).toBe(true);
+    expect(tabStream.state?.music.source).toBe('tab_stream');
+    expect(tabStream.state?.music.djGuestId).toBe(host.guestId);
+
+    // Watch Together (YouTube + Live Screen Share) & Table Chat
+    const ytWatch = built.rooms.setRoomWatch(created.roomCode, host, {
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    });
+    expect(ytWatch.ok).toBe(true);
+    expect(ytWatch.state?.watch.source).toBe('youtube');
+
+    const screenWatch = built.rooms.setRoomWatch(created.roomCode, host, {
+      source: 'screen_share',
+      title: 'Match Stream',
+    });
+    expect(screenWatch.ok).toBe(true);
+    expect(screenWatch.state?.watch.source).toBe('screen_share');
+    expect(screenWatch.state?.watch.hostGuestId).toBe(host.guestId);
+
+    built.rooms.addChatMessage(created.roomCode, host, 'Good luck everyone!');
+    expect(built.rooms.getRoomState(created.roomCode, guest)!.chatMessages).toHaveLength(1);
+
+    // Voice presence join / mute / leave
+    built.rooms.joinVoice(created.roomCode, host, false);
+    built.rooms.joinVoice(created.roomCode, guest, true);
+    const voiceView = built.rooms.getRoomState(created.roomCode, host)!;
+    expect(voiceView.voiceParticipants).toHaveLength(2);
+    expect(voiceView.voiceParticipants.find((v) => v.guestId === guest.guestId)?.muted).toBe(true);
+
+    built.rooms.leaveVoice(created.roomCode, guest);
+    expect(built.rooms.getRoomState(created.roomCode, host)!.voiceParticipants).toHaveLength(1);
+  });
 });

@@ -1,8 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ClientRoomState, PlayerAction } from '@mahjongnow/engine';
+import type { AmbientPresetId, ClientRoomState, PlayerAction } from '@mahjongnow/engine';
 import { ApiError, buildWsUrl, fetchRoom, submitRoomActionHttp } from './api';
 
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'error';
+
+export interface IncomingVoiceSignal {
+  fromGuestId: string;
+  fromName: string;
+  signal: {
+    kind: 'offer' | 'answer' | 'ice';
+    sdp?: RTCSessionDescriptionInit;
+    candidate?: RTCIceCandidateInit;
+  };
+}
+
+export interface IncomingMusicSignal {
+  fromGuestId: string;
+  fromName: string;
+  signal: {
+    kind: 'request_stream' | 'offer' | 'answer' | 'ice';
+    sdp?: RTCSessionDescriptionInit;
+    candidate?: RTCIceCandidateInit;
+  };
+}
+
+export interface IncomingTableReaction {
+  id: number;
+  guestId: string;
+  seat: number | null;
+  name: string;
+  emoji: string;
+  label: string;
+}
+
+export interface RoomMediaHandlers {
+  onVoiceSignal?: (msg: IncomingVoiceSignal) => void;
+  onVoicePeerLeft?: (guestId: string) => void;
+  onMusicSignal?: (msg: IncomingMusicSignal) => void;
+  onWatchSignal?: (msg: IncomingMusicSignal) => void;
+  onTableReaction?: (reaction: IncomingTableReaction) => void;
+}
 
 function makeActionId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -16,10 +53,13 @@ export function useRoomConnection(roomCode: string | null) {
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
   const [loadError, setLoadError] = useState<{ message: string; reason?: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [musicError, setMusicError] = useState<string | null>(null);
+  const [watchError, setWatchError] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const versionRef = useRef<number | undefined>(undefined);
+  const mediaHandlersRef = useRef<RoomMediaHandlers>({});
 
   useEffect(() => {
     versionRef.current = roomState?.hand?.version;
@@ -75,6 +115,15 @@ export function useRoomConnection(roomCode: string | null) {
             state?: ClientRoomState | null;
             error?: string;
             reason?: string;
+            fromGuestId?: string;
+            fromName?: string;
+            guestId?: string;
+            seat?: number | null;
+            name?: string;
+            emoji?: string;
+            label?: string;
+            id?: number;
+            signal?: IncomingVoiceSignal['signal'];
           };
 
           if (msg.type === 'room_state' && msg.state) {
@@ -84,6 +133,39 @@ export function useRoomConnection(roomCode: string | null) {
           } else if (msg.type === 'action_error') {
             if (msg.state) setRoomState(msg.state);
             if (msg.error) setActionError(msg.error);
+          } else if (msg.type === 'music_error' && msg.error) {
+            setMusicError(msg.error);
+          } else if (msg.type === 'watch_error' && msg.error) {
+            setWatchError(msg.error);
+          } else if (msg.type === 'voice_signal' && msg.fromGuestId && msg.signal) {
+            mediaHandlersRef.current.onVoiceSignal?.({
+              fromGuestId: msg.fromGuestId,
+              fromName: msg.fromName ?? 'Guest',
+              signal: msg.signal,
+            });
+          } else if (msg.type === 'voice_peer_left' && msg.guestId) {
+            mediaHandlersRef.current.onVoicePeerLeft?.(msg.guestId);
+          } else if (msg.type === 'music_signal' && msg.fromGuestId && msg.signal) {
+            mediaHandlersRef.current.onMusicSignal?.({
+              fromGuestId: msg.fromGuestId,
+              fromName: msg.fromName ?? 'Guest',
+              signal: msg.signal as IncomingMusicSignal['signal'],
+            });
+          } else if (msg.type === 'watch_signal' && msg.fromGuestId && msg.signal) {
+            mediaHandlersRef.current.onWatchSignal?.({
+              fromGuestId: msg.fromGuestId,
+              fromName: msg.fromName ?? 'Guest',
+              signal: msg.signal as IncomingMusicSignal['signal'],
+            });
+          } else if (msg.type === 'table_reaction' && msg.guestId) {
+            mediaHandlersRef.current.onTableReaction?.({
+              id: msg.id ?? Date.now(),
+              guestId: msg.guestId,
+              seat: msg.seat ?? null,
+              name: msg.name ?? 'Guest',
+              emoji: msg.emoji ?? '',
+              label: msg.label ?? '',
+            });
           } else if (msg.type === 'error' && msg.reason === 'not_found') {
             setLoadError({ message: msg.error ?? 'Table not found.', reason: 'not_found' });
             setConnectionState('error');
@@ -104,7 +186,6 @@ export function useRoomConnection(roomCode: string | null) {
         attempt += 1;
         const delay = Math.min(3500, 400 * Math.pow(1.6, attempt));
         retryTimerRef.current = setTimeout(() => {
-          // Also fetch fresh room snapshot on reconnect to ensure session cookie exists
           void fetchRoom(roomCode)
             .then((fresh) => {
               if (!cancelled) {
@@ -126,7 +207,6 @@ export function useRoomConnection(roomCode: string | null) {
     setConnectionState('connecting');
     setLoadError(null);
 
-    // Fetch initial snapshot over HTTP first so server guarantees HttpOnly guest cookie is set before WS upgrade
     void fetchRoom(roomCode)
       .then((initial) => {
         if (cancelled) return;
@@ -149,6 +229,15 @@ export function useRoomConnection(roomCode: string | null) {
     };
   }, [roomCode]);
 
+  const sendRaw = useCallback((payload: Record<string, unknown>): boolean => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+      return true;
+    }
+    return false;
+  }, []);
+
   const sendAction = useCallback(
     async (action: PlayerAction) => {
       if (!roomCode) return;
@@ -156,20 +245,10 @@ export function useRoomConnection(roomCode: string | null) {
       const expectedVersion = versionRef.current;
       setActionError(null);
 
-      const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(
-          JSON.stringify({
-            type: 'action',
-            action,
-            actionId,
-            expectedVersion,
-          }),
-        );
+      if (sendRaw({ type: 'action', action, actionId, expectedVersion })) {
         return;
       }
 
-      // Fallback over HTTP if WS is momentarily reconnecting
       try {
         const updated = await submitRoomActionHttp(roomCode, action, actionId, expectedVersion);
         setRoomState(updated);
@@ -182,10 +261,98 @@ export function useRoomConnection(roomCode: string | null) {
         }
       }
     },
-    [roomCode],
+    [roomCode, sendRaw],
   );
 
+  const sendMusicSet = useCallback(
+    (input: { url?: string; presetId?: AmbientPresetId; title?: string; source?: 'tab_stream' }) => {
+      setMusicError(null);
+      sendRaw({ type: 'music_set', ...input });
+    },
+    [sendRaw],
+  );
+
+  const sendMusicControl = useCallback(
+    (command: 'play' | 'pause' | 'seek' | 'stop', positionSec?: number) => {
+      setMusicError(null);
+      sendRaw({ type: 'music_control', command, positionSec });
+    },
+    [sendRaw],
+  );
+
+  const sendMusicStreamRequest = useCallback(
+    () => sendRaw({ type: 'music_stream_request' }),
+    [sendRaw],
+  );
+
+  const sendMusicSignal = useCallback(
+    (toGuestId: string, signal: IncomingMusicSignal['signal']) =>
+      sendRaw({ type: 'music_signal', toGuestId, signal }),
+    [sendRaw],
+  );
+
+  const sendWatchSet = useCallback(
+    (input: { url?: string; source?: 'screen_share'; title?: string }) => {
+      setWatchError(null);
+      sendRaw({ type: 'watch_set', ...input });
+    },
+    [sendRaw],
+  );
+
+  const sendWatchControl = useCallback(
+    (command: 'play' | 'pause' | 'seek' | 'stop', positionSec?: number) => {
+      setWatchError(null);
+      sendRaw({ type: 'watch_control', command, positionSec });
+    },
+    [sendRaw],
+  );
+
+  const sendWatchStreamRequest = useCallback(
+    () => sendRaw({ type: 'watch_stream_request' }),
+    [sendRaw],
+  );
+
+  const sendWatchSignal = useCallback(
+    (toGuestId: string, signal: IncomingMusicSignal['signal']) =>
+      sendRaw({ type: 'watch_signal', toGuestId, signal }),
+    [sendRaw],
+  );
+
+  const sendChatMessage = useCallback(
+    (text: string) => sendRaw({ type: 'chat_send', text }),
+    [sendRaw],
+  );
+
+  const sendReaction = useCallback(
+    (emoji: string, label: string) => sendRaw({ type: 'react_send', emoji, label }),
+    [sendRaw],
+  );
+
+  const sendVoiceJoin = useCallback(
+    (muted: boolean) => sendRaw({ type: 'voice_join', muted }),
+    [sendRaw],
+  );
+
+  const sendVoiceLeave = useCallback(() => sendRaw({ type: 'voice_leave' }), [sendRaw]);
+
+  const sendVoiceMute = useCallback(
+    (muted: boolean) => sendRaw({ type: 'voice_mute', muted }),
+    [sendRaw],
+  );
+
+  const sendVoiceSignal = useCallback(
+    (toGuestId: string, signal: IncomingVoiceSignal['signal']) =>
+      sendRaw({ type: 'voice_signal', toGuestId, signal }),
+    [sendRaw],
+  );
+
+  const setMediaHandlers = useCallback((handlers: Partial<RoomMediaHandlers>) => {
+    mediaHandlersRef.current = { ...mediaHandlersRef.current, ...handlers };
+  }, []);
+
   const clearActionError = useCallback(() => setActionError(null), []);
+  const clearMusicError = useCallback(() => setMusicError(null), []);
+  const clearWatchError = useCallback(() => setWatchError(null), []);
 
   return {
     roomState,
@@ -194,6 +361,25 @@ export function useRoomConnection(roomCode: string | null) {
     loadError,
     actionError,
     clearActionError,
+    musicError,
+    clearMusicError,
+    watchError,
+    clearWatchError,
     sendAction,
+    sendMusicSet,
+    sendMusicControl,
+    sendMusicStreamRequest,
+    sendMusicSignal,
+    sendWatchSet,
+    sendWatchControl,
+    sendWatchStreamRequest,
+    sendWatchSignal,
+    sendChatMessage,
+    sendReaction,
+    sendVoiceJoin,
+    sendVoiceLeave,
+    sendVoiceMute,
+    sendVoiceSignal,
+    setMediaHandlers,
   };
 }

@@ -11,12 +11,19 @@ import {
   updateSessionName,
 } from './lib/api';
 import { useRoomConnection } from './lib/useRoomSocket';
+import type { IncomingTableReaction } from './lib/useRoomSocket';
+import { useVoiceChat } from './lib/useVoiceChat';
+import { useTabMusicStream } from './lib/useTabMusicStream';
+import { useWatchTogether } from './lib/useWatchTogether';
 import { ThemeProvider } from './theme/ThemeContext';
 import { LandingView } from './components/LandingView';
 import { LobbyView } from './components/LobbyView';
 import { GameTable } from './components/GameTable';
 import { LearnModal } from './components/LearnModal';
 import { TableSettingsModal } from './components/TableSettingsModal';
+import { TableMusicPanel } from './components/TableMusicPanel';
+import { TableVoicePanel } from './components/TableVoicePanel';
+import { TableWatchPanel } from './components/TableWatchPanel';
 
 function parseRoomCodeFromPath(pathname: string): string | null {
   const match = /^\/room\/([A-Za-z0-9_-]{3,16})\/?$/.exec(pathname);
@@ -35,6 +42,7 @@ function MahjongNowApp() {
   const [roomActionBusy, setRoomActionBusy] = useState(false);
   const [roomActionErr, setRoomActionErr] = useState<string | null>(null);
   const [loadingNext, setLoadingNext] = useState(false);
+  const [seatReactions, setSeatReactions] = useState<Record<string, IncomingTableReaction>>({});
 
   const {
     roomState,
@@ -43,8 +51,77 @@ function MahjongNowApp() {
     loadError,
     actionError,
     clearActionError,
+    musicError,
+    clearMusicError,
+    watchError,
+    clearWatchError,
     sendAction,
+    sendMusicSet,
+    sendMusicControl,
+    sendMusicStreamRequest,
+    sendMusicSignal,
+    sendWatchSet,
+    sendWatchControl,
+    sendWatchStreamRequest,
+    sendWatchSignal,
+    sendChatMessage,
+    sendReaction,
+    sendVoiceJoin,
+    sendVoiceLeave,
+    sendVoiceMute,
+    sendVoiceSignal,
+    setMediaHandlers,
   } = useRoomConnection(roomCode);
+
+  const voice = useVoiceChat({
+    roomCode,
+    localGuestId: roomState?.viewerGuestId ?? null,
+    voiceParticipants: roomState?.voiceParticipants ?? [],
+    sendVoiceJoin,
+    sendVoiceLeave,
+    sendVoiceMute,
+    sendVoiceSignal,
+    setMediaHandlers,
+  });
+
+  const tabDj = useTabMusicStream({
+    roomCode,
+    localGuestId: roomState?.viewerGuestId ?? null,
+    music: roomState?.music ?? null,
+    sendMusicSet,
+    sendMusicControl,
+    sendMusicStreamRequest,
+    sendMusicSignal,
+    setMediaHandlers,
+  });
+
+  const screenShare = useWatchTogether({
+    roomCode,
+    localGuestId: roomState?.viewerGuestId ?? null,
+    watch: roomState?.watch ?? null,
+    sendWatchSet,
+    sendWatchControl,
+    sendWatchStreamRequest,
+    sendWatchSignal,
+    setMediaHandlers,
+  });
+
+  // Ephemeral floating banter reaction bubbles above seats
+  useEffect(() => {
+    setMediaHandlers({
+      onTableReaction: (reaction) => {
+        setSeatReactions((prev) => ({ ...prev, [reaction.guestId]: reaction }));
+        window.setTimeout(() => {
+          setSeatReactions((prev) => {
+            if (prev[reaction.guestId]?.id !== reaction.id) return prev;
+            const copy = { ...prev };
+            delete copy[reaction.guestId];
+            return copy;
+          });
+        }, 3200);
+      },
+    });
+  }, [setMediaHandlers]);
 
   // Sync browser back/forward navigation
   useEffect(() => {
@@ -174,6 +251,42 @@ function MahjongNowApp() {
     }
   }, [roomCode, setRoomState]);
 
+  const roomMediaControls = roomState ? (
+    <>
+      <TableWatchPanel
+        watch={roomState.watch}
+        watchError={watchError}
+        onClearWatchError={clearWatchError}
+        onSetWatch={sendWatchSet}
+        onControlWatch={sendWatchControl}
+        screenShare={screenShare}
+      />
+      <TableMusicPanel
+        music={roomState.music}
+        musicError={musicError}
+        onClearMusicError={clearMusicError}
+        onSetMusic={sendMusicSet}
+        onControlMusic={sendMusicControl}
+        tabDj={tabDj}
+      />
+      <TableVoicePanel
+        localGuestId={roomState.viewerGuestId}
+        voiceParticipants={roomState.voiceParticipants}
+        inVoice={voice.inVoice}
+        isMuted={voice.isMuted}
+        joining={voice.joining}
+        voiceError={voice.voiceError}
+        speakingGuestIds={voice.speakingGuestIds}
+        mutedPeerIds={voice.mutedPeerIds}
+        onJoinVoice={() => void voice.joinVoice()}
+        onLeaveVoice={voice.leaveVoice}
+        onToggleMute={voice.toggleMute}
+        onTogglePeerLocalMute={voice.togglePeerLocalMute}
+        onClearVoiceError={voice.clearVoiceError}
+      />
+    </>
+  ) : null;
+
   return (
     <div className="mj-app-root">
       {!roomCode ? (
@@ -182,6 +295,7 @@ function MahjongNowApp() {
           onUpdateGuestName={handleUpdateGuestName}
           onPlaySolo={handlePlaySolo}
           onCreatePrivate={handleCreatePrivate}
+          onJoinRoomCode={navigateToRoom}
           onOpenLearn={() => setLearnOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           busyMode={busyMode}
@@ -215,6 +329,7 @@ function MahjongNowApp() {
           onGoHome={navigateHome}
           onOpenLearn={() => setLearnOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
+          mediaControls={roomMediaControls}
           actionBusy={roomActionBusy}
           error={roomActionErr}
         />
@@ -232,6 +347,12 @@ function MahjongNowApp() {
           onGoHome={navigateHome}
           onOpenLearn={() => setLearnOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
+          mediaControls={roomMediaControls}
+          speakingGuestIds={voice.speakingGuestIds}
+          seatReactions={seatReactions}
+          onSendChat={sendChatMessage}
+          onSendReaction={sendReaction}
+          onToggleVoiceMute={voice.inVoice ? voice.toggleMute : undefined}
           loadingNext={loadingNext}
         />
       )}

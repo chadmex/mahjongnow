@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Bot } from 'lucide-react';
+import { Bot, Mic, MicOff } from 'lucide-react';
 import { SEAT_WINDS, WIND_LABELS } from '@mahjongnow/engine';
 import type { ClientRoomState, Meld, SeatIndex, TileInstance, TileKind } from '@mahjongnow/engine';
 import { useTheme } from '../../theme/ThemeContext';
 import { DEPTH_LEVEL_VARS, FELT_PRESETS, TILE_BACK_PRESETS } from '../../theme/themes';
 import { soundEngine } from '../../lib/sound';
+import type { IncomingTableReaction } from '../../lib/useRoomSocket';
 import {
   createDieFaceTexture,
   createFeltTexture,
@@ -28,6 +29,8 @@ interface MahjongTable3DProps {
   room: ClientRoomState;
   selectedTileId: number | null;
   canDiscard: boolean;
+  speakingGuestIds?: Set<string>;
+  seatReactions?: Record<string, IncomingTableReaction>;
   onSelectTile: (tileId: number | null) => void;
   onDiscardTile: (tileId: number) => void;
   onFallbackToClub?: () => void;
@@ -297,6 +300,8 @@ export function MahjongTable3D({
   room,
   selectedTileId,
   canDiscard,
+  speakingGuestIds,
+  seatReactions,
   onSelectTile,
   onDiscardTile,
   onFallbackToClub,
@@ -1303,6 +1308,11 @@ export function MahjongTable3D({
     const isActive = hand.phase === 'discard' && hand.activeSeat === seatIdx;
     const isDealer = hand.dealerSeat === seatIdx;
     const isMe = seatIdx === room.viewerSeat;
+    const voicePeer = p.guestId
+      ? room.voiceParticipants.find((v) => v.guestId === p.guestId)
+      : undefined;
+    const isSpeaking = Boolean(p.guestId && speakingGuestIds?.has(p.guestId));
+    const reaction = p.guestId ? seatReactions?.[p.guestId] : undefined;
 
     return (
       <div
@@ -1310,12 +1320,19 @@ export function MahjongTable3D({
           'mj-3d-badge',
           `mj-3d-badge--${side}`,
           isActive ? 'is-active' : '',
+          isSpeaking ? 'is-speaking' : '',
           isMe ? 'is-viewer' : '',
         ]
           .filter(Boolean)
           .join(' ')}
         data-seat={seatIdx}
       >
+        {reaction && (
+          <div key={reaction.id} className="mj-reaction-bubble" aria-live="polite">
+            <span>{reaction.emoji}</span>
+            {reaction.label && <strong>{reaction.label}</strong>}
+          </div>
+        )}
         <span className={`mj-wind-medallion ${isActive ? 'is-lit' : ''}`}>{wind.zh}</span>
         <div className="mj-3d-badge__info">
           <div className="mj-3d-badge__top">
@@ -1324,6 +1341,14 @@ export function MahjongTable3D({
             {p.kind === 'bot' && (
               <span className="mj-pill-bot">
                 <Bot size={10} /> BOT
+              </span>
+            )}
+            {voicePeer && (
+              <span
+                className={`mj-seat-voice-tag ${isSpeaking ? 'is-speaking' : ''} ${voicePeer.muted ? 'is-muted' : ''}`}
+                title={voicePeer.muted ? 'In voice (muted)' : 'In voice'}
+              >
+                {voicePeer.muted ? <MicOff size={10} /> : <Mic size={10} />}
               </span>
             )}
             {isDealer && <span className="mj-dealer-badge">莊</span>}

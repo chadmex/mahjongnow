@@ -10,13 +10,19 @@ import {
   projectClientHandState,
 } from '@mahjongnow/engine';
 import type {
+  AmbientPresetId,
+  ChatMessage,
   ClientRoomState,
   HandState,
+  MusicSource,
   PlayerAction,
   RoomMode,
+  RoomMusicState,
   RoomStatus,
+  RoomWatchState,
   SeatIndex,
   SeatParticipant,
+  VoiceParticipant,
   WindCode,
 } from '@mahjongnow/engine';
 import type { GuestSession } from './sessions.js';
@@ -34,6 +40,163 @@ interface SeatSlot {
   score: number;
 }
 
+const AMBIENT_TITLES: Record<AmbientPresetId, string> = {
+  'hk-lofi': 'Late Night Hong Kong Lo-Fi',
+  'teahouse-rain': 'Rainy Tea House Guqin',
+  'midnight-jazz': 'Midnight Parlor Jazz',
+};
+
+const SOUNDCLOUD_HOSTS = new Set([
+  'soundcloud.com',
+  'www.soundcloud.com',
+  'm.soundcloud.com',
+  'on.soundcloud.com',
+]);
+
+const YOUTUBE_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtu.be',
+]);
+
+const SPOTIFY_HOSTS = new Set(['open.spotify.com', 'play.spotify.com', 'spotify.link']);
+
+const DEFAULT_SOUNDCLOUD_URL =
+  'https://soundcloud.com/user-659932746/lbi-jumping-machine-tiao-lou?in=mhh-476601951/sets/top-chinese-songs-2026-best';
+const DEFAULT_SOUNDCLOUD_TITLE = 'LBI — 跳樓機 Jumping Machine (Top Chinese 2026)';
+
+function createEmptyMusicState(): RoomMusicState {
+  return {
+    source: 'none',
+    url: '',
+    title: '',
+    isPlaying: false,
+    positionSec: 0,
+    startedAt: 0,
+    updatedBy: '',
+    version: 1,
+  };
+}
+
+function createDefaultRoomMusicState(now: number): RoomMusicState {
+  return {
+    source: 'soundcloud',
+    url: DEFAULT_SOUNDCLOUD_URL,
+    title: DEFAULT_SOUNDCLOUD_TITLE,
+    isPlaying: true,
+    positionSec: 0,
+    startedAt: now,
+    updatedBy: 'Table Playlist',
+    version: 1,
+  };
+}
+
+function createEmptyWatchState(): RoomWatchState {
+  return {
+    source: 'none',
+    url: '',
+    title: '',
+    isPlaying: false,
+    positionSec: 0,
+    startedAt: 0,
+    updatedBy: '',
+    version: 1,
+  };
+}
+
+function parseWatchYouTubeUrl(rawUrl: string): { url: string; fallbackTitle: string } | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  if (!YOUTUBE_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+  return {
+    url: parsed.toString(),
+    fallbackTitle: 'YouTube Watch Party',
+  };
+}
+
+function parseMusicUrl(rawUrl: string): { source: MusicSource; url: string; fallbackTitle: string } | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  const host = parsed.hostname.toLowerCase();
+
+  if (SPOTIFY_HOSTS.has(host)) {
+    const path = parsed.pathname.toLowerCase();
+    if (host === 'spotify.link' || path.startsWith('/jam') || path.includes('/jam/')) {
+      return {
+        source: 'spotify_jam',
+        url: parsed.toString(),
+        fallbackTitle: 'Spotify Jam Session',
+      };
+    }
+    const kindMatch = /^\/(?:intl-[a-z-]+\/)?(track|playlist|album|episode)\/([a-zA-Z0-9]+)/.exec(
+      parsed.pathname,
+    );
+    if (kindMatch) {
+      const kind = kindMatch[1]!;
+      const label = kind.charAt(0).toUpperCase() + kind.slice(1);
+      return {
+        source: 'spotify',
+        url: `https://open.spotify.com/${kind}/${kindMatch[2]!}`,
+        fallbackTitle: `Spotify ${label}`,
+      };
+    }
+    return {
+      source: 'spotify_jam',
+      url: parsed.toString(),
+      fallbackTitle: 'Spotify Link',
+    };
+  }
+
+  if (SOUNDCLOUD_HOSTS.has(host)) {
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    const titlePart = parts
+      .slice(0, 2)
+      .map((seg) =>
+        decodeURIComponent(seg)
+          .replace(/[-_]+/g, ' ')
+          .replace(/\b\w/g, (c) => c.toUpperCase()),
+      )
+      .join(' — ');
+    return {
+      source: 'soundcloud',
+      url: parsed.toString(),
+      fallbackTitle: titlePart || 'SoundCloud Track',
+    };
+  }
+
+  if (YOUTUBE_HOSTS.has(host)) {
+    return {
+      source: 'youtube',
+      url: parsed.toString(),
+      fallbackTitle: 'YouTube Audio',
+    };
+  }
+
+  return null;
+}
+
+interface VoicePeerSlot {
+  guestId: string;
+  name: string;
+  muted: boolean;
+}
+
 interface RoomRecord {
   code: string;
   mode: RoomMode;
@@ -43,6 +206,11 @@ interface RoomRecord {
   hand: HandState | null;
   handCount: number;
   prevalentWindIndex: number;
+  music: RoomMusicState;
+  watch: RoomWatchState;
+  voicePeers: Map<string, VoicePeerSlot>;
+  chatMessages: ChatMessage[];
+  nextChatId: number;
   /** Applied action IDs to guarantee idempotent retries (no double discard or claim) */
   appliedActionIds: Set<string>;
   /** Connected websockets keyed by socket, storing viewer guestId */
@@ -161,6 +329,11 @@ export class RoomManager {
       hand: null,
       handCount: 0,
       prevalentWindIndex: 0,
+      music: createDefaultRoomMusicState(now),
+      watch: createEmptyWatchState(),
+      voicePeers: new Map(),
+      chatMessages: [],
+      nextChatId: 1,
       appliedActionIds: new Set<string>(),
       sockets: new Map(),
       botTimer: null,
@@ -202,6 +375,11 @@ export class RoomManager {
         slot.name = guest.name;
         changed = true;
       }
+    }
+    const voicePeer = room.voicePeers.get(guest.guestId);
+    if (voicePeer && voicePeer.name !== guest.name) {
+      voicePeer.name = guest.name;
+      changed = true;
     }
     return changed;
   }
@@ -527,8 +705,463 @@ export class RoomManager {
   detachSocket(code: string, ws: WebSocket): void {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return;
+    const guestId = room.sockets.get(ws);
     if (room.sockets.delete(ws)) {
+      // If this guest has no other sockets in the room, cleanly remove them from voice chat & tab DJ
+      if (guestId && !this.isGuestConnected(room, guestId)) {
+        if (room.voicePeers.delete(guestId)) {
+          this.broadcastJson(room, { type: 'voice_peer_left', guestId });
+        }
+        if (room.music.source === 'tab_stream' && room.music.djGuestId === guestId) {
+          room.music = {
+            ...createEmptyMusicState(),
+            version: room.music.version + 1,
+          };
+        }
+        if (room.watch.source === 'screen_share' && room.watch.hostGuestId === guestId) {
+          room.watch = {
+            ...createEmptyWatchState(),
+            version: room.watch.version + 1,
+          };
+        }
+      }
       this.broadcastRoom(room);
+    }
+  }
+
+  /** Set a shared Spotify, Spotify Jam, SoundCloud, YouTube, Live Tab Stream, or Ambient Radio track */
+  setRoomMusic(
+    code: string,
+    actor: GuestSession,
+    input: {
+      url?: string;
+      presetId?: AmbientPresetId;
+      title?: string;
+      source?: 'tab_stream';
+    },
+  ): { ok: boolean; error?: string; state?: ClientRoomState } {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return { ok: false, error: 'Table not found.' };
+
+    const now = Date.now();
+
+    if (input.source === 'tab_stream') {
+      room.music = {
+        source: 'tab_stream',
+        url: '',
+        title: input.title?.trim() || `${actor.name}’s Live Music Tab`,
+        djGuestId: actor.guestId,
+        isPlaying: true,
+        positionSec: 0,
+        startedAt: now,
+        updatedBy: actor.name,
+        version: room.music.version + 1,
+      };
+      room.updatedAt = now;
+      this.broadcastRoom(room);
+      return { ok: true, state: this.projectRoomForGuest(room, actor) };
+    }
+
+    if (input.presetId && input.presetId in AMBIENT_TITLES) {
+      room.music = {
+        source: 'ambient',
+        url: '',
+        presetId: input.presetId,
+        title: input.title?.trim() || AMBIENT_TITLES[input.presetId],
+        isPlaying: true,
+        positionSec: 0,
+        startedAt: now,
+        updatedBy: actor.name,
+        version: room.music.version + 1,
+      };
+      room.updatedAt = now;
+      this.broadcastRoom(room);
+      return { ok: true, state: this.projectRoomForGuest(room, actor) };
+    }
+
+    if (typeof input.url === 'string' && input.url.trim().length > 0) {
+      const parsed = parseMusicUrl(input.url);
+      if (!parsed) {
+        return {
+          ok: false,
+          error: 'Paste an https:// Spotify, Spotify Jam, SoundCloud, or YouTube link — or stream your music tab directly.',
+        };
+      }
+      room.music = {
+        source: parsed.source,
+        url: parsed.url,
+        title: input.title?.trim().slice(0, 64) || parsed.fallbackTitle,
+        isPlaying: true,
+        positionSec: 0,
+        startedAt: now,
+        updatedBy: actor.name,
+        version: room.music.version + 1,
+      };
+      room.updatedAt = now;
+      this.broadcastRoom(room);
+      return { ok: true, state: this.projectRoomForGuest(room, actor) };
+    }
+
+    return { ok: false, error: 'Provide a Spotify/SoundCloud/YouTube URL or choose a station.' };
+  }
+
+  /** Synchronized play / pause / seek / stop for the entire room */
+  controlRoomMusic(
+    code: string,
+    actor: GuestSession,
+    command: 'play' | 'pause' | 'seek' | 'stop',
+    positionSec?: number,
+  ): { ok: boolean; error?: string; state?: ClientRoomState } {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return { ok: false, error: 'Table not found.' };
+
+    const now = Date.now();
+    const cur = room.music;
+    const elapsedSec = cur.isPlaying ? Math.max(0, (now - cur.startedAt) / 1000) : 0;
+    const livePos = cur.positionSec + elapsedSec;
+
+    if (command === 'stop') {
+      room.music = {
+        ...createEmptyMusicState(),
+        updatedBy: actor.name,
+        version: cur.version + 1,
+      };
+    } else if (cur.source === 'none') {
+      return { ok: false, error: 'No track loaded yet.' };
+    } else if (command === 'pause') {
+      room.music = {
+        ...cur,
+        isPlaying: false,
+        positionSec: positionSec !== undefined && Number.isFinite(positionSec) ? Math.max(0, positionSec) : livePos,
+        startedAt: now,
+        updatedBy: actor.name,
+        version: cur.version + 1,
+      };
+    } else if (command === 'play') {
+      room.music = {
+        ...cur,
+        isPlaying: true,
+        positionSec: positionSec !== undefined && Number.isFinite(positionSec) ? Math.max(0, positionSec) : cur.positionSec,
+        startedAt: now,
+        updatedBy: actor.name,
+        version: cur.version + 1,
+      };
+    } else if (command === 'seek') {
+      const target = positionSec !== undefined && Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0;
+      room.music = {
+        ...cur,
+        positionSec: target,
+        startedAt: now,
+        updatedBy: actor.name,
+        version: cur.version + 1,
+      };
+    }
+
+    room.updatedAt = now;
+    this.broadcastRoom(room);
+    return { ok: true, state: this.projectRoomForGuest(room, actor) };
+  }
+
+  joinVoice(code: string, guest: GuestSession, muted = false): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return false;
+    room.voicePeers.set(guest.guestId, {
+      guestId: guest.guestId,
+      name: guest.name,
+      muted,
+    });
+    this.broadcastRoom(room);
+    return true;
+  }
+
+  leaveVoice(code: string, guest: GuestSession): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return false;
+    if (room.voicePeers.delete(guest.guestId)) {
+      this.broadcastJson(room, { type: 'voice_peer_left', guestId: guest.guestId });
+      this.broadcastRoom(room);
+    }
+    return true;
+  }
+
+  setVoiceMute(code: string, guest: GuestSession, muted: boolean): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return false;
+    const existing = room.voicePeers.get(guest.guestId);
+    if (!existing) return false;
+    existing.muted = muted;
+    this.broadcastRoom(room);
+    return true;
+  }
+
+  /** Relay WebRTC offer / answer / ICE candidate strictly to a peer in the same room */
+  relayVoiceSignal(
+    code: string,
+    fromGuest: GuestSession,
+    toGuestId: string,
+    signal: unknown,
+  ): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return false;
+    if (!room.voicePeers.has(fromGuest.guestId) || !room.voicePeers.has(toGuestId)) {
+      return false;
+    }
+    const payload = JSON.stringify({
+      type: 'voice_signal',
+      fromGuestId: fromGuest.guestId,
+      fromName: fromGuest.name,
+      signal,
+    });
+    let delivered = false;
+    for (const [ws, gid] of room.sockets.entries()) {
+      if (gid === toGuestId && ws.readyState === 1) {
+        try {
+          ws.send(payload);
+          delivered = true;
+        } catch {
+          // ignore broken pipe
+        }
+      }
+    }
+    return delivered;
+  }
+
+  /** Relay WebRTC offer / answer / ICE candidate for Live Tab DJ music streaming inside the same room */
+  relayMusicSignal(
+    code: string,
+    fromGuest: GuestSession,
+    toGuestId: string,
+    signal: unknown,
+  ): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return false;
+    const payload = JSON.stringify({
+      type: 'music_signal',
+      fromGuestId: fromGuest.guestId,
+      fromName: fromGuest.name,
+      signal,
+    });
+    let delivered = false;
+    for (const [ws, gid] of room.sockets.entries()) {
+      if (gid === toGuestId && ws.readyState === 1) {
+        try {
+          ws.send(payload);
+          delivered = true;
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return delivered;
+  }
+
+  /** Broadcast a listener request to the active Tab DJ so late-joiners immediately receive the stream */
+  requestMusicStream(code: string, listener: GuestSession): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || room.music.source !== 'tab_stream' || !room.music.djGuestId) return false;
+    if (room.music.djGuestId === listener.guestId) return false;
+    return this.relayMusicSignal(code, listener, room.music.djGuestId, { kind: 'request_stream' });
+  }
+
+  /** Set Watch Together YouTube video or Live Screen Share for the room */
+  setRoomWatch(
+    code: string,
+    actor: GuestSession,
+    input: { url?: string; source?: 'screen_share'; title?: string },
+  ): { ok: boolean; error?: string; state?: ClientRoomState } {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return { ok: false, error: 'Table not found.' };
+
+    const now = Date.now();
+    if (input.source === 'screen_share') {
+      room.watch = {
+        source: 'screen_share',
+        url: '',
+        title: input.title?.trim().slice(0, 64) || `${actor.name}’s Screen`,
+        hostGuestId: actor.guestId,
+        isPlaying: true,
+        positionSec: 0,
+        startedAt: now,
+        updatedBy: actor.name,
+        version: room.watch.version + 1,
+      };
+      room.updatedAt = now;
+      this.broadcastRoom(room);
+      return { ok: true, state: this.projectRoomForGuest(room, actor) };
+    }
+
+    if (typeof input.url === 'string' && input.url.trim().length > 0) {
+      const parsed = parseWatchYouTubeUrl(input.url);
+      if (!parsed) {
+        return {
+          ok: false,
+          error: 'Paste a valid https:// YouTube URL to watch together, or click Share Screen.',
+        };
+      }
+      room.watch = {
+        source: 'youtube',
+        url: parsed.url,
+        title: input.title?.trim().slice(0, 64) || parsed.fallbackTitle,
+        isPlaying: true,
+        positionSec: 0,
+        startedAt: now,
+        updatedBy: actor.name,
+        version: room.watch.version + 1,
+      };
+      room.updatedAt = now;
+      this.broadcastRoom(room);
+      return { ok: true, state: this.projectRoomForGuest(room, actor) };
+    }
+
+    return { ok: false, error: 'Provide a YouTube link or start a Screen Share.' };
+  }
+
+  /** Synced Play / Pause / Seek / Stop for Watch Together */
+  controlRoomWatch(
+    code: string,
+    actor: GuestSession,
+    command: 'play' | 'pause' | 'seek' | 'stop',
+    positionSec?: number,
+  ): { ok: boolean; error?: string; state?: ClientRoomState } {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return { ok: false, error: 'Table not found.' };
+
+    const now = Date.now();
+    const cur = room.watch;
+    const elapsedSec = cur.isPlaying ? Math.max(0, (now - cur.startedAt) / 1000) : 0;
+    const livePos = cur.positionSec + elapsedSec;
+
+    if (command === 'stop') {
+      room.watch = {
+        ...createEmptyWatchState(),
+        updatedBy: actor.name,
+        version: cur.version + 1,
+      };
+    } else if (cur.source === 'none') {
+      return { ok: false, error: 'Nothing is playing in Watch Together.' };
+    } else if (command === 'pause') {
+      room.watch = {
+        ...cur,
+        isPlaying: false,
+        positionSec: positionSec !== undefined && Number.isFinite(positionSec) ? Math.max(0, positionSec) : livePos,
+        startedAt: now,
+        updatedBy: actor.name,
+        version: cur.version + 1,
+      };
+    } else if (command === 'play') {
+      room.watch = {
+        ...cur,
+        isPlaying: true,
+        positionSec: positionSec !== undefined && Number.isFinite(positionSec) ? Math.max(0, positionSec) : cur.positionSec,
+        startedAt: now,
+        updatedBy: actor.name,
+        version: cur.version + 1,
+      };
+    } else if (command === 'seek') {
+      const target = positionSec !== undefined && Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0;
+      room.watch = {
+        ...cur,
+        positionSec: target,
+        startedAt: now,
+        updatedBy: actor.name,
+        version: cur.version + 1,
+      };
+    }
+
+    room.updatedAt = now;
+    this.broadcastRoom(room);
+    return { ok: true, state: this.projectRoomForGuest(room, actor) };
+  }
+
+  /** Relay WebRTC video/audio offer/answer/ICE for Watch Together Live Screen Share */
+  relayWatchSignal(
+    code: string,
+    fromGuest: GuestSession,
+    toGuestId: string,
+    signal: unknown,
+  ): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return false;
+    const payload = JSON.stringify({
+      type: 'watch_signal',
+      fromGuestId: fromGuest.guestId,
+      fromName: fromGuest.name,
+      signal,
+    });
+    let delivered = false;
+    for (const [ws, gid] of room.sockets.entries()) {
+      if (gid === toGuestId && ws.readyState === 1) {
+        try {
+          ws.send(payload);
+          delivered = true;
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return delivered;
+  }
+
+  requestWatchStream(code: string, viewer: GuestSession): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || room.watch.source !== 'screen_share' || !room.watch.hostGuestId) return false;
+    if (room.watch.hostGuestId === viewer.guestId) return false;
+    return this.relayWatchSignal(code, viewer, room.watch.hostGuestId, { kind: 'request_stream' });
+  }
+
+  /** Ephemeral Table Chat message */
+  addChatMessage(code: string, sender: GuestSession, rawText: string): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return false;
+    const text = rawText.trim().slice(0, 200);
+    if (!text) return false;
+
+    const msg: ChatMessage = {
+      id: room.nextChatId,
+      guestId: sender.guestId,
+      name: sender.name,
+      seat: this.findSeatForGuest(room, sender.guestId),
+      text,
+      timestamp: Date.now(),
+    };
+    room.nextChatId += 1;
+    room.chatMessages =
+      room.chatMessages.length >= 50
+        ? [...room.chatMessages.slice(room.chatMessages.length - 49), msg]
+        : [...room.chatMessages, msg];
+    room.updatedAt = Date.now();
+    this.broadcastRoom(room);
+    return true;
+  }
+
+  /** Ephemeral quick Mahjong reaction bubble above player seat */
+  broadcastReaction(code: string, sender: GuestSession, emoji: string, label: string): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return false;
+    const cleanEmoji = emoji.trim().slice(0, 8);
+    const cleanLabel = label.trim().slice(0, 24);
+    if (!cleanEmoji && !cleanLabel) return false;
+    this.broadcastJson(room, {
+      type: 'table_reaction',
+      id: Date.now() + Math.random(),
+      guestId: sender.guestId,
+      seat: this.findSeatForGuest(room, sender.guestId),
+      name: sender.name,
+      emoji: cleanEmoji,
+      label: cleanLabel,
+    });
+    return true;
+  }
+
+  private broadcastJson(room: RoomRecord, payload: Record<string, unknown>): void {
+    const serialized = JSON.stringify(payload);
+    for (const ws of room.sockets.keys()) {
+      if (ws.readyState !== 1) continue;
+      try {
+        ws.send(serialized);
+      } catch {
+        // ignore broken pipe
+      }
     }
   }
 
@@ -590,6 +1223,15 @@ export class RoomManager {
       }
     }
 
+    const voiceParticipants: VoiceParticipant[] = Array.from(room.voicePeers.values()).map(
+      (vp) => ({
+        guestId: vp.guestId,
+        name: vp.name,
+        seat: this.findSeatForGuest(room, vp.guestId),
+        muted: vp.muted,
+      }),
+    );
+
     return {
       roomCode: room.code,
       mode: room.mode,
@@ -602,6 +1244,10 @@ export class RoomManager {
       viewerGuestId: viewer.guestId,
       viewerName: viewer.name,
       hand: room.hand ? projectClientHandState(room.hand, viewerSeat) : null,
+      music: room.music,
+      watch: room.watch,
+      voiceParticipants,
+      chatMessages: room.chatMessages,
       invitePath: `/room/${room.code}`,
       canJoin,
       joinBlockedReason,

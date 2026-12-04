@@ -6,6 +6,9 @@ import {
   Check,
   Copy,
   History,
+  MessageSquare,
+  Mic,
+  MicOff,
   Send,
   SlidersHorizontal,
   Volume2,
@@ -18,6 +21,8 @@ import {
   SEAT_WINDS,
   WIND_LABELS,
   formatTileName,
+  formatTileShort,
+  getWaitingTiles,
 } from '@mahjongnow/engine';
 import type {
   ClientRoomState,
@@ -28,7 +33,7 @@ import type {
 } from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
 import { soundEngine } from '../lib/sound';
-import type { ConnectionState } from '../lib/useRoomSocket';
+import type { ConnectionState, IncomingTableReaction } from '../lib/useRoomSocket';
 import { MahjongTile } from './MahjongTile';
 import { PlayerRack } from './PlayerRack';
 import { ThemeSwitcher } from './ThemeSwitcher';
@@ -45,8 +50,23 @@ interface GameTableProps {
   onGoHome: () => void;
   onOpenLearn: () => void;
   onOpenSettings: () => void;
+  mediaControls?: React.ReactNode;
+  speakingGuestIds?: Set<string>;
+  seatReactions?: Record<string, IncomingTableReaction>;
+  onSendChat?: (text: string) => void;
+  onSendReaction?: (emoji: string, label: string) => void;
+  onToggleVoiceMute?: () => void;
   loadingNext: boolean;
 }
+
+const QUICK_REACTIONS = [
+  { emoji: '🔥', label: 'Hu!' },
+  { emoji: '🧧', label: 'Huat!' },
+  { emoji: '👏', label: 'Nice!' },
+  { emoji: '😅', label: 'Sweating' },
+  { emoji: '💀', label: 'Nooo' },
+  { emoji: '🍵', label: 'Tea' },
+] as const;
 
 interface CallBannerState {
   id: number;
@@ -95,6 +115,12 @@ export function GameTable({
   onGoHome,
   onOpenLearn,
   onOpenSettings,
+  mediaControls,
+  speakingGuestIds,
+  seatReactions,
+  onSendChat,
+  onSendReaction,
+  onToggleVoiceMute,
   loadingNext,
 }: GameTableProps) {
   const { theme, themeId, setThemeId, toggleTheme, prefs, updatePrefs } = useTheme();
@@ -102,12 +128,23 @@ export function GameTable({
 
   // Preserve selectedTileId cleanly across theme & 3D settings switches
   const [selectedTileId, setSelectedTileId] = useState<number | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<'chat' | 'log'>('chat');
+  const [chatInput, setChatInput] = useState('');
+  const [seenChatCount, setSeenChatCount] = useState(0);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [callBanner, setCallBanner] = useState<CallBannerState | null>(null);
 
   const lastHistoryIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (drawerOpen && drawerTab === 'chat') {
+      setSeenChatCount(room.chatMessages.length);
+    }
+  }, [drawerOpen, drawerTab, room.chatMessages.length]);
+
+  const unreadChat = Math.max(0, room.chatMessages.length - seenChatCount);
 
   // Relative seat order: viewer is always at Bottom; Right -> Top -> Left counter-clockwise
   const bottomSeat: SeatIndex = room.viewerSeat ?? 0;
@@ -204,6 +241,27 @@ export function GameTable({
     [myTiles, selectedTileId],
   );
 
+  // Tenpai / Ready-hand waiting tiles helper (purely from viewer's own tiles & melds)
+  const tenpaiWaits = useMemo(() => {
+    if (!myHandView || room.viewerSeat === null) return { mode: 'none' as const, kinds: [] as ReturnType<typeof getWaitingTiles> };
+    const meldsCount = myHandView.melds.length;
+    const expectedReadyCount = (4 - meldsCount) * 3 + 1;
+
+    if (myTiles.length === expectedReadyCount) {
+      const waits = getWaitingTiles(myTiles, meldsCount);
+      return waits.length > 0 ? { mode: 'ready' as const, kinds: waits } : { mode: 'none' as const, kinds: [] };
+    }
+
+    // If it's your 14-tile turn and you selected a tile, preview if discarding it puts you in Tenpai!
+    if (selectedTile && myTiles.length === expectedReadyCount + 1) {
+      const remaining = myTiles.filter((t) => t.id !== selectedTile.id);
+      const waits = getWaitingTiles(remaining, meldsCount);
+      return waits.length > 0 ? { mode: 'preview' as const, kinds: waits } : { mode: 'none' as const, kinds: [] };
+    }
+
+    return { mode: 'none' as const, kinds: [] };
+  }, [myHandView, myTiles, room.viewerSeat, selectedTile]);
+
   // Global keyboard shortcuts (Win, Kong, Pong, Chow, Pass, Theme toggle, Mute, Settings)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -219,6 +277,11 @@ export function GameTable({
       if (key === 'm') {
         e.preventDefault();
         updatePrefs({ soundEnabled: !prefs.soundEnabled });
+        return;
+      }
+      if (key === 'v' && onToggleVoiceMute) {
+        e.preventDefault();
+        onToggleVoiceMute();
         return;
       }
       if (key === ',') {
@@ -254,7 +317,15 @@ export function GameTable({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [categorizedLegal, onAction, onOpenSettings, prefs.soundEnabled, toggleTheme, updatePrefs]);
+  }, [
+    categorizedLegal,
+    onAction,
+    onOpenSettings,
+    onToggleVoiceMute,
+    prefs.soundEnabled,
+    toggleTheme,
+    updatePrefs,
+  ]);
 
   if (!hand) return null;
 
@@ -296,8 +367,20 @@ export function GameTable({
     const lastDiscId =
       hand.lastDiscard && hand.lastDiscard.seat === seatIdx ? hand.lastDiscard.tile.id : null;
 
+    const voicePeer = participant.guestId
+      ? room.voiceParticipants.find((v) => v.guestId === participant.guestId)
+      : undefined;
+    const isSpeaking = Boolean(participant.guestId && speakingGuestIds?.has(participant.guestId));
+    const reaction = participant.guestId ? seatReactions?.[participant.guestId] : undefined;
+
     const plateEl = (
-      <div className="mj-seat-plate">
+      <div className={`mj-seat-plate ${isSpeaking ? 'is-speaking' : ''}`}>
+        {reaction && (
+          <div key={reaction.id} className="mj-reaction-bubble" aria-live="polite">
+            <span>{reaction.emoji}</span>
+            {reaction.label && <strong>{reaction.label}</strong>}
+          </div>
+        )}
         <span className={`mj-wind-medallion ${isActive ? 'is-lit' : ''}`} title={`${wind.en} Wind`}>
           {wind.zh}
         </span>
@@ -312,6 +395,14 @@ export function GameTable({
                 </span>
               )}
             </span>
+            {voicePeer && (
+              <span
+                className={`mj-seat-voice-tag ${isSpeaking ? 'is-speaking' : ''} ${voicePeer.muted ? 'is-muted' : ''}`}
+                title={voicePeer.muted ? 'In voice (muted)' : 'In voice'}
+              >
+                {voicePeer.muted ? <MicOff size={10} /> : <Mic size={10} />}
+              </span>
+            )}
             {isDealer && (
               <span className="mj-dealer-badge" title="East / Dealer">
                 莊
@@ -474,6 +565,8 @@ export function GameTable({
         </div>
 
         <div className="mj-topbar__actions">
+          {mediaControls}
+
           <span
             className={`mj-conn-pill is-${connectionState}`}
             title={`Connection: ${connectionState}`}
@@ -515,12 +608,15 @@ export function GameTable({
 
           <button
             type="button"
-            className={`mj-icon-btn ${historyOpen ? 'is-active' : ''}`}
-            onClick={() => setHistoryOpen((o) => !o)}
-            aria-label="Toggle hand history"
-            title="Turn History"
+            className={`mj-icon-btn mj-chat-toggle-btn ${drawerOpen ? 'is-active' : ''}`}
+            onClick={() => setDrawerOpen((o) => !o)}
+            aria-label="Toggle table chat and hand log"
+            title="Table Chat & Hand Log"
           >
-            <History size={16} />
+            <MessageSquare size={16} />
+            {unreadChat > 0 && !drawerOpen && (
+              <span className="mj-unread-dot" aria-label={`${unreadChat} unread messages`} />
+            )}
           </button>
 
           <button
@@ -545,6 +641,8 @@ export function GameTable({
                 room={room}
                 selectedTileId={selectedTileId}
                 canDiscard={categorizedLegal.canDiscard}
+                speakingGuestIds={speakingGuestIds}
+                seatReactions={seatReactions}
                 onSelectTile={setSelectedTileId}
                 onDiscardTile={handleDiscard}
                 onFallbackToClub={() => setThemeId('club')}
@@ -699,6 +797,17 @@ export function GameTable({
                       Waiting for <strong>{activeParticipant.name}</strong> ({WIND_LABELS[SEAT_WINDS[hand.activeSeat]].en})…
                     </span>
                   )}
+
+                  {tenpaiWaits.mode !== 'none' && (
+                    <span className="mj-tenpai-pill" title="1 tile away from winning (Tenpai)">
+                      <strong>叫糊</strong>
+                      <span>
+                        {tenpaiWaits.mode === 'preview' ? 'Wait if discarded:' : 'Waiting:'}{' '}
+                        {tenpaiWaits.kinds.slice(0, 6).map(formatTileShort).join(' · ')}
+                        {tenpaiWaits.kinds.length > 6 ? '…' : ''}
+                      </span>
+                    </span>
+                  )}
                 </div>
 
                 <div className="mj-turn-bar__buttons">
@@ -765,29 +874,117 @@ export function GameTable({
           )}
         </main>
 
-        {/* Collapsible Turn History Panel */}
-        <aside className={`mj-history-drawer ${historyOpen ? 'is-open' : ''}`} aria-label="Hand History">
+        {/* Collapsible Table Chat, Quick Banter Reactions & Hand Log Drawer */}
+        <aside className={`mj-history-drawer ${drawerOpen ? 'is-open' : ''}`} aria-label="Table Chat and Hand Log">
           <div className="mj-history-header">
-            <h3>
-              <History size={15} /> Hand Log
-            </h3>
+            <div className="mj-drawer-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={drawerTab === 'chat'}
+                className={`mj-drawer-tab ${drawerTab === 'chat' ? 'is-active' : ''}`}
+                onClick={() => setDrawerTab('chat')}
+              >
+                <MessageSquare size={13} />
+                <span>Chat</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={drawerTab === 'log'}
+                className={`mj-drawer-tab ${drawerTab === 'log' ? 'is-active' : ''}`}
+                onClick={() => setDrawerTab('log')}
+              >
+                <History size={13} />
+                <span>Log</span>
+              </button>
+            </div>
             <button
               type="button"
               className="mj-icon-btn"
-              onClick={() => setHistoryOpen(false)}
-              aria-label="Close hand log"
+              onClick={() => setDrawerOpen(false)}
+              aria-label="Close side drawer"
             >
               <X size={16} />
             </button>
           </div>
-          <ol className="mj-history-list">
-            {[...hand.history].reverse().map((item) => (
-              <li key={item.id} className={`mj-history-item is-${item.kind}`}>
-                <span className="mj-history-turn">T{item.turnNumber}</span>
-                <span className="mj-history-text">{item.text}</span>
-              </li>
-            ))}
-          </ol>
+
+          {drawerTab === 'chat' ? (
+            <div className="mj-chat-body">
+              {/* Quick 1-click Mahjong reactions */}
+              {onSendReaction && (
+                <div className="mj-reaction-strip" aria-label="Quick reactions">
+                  {QUICK_REACTIONS.map((r) => (
+                    <button
+                      key={r.label}
+                      type="button"
+                      className="mj-react-chip"
+                      onClick={() => onSendReaction(r.emoji, r.label)}
+                      title={`Send ${r.label} reaction`}
+                    >
+                      <span>{r.emoji}</span>
+                      <span>{r.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <ol className="mj-chat-list">
+                {room.chatMessages.length === 0 ? (
+                  <li className="mj-chat-empty">
+                    No messages yet — say hi or drop a quick reaction above!
+                  </li>
+                ) : (
+                  room.chatMessages.map((m) => (
+                    <li
+                      key={m.id}
+                      className={`mj-chat-msg ${m.guestId === room.viewerGuestId ? 'is-me' : ''}`}
+                    >
+                      <span className="mj-chat-author">
+                        {m.seat !== null ? `${WIND_LABELS[SEAT_WINDS[m.seat]].zh} ` : ''}
+                        {m.name}
+                      </span>
+                      <span className="mj-chat-text">{m.text}</span>
+                    </li>
+                  ))
+                )}
+              </ol>
+
+              {onSendChat && (
+                <form
+                  className="mj-chat-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!chatInput.trim()) return;
+                    onSendChat(chatInput.trim());
+                    setChatInput('');
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="mj-input mj-input--sm"
+                    placeholder="Message the table…"
+                    value={chatInput}
+                    maxLength={200}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    aria-label="Table chat message"
+                  />
+                  <button type="submit" className="mj-btn mj-btn--primary mj-btn--sm" aria-label="Send chat">
+                    <Send size={13} />
+                  </button>
+                </form>
+              )}
+            </div>
+          ) : (
+            <ol className="mj-history-list">
+              {[...hand.history].reverse().map((item) => (
+                <li key={item.id} className={`mj-history-item is-${item.kind}`}>
+                  <span className="mj-history-turn">T{item.turnNumber}</span>
+                  <span className="mj-history-text">{item.text}</span>
+                </li>
+              ))}
+            </ol>
+          )}
         </aside>
       </div>
 

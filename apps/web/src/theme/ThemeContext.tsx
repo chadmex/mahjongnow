@@ -84,6 +84,15 @@ function applyThemeAndPrefsToDom(config: ThemeConfig, prefs: TablePreferences): 
     root.style.setProperty(key, value);
   }
 
+  if (config.id === 'table-3d') {
+    const felt = FELT_PRESETS[prefs.feltColor];
+    root.style.setProperty('--table-felt-bg', felt.swatch);
+    root.style.setProperty(
+      '--table-felt-pattern',
+      `radial-gradient(ellipse at 50% 42%, ${felt.centerHex} 0%, ${felt.swatch} 58%, ${felt.edgeHex} 100%)`,
+    );
+  }
+
   const backPreset = TILE_BACK_PRESETS[prefs.tileBack];
   const depthVars = DEPTH_LEVEL_VARS[prefs.depthLevel];
 
