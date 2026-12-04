@@ -1,13 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RoomMusicState } from '@mahjongnow/engine';
 import type { ConnectionState, IncomingMusicSignal, RoomMediaHandlers } from './useRoomSocket';
-
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun2.l.google.com:19302' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-];
+import { getIceServers, getIceServersSync } from './iceServers';
 
 export interface UseTabMusicStreamOptions {
   roomCode: string | null;
@@ -52,6 +46,13 @@ export function useTabMusicStream({
   const listenerPcRef = useRef<RTCPeerConnection | null>(null);
   const listenerPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const listenerAudioRef = useRef<HTMLAudioElement | null>(null);
+  const iceServersRef = useRef<RTCIceServer[]>(getIceServersSync());
+
+  useEffect(() => {
+    void getIceServers().then((servers) => {
+      iceServersRef.current = servers;
+    });
+  }, []);
   const isListeningRef = useRef(false);
   const volumeRef = useRef<{ vol: number; muted: boolean }>({ vol: 0.55, muted: false });
 
@@ -137,7 +138,7 @@ export function useTabMusicStream({
         }
       }
 
-      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      const pc = new RTCPeerConnection({ iceServers: iceServersRef.current, iceCandidatePoolSize: 4 });
       const slot: DjPeerSlot = { pc, pendingIce: [] };
       djPeersRef.current.set(listenerGuestId, slot);
 
@@ -228,7 +229,7 @@ export function useTabMusicStream({
 
         if (signal.kind === 'offer' && signal.sdp) {
           cleanupListener();
-          const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+          const pc = new RTCPeerConnection({ iceServers: iceServersRef.current, iceCandidatePoolSize: 4 });
           listenerPcRef.current = pc;
           listenerPendingIceRef.current = [];
 

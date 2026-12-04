@@ -96,17 +96,20 @@ function MahjongNowApp() {
     sendVoiceLeave,
     sendVoiceMute,
     sendVoiceSignal,
+    sendVoiceAudio,
     setMediaHandlers,
   } = useRoomConnection(roomCode);
 
   const voice = useVoiceChat({
     roomCode,
+    connectionState,
     localGuestId: roomState?.viewerGuestId ?? null,
     voiceParticipants: roomState?.voiceParticipants ?? [],
     sendVoiceJoin,
     sendVoiceLeave,
     sendVoiceMute,
     sendVoiceSignal,
+    sendVoiceAudio,
     setMediaHandlers,
   });
 
@@ -325,12 +328,18 @@ function MahjongNowApp() {
         isMuted={voice.isMuted}
         joining={voice.joining}
         voiceError={voice.voiceError}
+        audioBlocked={voice.audioBlocked}
+        localMicLevel={voice.localMicLevel}
+        peerStates={voice.peerStates}
         speakingGuestIds={voice.speakingGuestIds}
         mutedPeerIds={voice.mutedPeerIds}
         onJoinVoice={() => void voice.joinVoice()}
         onLeaveVoice={voice.leaveVoice}
         onToggleMute={voice.toggleMute}
         onTogglePeerLocalMute={voice.togglePeerLocalMute}
+        onUnlockAudio={voice.unlockAudio}
+        onTestSpeakers={voice.testSpeakers}
+        onReconnectVoice={voice.reconnectVoicePeers}
         onClearVoiceError={voice.clearVoiceError}
       />
     </>
@@ -382,6 +391,7 @@ function MahjongNowApp() {
           onOpenLearn={() => setLearnOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           mediaControls={roomMediaControls}
+          onSendChat={sendChatMessage}
           actionBusy={roomActionBusy}
           error={roomActionErr}
         />

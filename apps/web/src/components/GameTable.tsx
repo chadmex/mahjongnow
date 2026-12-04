@@ -65,7 +65,7 @@ interface GameTableProps {
   speakingGuestIds?: Set<string>;
   seatReactions?: Record<string, IncomingTableReaction>;
   latestChaosEvent?: IncomingChaosEvent | null;
-  onSendChat?: (text: string) => void;
+  onSendChat?: (text: string) => Promise<boolean> | void;
   onSendReaction?: (emoji: string, label: string) => void;
   onSendChaos?: (kind: ChaosEventKind, targetSeat: SeatIndex | null, tileKind?: TileKind) => void;
   onToggleVoiceMute?: () => void;
@@ -149,17 +149,55 @@ export function GameTable({
   const [drawerTab, setDrawerTab] = useState<'chat' | 'log'>('chat');
   const [chatInput, setChatInput] = useState('');
   const [seenChatCount, setSeenChatCount] = useState(0);
+  const [chatToast, setChatToast] = useState<{
+    id: number;
+    author: string;
+    text: string;
+  } | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [callBanner, setCallBanner] = useState<CallBannerState | null>(null);
 
   const lastHistoryIdRef = useRef<number>(0);
+  const lastSeenChatIdRef = useRef<number>(
+    room.chatMessages[room.chatMessages.length - 1]?.id ?? 0,
+  );
+  const chatListRef = useRef<HTMLOListElement | null>(null);
 
   useEffect(() => {
     if (drawerOpen && drawerTab === 'chat') {
       setSeenChatCount(room.chatMessages.length);
+      setChatToast(null);
     }
   }, [drawerOpen, drawerTab, room.chatMessages.length]);
+
+  // Auto-scroll chat list to newest message whenever chat updates or drawer opens
+  useEffect(() => {
+    if (drawerOpen && drawerTab === 'chat' && chatListRef.current) {
+      chatListRef.current.scrollTop = chatListRef.current.scrollHeight;
+    }
+  }, [drawerOpen, drawerTab, room.chatMessages.length]);
+
+  // Pop a quick floating chat preview toast when a friend messages while the drawer is closed!
+  useEffect(() => {
+    const latest = room.chatMessages[room.chatMessages.length - 1];
+    if (!latest || latest.id === lastSeenChatIdRef.current) return;
+    lastSeenChatIdRef.current = latest.id;
+    if (latest.guestId === room.viewerGuestId) return;
+    if (drawerOpen && drawerTab === 'chat') return;
+
+    setChatToast({
+      id: latest.id,
+      author: latest.name,
+      text: latest.text,
+    });
+  }, [room.chatMessages, room.viewerGuestId, drawerOpen, drawerTab]);
+
+  useEffect(() => {
+    if (!chatToast) return;
+    const t = window.setTimeout(() => setChatToast(null), 4200);
+    return () => window.clearTimeout(t);
+  }, [chatToast]);
 
   const unreadChat = Math.max(0, room.chatMessages.length - seenChatCount);
 
@@ -773,7 +811,9 @@ export function GameTable({
           >
             <MessageSquare size={16} />
             {unreadChat > 0 && !drawerOpen && (
-              <span className="mj-unread-dot" aria-label={`${unreadChat} unread messages`} />
+              <span className="mj-unread-badge" aria-label={`${unreadChat} unread messages`}>
+                {unreadChat > 9 ? '9+' : unreadChat}
+              </span>
             )}
           </button>
 
@@ -936,6 +976,24 @@ export function GameTable({
                 </div>
               </div>
             </div>
+          )}
+
+          {chatToast && !drawerOpen && (
+            <button
+              type="button"
+              key={chatToast.id}
+              className="mj-chat-toast"
+              onClick={() => {
+                setDrawerTab('chat');
+                setDrawerOpen(true);
+                setChatToast(null);
+              }}
+              aria-live="polite"
+            >
+              <MessageSquare size={13} />
+              <strong>{chatToast.author}:</strong>
+              <span>{chatToast.text}</span>
+            </button>
           )}
 
           {actionError && (
@@ -1205,7 +1263,7 @@ export function GameTable({
                 </div>
               )}
 
-              <ol className="mj-chat-list">
+              <ol ref={chatListRef} className="mj-chat-list">
                 {room.chatMessages.length === 0 ? (
                   <li className="mj-chat-empty">
                     No messages yet — say hi or drop a quick reaction above!
@@ -1231,9 +1289,10 @@ export function GameTable({
                   className="mj-chat-form"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (!chatInput.trim()) return;
-                    onSendChat(chatInput.trim());
+                    const trimmed = chatInput.trim();
+                    if (!trimmed) return;
                     setChatInput('');
+                    void onSendChat(trimmed);
                   }}
                 >
                   <input

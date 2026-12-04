@@ -959,6 +959,43 @@ export class RoomManager {
     return delivered;
   }
 
+  /**
+   * Low-bandwidth 16kHz µ-law WebSocket Voice Audio Relay fallback.
+   * Guarantees crystal-clear voice across strict 4G CGNAT / Symmetric NATs even without an external TURN server!
+   */
+  relayVoiceAudio(
+    code: string,
+    fromGuest: GuestSession,
+    data: string,
+    sampleRate = 16000,
+  ): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return false;
+    if (!room.voicePeers.has(fromGuest.guestId)) return false;
+    if (!data || data.length > 16000) return false;
+
+    const sr = Number.isFinite(sampleRate) ? Math.min(48000, Math.max(8000, Math.round(sampleRate))) : 16000;
+    const payload = JSON.stringify({
+      type: 'voice_audio',
+      fromGuestId: fromGuest.guestId,
+      data,
+      sr,
+    });
+
+    let delivered = false;
+    for (const [ws, gid] of room.sockets.entries()) {
+      if (gid !== fromGuest.guestId && room.voicePeers.has(gid) && ws.readyState === 1) {
+        try {
+          ws.send(payload);
+          delivered = true;
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return delivered;
+  }
+
   /** Relay WebRTC offer / answer / ICE candidate for Live Tab DJ music streaming inside the same room */
   relayMusicSignal(
     code: string,
@@ -1186,7 +1223,7 @@ export class RoomManager {
     return true;
   }
 
-  /** Ephemeral VR Chaos slapstick shenanigans (slap, tile bonk, slipper, pie, tomato, boba, duck, table slam) */
+  /** Ephemeral VR Chaos slapstick shenanigans (slap, tile bonk, slipper, pie, tomato, coffee, boba, duck, table slam) */
   broadcastChaosEvent(
     code: string,
     sender: GuestSession,
@@ -1197,6 +1234,7 @@ export class RoomManager {
         | 'slipper'
         | 'pie'
         | 'tomato'
+        | 'coffee'
         | 'boba'
         | 'duck'
         | 'table_slam';
@@ -1212,6 +1250,7 @@ export class RoomManager {
       'slipper',
       'pie',
       'tomato',
+      'coffee',
       'boba',
       'duck',
       'table_slam',

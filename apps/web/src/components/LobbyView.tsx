@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Copy,
   Check,
@@ -10,6 +10,8 @@ import {
   UserPlus,
   AlertCircle,
   Crown,
+  MessageSquare,
+  Send,
   SlidersHorizontal,
 } from 'lucide-react';
 import { RULESET_LIST, SEAT_WINDS, WIND_LABELS, getRulesetMeta } from '@mahjongnow/engine';
@@ -28,6 +30,7 @@ interface LobbyViewProps {
   onOpenLearn: () => void;
   onOpenSettings: () => void;
   mediaControls?: React.ReactNode;
+  onSendChat?: (text: string) => Promise<boolean> | void;
   actionBusy: boolean;
   error: string | null;
 }
@@ -43,12 +46,21 @@ export function LobbyView({
   onOpenLearn,
   onOpenSettings,
   mediaControls,
+  onSendChat,
   actionBusy,
   error,
 }: LobbyViewProps) {
   const [copied, setCopied] = useState(false);
   const [nameInput, setNameInput] = useState(guestName);
+  const [lobbyChatInput, setLobbyChatInput] = useState('');
+  const lobbyChatRef = useRef<HTMLOListElement | null>(null);
   const rulesetMeta = getRulesetMeta(room.rulesetId);
+
+  useEffect(() => {
+    if (lobbyChatRef.current) {
+      lobbyChatRef.current.scrollTop = lobbyChatRef.current.scrollHeight;
+    }
+  }, [room.chatMessages.length]);
 
   const inviteUrl =
     typeof window !== 'undefined'
@@ -300,6 +312,55 @@ export function LobbyView({
               );
             })}
           </div>
+
+          {onSendChat && (
+            <div className="mj-lobby-chat">
+              <div className="mj-lobby-chat__head">
+                <MessageSquare size={13} />
+                <span>Lobby Chat</span>
+              </div>
+              <ol ref={lobbyChatRef} className="mj-lobby-chat__list">
+                {room.chatMessages.length === 0 ? (
+                  <li className="mj-lobby-chat__empty">
+                    Chat live with friends here while waiting to start…
+                  </li>
+                ) : (
+                  room.chatMessages.map((m) => (
+                    <li
+                      key={m.id}
+                      className={`mj-chat-msg ${m.guestId === room.viewerGuestId ? 'is-me' : ''}`}
+                    >
+                      <span className="mj-chat-author">{m.name}</span>
+                      <span className="mj-chat-text">{m.text}</span>
+                    </li>
+                  ))
+                )}
+              </ol>
+              <form
+                className="mj-lobby-chat__form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = lobbyChatInput.trim();
+                  if (!clean) return;
+                  setLobbyChatInput('');
+                  void onSendChat(clean);
+                }}
+              >
+                <input
+                  type="text"
+                  className="mj-input mj-input--sm"
+                  placeholder="Say hi to the table…"
+                  value={lobbyChatInput}
+                  maxLength={200}
+                  onChange={(e) => setLobbyChatInput(e.target.value)}
+                  aria-label="Lobby chat message"
+                />
+                <button type="submit" className="mj-btn mj-btn--primary mj-btn--sm" aria-label="Send lobby chat">
+                  <Send size={13} />
+                </button>
+              </form>
+            </div>
+          )}
 
           <div className="mj-lobby-footer">
             {room.canJoin && (

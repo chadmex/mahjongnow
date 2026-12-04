@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Bot, Hand, Mic, MicOff } from 'lucide-react';
-import { SEAT_WINDS, WIND_LABELS } from '@mahjongnow/engine';
+import { Bot, Eye, Hand, Mic, MicOff, X } from 'lucide-react';
+import { SEAT_WINDS, WIND_LABELS, formatTileName, formatTileShort } from '@mahjongnow/engine';
 import type { ClientRoomState, Meld, SeatIndex, TileInstance, TileKind } from '@mahjongnow/engine';
+import { MahjongTile } from '../MahjongTile';
 import { useTheme } from '../../theme/ThemeContext';
 import { DEPTH_LEVEL_VARS, FELT_PRESETS, TILE_BACK_PRESETS } from '../../theme/themes';
 import { soundEngine } from '../../lib/sound';
@@ -47,13 +48,14 @@ interface MahjongTable3DProps {
 }
 
 type RelSide = 'bottom' | 'right' | 'top' | 'left';
-type ArmedChaosWeapon = 'slap' | 'slipper' | 'pie' | 'tomato' | 'duck' | 'boba';
+type ArmedChaosWeapon = 'slap' | 'slipper' | 'pie' | 'tomato' | 'coffee' | 'duck' | 'boba';
 
 const WEAPON_EMOJI: Record<ArmedChaosWeapon, string> = {
   slap: '👋',
   slipper: '🩴',
   pie: '🥧',
   tomato: '🍅',
+  coffee: '☕',
   duck: '🦆',
   boba: '🧋',
 };
@@ -70,7 +72,7 @@ function getComboLabel(count: number): string {
 function playChaosImpactSound(kind: ChaosEventKind) {
   if (kind === 'slap') soundEngine.playSlap();
   else if (kind === 'slipper') soundEngine.playSlipperWhack();
-  else if (kind === 'pie' || kind === 'tomato') soundEngine.playSplat();
+  else if (kind === 'pie' || kind === 'tomato' || kind === 'coffee') soundEngine.playSplat();
   else if (kind === 'duck') soundEngine.playDuckSqueak();
   else soundEngine.playBonk();
 }
@@ -350,6 +352,7 @@ export function MahjongTable3D({
   const { prefs } = useTheme();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState(false);
+  const [discardInspectorOpen, setDiscardInspectorOpen] = useState(false);
   const [chaosTargetSide, setChaosTargetSide] = useState<ChaosSide>('top');
   const [armedWeapon, setArmedWeapon] = useState<ArmedChaosWeapon>('slap');
   const [chaosBanner, setChaosBanner] = useState<{
@@ -688,7 +691,7 @@ export function MahjongTable3D({
     scene.add(turnLed);
     turnLedRef.current = turnLed;
 
-    // 2 Physical 3D Carved Ivory Dice resting neatly on the felt corner beside the center hub!
+    // 2 Physical 3D Carved Ivory Dice tucked cleanly on the compass hub corner (never overlapping discard tiles!)
     const dieFaces = [1, 2, 3, 4, 5, 6].map(
       (n) =>
         new THREE.MeshPhysicalMaterial({
@@ -697,13 +700,13 @@ export function MahjongTable3D({
           clearcoat: 0.75,
         }),
     );
-    const dieGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
+    const dieGeo = new THREE.BoxGeometry(0.17, 0.17, 0.17);
     const die1 = new THREE.Mesh(dieGeo, dieFaces);
-    die1.position.set(0.68, 0.28, -0.68);
+    die1.position.set(0.76, 0.245, 0.72);
     die1.rotation.y = 0.42;
     die1.castShadow = true;
     const die2 = new THREE.Mesh(dieGeo, dieFaces);
-    die2.position.set(0.96, 0.28, -0.56);
+    die2.position.set(0.54, 0.245, 0.78);
     die2.rotation.y = -0.35;
     die2.rotation.x = Math.PI / 2;
     die2.castShadow = true;
@@ -1512,6 +1515,7 @@ export function MahjongTable3D({
       slipper: ['🩴 CHANCLA CRIT!!', '🩴 ASIAN MOM AIM!!', '🩴 FLYING 拖鞋!!', '🩴 EMOTIONAL DAMAGE!!'],
       pie: ['🥧 PIE IN THE FACE!!', '🥧 WHIPPED CREAMED!!', '🥧 SPECIAL DELIVERY!!'],
       tomato: ['🍅 BOOOOO!!', '🍅 FRESH TOMATO!!', '🍅 TOMATO SPLAT!!'],
+      coffee: ['☕ HOT COFFEE!!', '☕ KOPI SPLASH!!', '☕ WAKE UP!!'],
       duck: ['🦆 QUACK HEADSHOT!!', '🦆 SQUEAKY BONK!!'],
       boba: ['🧋 BOBA SPLASH!!', '🧋 EXTRA PEARLS!!'],
       tile_bonk: ['🀄 BONK!!', '🀄 HEADSHOT DISCARD!!', '🀄 EAT THAT TILE!!', '🀄 EMOTIONAL DAMAGE!'],
@@ -1562,11 +1566,13 @@ export function MahjongTable3D({
               ? '🥧 CREAM PIED!!'
               : event.kind === 'tomato'
                 ? '🍅 TOMATO SPLAT!!'
-                : event.kind === 'duck'
-                  ? '🦆 QUACK HEADSHOT!'
-                  : event.kind === 'boba'
-                    ? '🧋 BOBA SPLASH!'
-                    : '🀄 TILE TO THE FACE!';
+                : event.kind === 'coffee'
+                  ? '☕ COFFEE SPLASH!!'
+                  : event.kind === 'duck'
+                    ? '🦆 QUACK HEADSHOT!'
+                    : event.kind === 'boba'
+                      ? '🧋 BOBA SPLASH!'
+                      : '🀄 TILE TO THE FACE!';
       setChaosBanner({
         id: event.id,
         text: meHitLabel,
@@ -1598,9 +1604,11 @@ export function MahjongTable3D({
             ? 'pied'
             : event.kind === 'tomato'
               ? 'splatted'
-              : event.kind === 'slipper'
-                ? 'chancla’d'
-                : 'nailed';
+              : event.kind === 'coffee'
+                ? 'coffee-splashed'
+                : event.kind === 'slipper'
+                  ? 'chancla’d'
+                  : 'nailed';
         setChaosBanner({
           id: event.id,
           text: line,
@@ -1657,7 +1665,7 @@ export function MahjongTable3D({
       Math.random() < retalChance
     ) {
       const botName = room.seats[targetSeat].name;
-      const retalKinds: ChaosEventKind[] = ['slap', 'slipper', 'pie', 'tomato', 'duck', 'boba'];
+      const retalKinds: ChaosEventKind[] = ['slap', 'slipper', 'pie', 'tomato', 'coffee', 'duck', 'boba'];
       const retalKind = retalKinds[Math.floor(Math.random() * retalKinds.length)]!;
       if (botRetaliateTimerRef.current) {
         window.clearTimeout(botRetaliateTimerRef.current);
@@ -1844,6 +1852,81 @@ export function MahjongTable3D({
         {renderFloatingBadge(rightSeat, 'right')}
         {renderFloatingBadge(bottomSeat, 'bottom')}
 
+        {/* BIG Crystal-Clear 2D "Last Discard" Spotlight Card (tap to zoom all discards!) */}
+        {hand.lastDiscard && (
+          <button
+            type="button"
+            className="mj-last-discard-card"
+            onClick={() => setDiscardInspectorOpen((o) => !o)}
+            title="Latest discard — tap to view all discards big & clear"
+            aria-label={`Latest discard: ${formatTileName(hand.lastDiscard.tile.kind)} by ${room.seats[hand.lastDiscard.seat].name}. Tap to inspect all discards.`}
+          >
+            <span className="mj-last-discard-card__eyebrow">
+              <Eye size={11} />
+              <span>LAST TILE</span>
+            </span>
+            <div className="mj-last-discard-card__tile">
+              <MahjongTile kind={hand.lastDiscard.tile.kind} size="md" highlighted showIndex />
+            </div>
+            <div className="mj-last-discard-card__meta">
+              <strong>{formatTileShort(hand.lastDiscard.tile.kind)}</strong>
+              <span>{room.seats[hand.lastDiscard.seat].name.split(' ')[0]}</span>
+            </div>
+          </button>
+        )}
+
+        {/* Full Crisp 2D Discard Inspector Overlay (1-tap zoom of every thrown tile on the table!) */}
+        {discardInspectorOpen && (
+          <div className="mj-discard-zoom" role="dialog" aria-label="All Discarded Tiles">
+            <div className="mj-discard-zoom__head">
+              <div className="mj-discard-zoom__title">
+                <Eye size={14} />
+                <span>Table Discards (Big View)</span>
+              </div>
+              <button
+                type="button"
+                className="mj-icon-btn mj-icon-btn--xs"
+                onClick={() => setDiscardInspectorOpen(false)}
+                aria-label="Close big discard view"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="mj-discard-zoom__rows">
+              {([topSeat, leftSeat, rightSeat, bottomSeat] as SeatIndex[]).map((seatIdx) => {
+                const p = room.seats[seatIdx];
+                const discs = hand.players[seatIdx].discards;
+                const wind = WIND_LABELS[SEAT_WINDS[seatIdx]];
+                return (
+                  <div key={seatIdx} className="mj-discard-zoom__row">
+                    <div className="mj-discard-zoom__seat">
+                      <span className="mj-wind-chip">{wind.zh}</span>
+                      <strong>{p.name}</strong>
+                      <span>({discs.length})</span>
+                    </div>
+                    <div className="mj-discard-zoom__tiles">
+                      {discs.length === 0 ? (
+                        <span className="mj-discard-zoom__empty">No discards yet</span>
+                      ) : (
+                        discs.map((entry) => (
+                          <MahjongTile
+                            key={entry.tile.id}
+                            kind={entry.tile.kind}
+                            size="sm"
+                            highlighted={hand.lastDiscard?.tile.id === entry.tile.id}
+                            claimed={entry.claimedBy !== null}
+                            showIndex
+                          />
+                        ))
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Hilarious Non-Blocking POV Screen Splat when a Friend or Bot Nails YOU! */}
         {chaosMode && povSplat && (
           <div
@@ -1878,6 +1961,21 @@ export function MahjongTable3D({
                 <ellipse cx="158" cy="132" rx="4" ry="8" fill="#ffe066" transform="rotate(8 158 132)" />
                 <circle cx="52" cy="142" r="11" fill="#dc1919" />
                 <circle cx="278" cy="54" r="8" fill="#dc1919" />
+              </svg>
+            )}
+            {povSplat.kind === 'coffee' && (
+              <svg viewBox="0 0 320 220" className="mj-pov-splat__svg">
+                <path
+                  d="M158 24 C194 14 222 46 254 44 C284 42 296 86 266 112 C284 146 248 168 216 154 C206 196 188 214 176 166 C158 206 138 192 134 156 C96 172 60 148 76 116 C44 98 52 56 88 58 C102 26 134 32 158 24 Z"
+                  fill="rgba(59, 29, 12, 0.9)"
+                  stroke="#210e05"
+                  strokeWidth="4"
+                />
+                <circle cx="136" cy="92" r="14" fill="rgba(230, 200, 163, 0.85)" />
+                <circle cx="184" cy="108" r="11" fill="rgba(230, 200, 163, 0.8)" />
+                <circle cx="162" cy="134" r="8" fill="rgba(230, 200, 163, 0.78)" />
+                <circle cx="54" cy="144" r="11" fill="rgba(59, 29, 12, 0.88)" />
+                <circle cx="274" cy="146" r="9" fill="rgba(59, 29, 12, 0.88)" />
               </svg>
             )}
             {povSplat.kind === 'boba' && (
@@ -1998,6 +2096,14 @@ export function MahjongTable3D({
               title="Splat a fresh tomato on them!"
             >
               <span>🍅</span>
+            </button>
+            <button
+              type="button"
+              className={`mj-chaos-btn ${armedWeapon === 'coffee' ? 'is-armed' : ''}`}
+              onClick={() => fireArmedWeapon('coffee')}
+              title="Splash hot kopi / coffee on them!"
+            >
+              <span>☕</span>
             </button>
             <button
               type="button"

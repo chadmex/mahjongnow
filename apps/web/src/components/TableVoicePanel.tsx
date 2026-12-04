@@ -1,7 +1,17 @@
 import React, { useState } from 'react';
-import { Mic, MicOff, PhoneOff, Headphones, Volume2, VolumeX, X } from 'lucide-react';
+import {
+  Mic,
+  MicOff,
+  PhoneOff,
+  Headphones,
+  Volume2,
+  VolumeX,
+  RefreshCw,
+  X,
+} from 'lucide-react';
 import { SEAT_WINDS, WIND_LABELS } from '@mahjongnow/engine';
 import type { VoiceParticipant } from '@mahjongnow/engine';
+import type { VoicePeerState } from '../lib/useVoiceChat';
 
 export interface TableVoicePanelProps {
   localGuestId: string;
@@ -10,12 +20,18 @@ export interface TableVoicePanelProps {
   isMuted: boolean;
   joining: boolean;
   voiceError: string | null;
+  audioBlocked: boolean;
+  localMicLevel: number;
+  peerStates: Record<string, VoicePeerState>;
   speakingGuestIds: Set<string>;
   mutedPeerIds: Set<string>;
   onJoinVoice: () => void;
   onLeaveVoice: () => void;
   onToggleMute: () => void;
   onTogglePeerLocalMute: (guestId: string) => void;
+  onUnlockAudio: () => void;
+  onTestSpeakers: () => void;
+  onReconnectVoice: () => void;
   onClearVoiceError: () => void;
 }
 
@@ -26,12 +42,18 @@ export function TableVoicePanel({
   isMuted,
   joining,
   voiceError,
+  audioBlocked,
+  localMicLevel,
+  peerStates,
   speakingGuestIds,
   mutedPeerIds,
   onJoinVoice,
   onLeaveVoice,
   onToggleMute,
   onTogglePeerLocalMute,
+  onUnlockAudio,
+  onTestSpeakers,
+  onReconnectVoice,
   onClearVoiceError,
 }: TableVoicePanelProps) {
   const [open, setOpen] = useState(false);
@@ -55,16 +77,28 @@ export function TableVoicePanel({
           </button>
         ) : (
           <>
-            <button
-              type="button"
-              className={`mj-media-pill is-live ${isMuted ? 'is-muted' : ''}`}
-              onClick={onToggleMute}
-              aria-label={isMuted ? 'Unmute microphone (V)' : 'Mute microphone (V)'}
-              title={isMuted ? 'Unmute Mic (V)' : 'Mute Mic (V)'}
-            >
-              {isMuted ? <MicOff size={14} /> : <Mic size={14} />}
-              <span className="mj-media-pill__label">{isMuted ? 'Muted' : 'Live'}</span>
-            </button>
+            {audioBlocked ? (
+              <button
+                type="button"
+                className="mj-media-pill is-audio-blocked"
+                onClick={onUnlockAudio}
+                title="Your browser paused voice audio — tap to hear friends!"
+              >
+                <Volume2 size={14} />
+                <span>Tap Audio</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`mj-media-pill is-live ${isMuted ? 'is-muted' : ''}`}
+                onClick={onToggleMute}
+                aria-label={isMuted ? 'Unmute microphone (V)' : 'Mute microphone (V)'}
+                title={isMuted ? 'Unmute Mic (V)' : 'Mute Mic (V)'}
+              >
+                {isMuted ? <MicOff size={14} /> : <Mic size={14} />}
+                <span className="mj-media-pill__label">{isMuted ? 'Muted' : 'Live'}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -97,6 +131,18 @@ export function TableVoicePanel({
             </button>
           </div>
 
+          {audioBlocked && (
+            <button
+              type="button"
+              className="mj-btn mj-btn--primary mj-btn--sm"
+              style={{ width: '100%' }}
+              onClick={onUnlockAudio}
+            >
+              <Volume2 size={14} />
+              <span>Tap to Hear Friends (Browser Blocked Autoplay)</span>
+            </button>
+          )}
+
           {voiceError && (
             <div className="mj-popover-error" role="alert">
               <span>{voiceError}</span>
@@ -111,9 +157,43 @@ export function TableVoicePanel({
             </div>
           )}
 
+          {inVoice && (
+            <div className="mj-voice-mic-meter" aria-label="Your microphone input level">
+              <div className="mj-voice-mic-meter__row">
+                <span>{isMuted ? 'Mic Muted' : 'Your Mic Level'}</span>
+                <div className="mj-voice-mic-meter__actions">
+                  <button
+                    type="button"
+                    className="mj-voice-mini-btn"
+                    onClick={onTestSpeakers}
+                    title="Play test chime & unlock audio playback"
+                  >
+                    <Volume2 size={11} />
+                    <span>Test Sound</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mj-voice-mini-btn"
+                    onClick={onReconnectVoice}
+                    title="Reconnect voice audio to all friends"
+                  >
+                    <RefreshCw size={11} />
+                    <span>Reconnect</span>
+                  </button>
+                </div>
+              </div>
+              <div className="mj-voice-meter-track">
+                <div
+                  className={`mj-voice-meter-fill ${isMuted ? 'is-muted' : ''}`}
+                  style={{ width: `${Math.round(isMuted ? 0 : Math.max(4, localMicLevel * 100))}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           {count === 0 ? (
             <p className="mj-popover-hint">
-              Talk directly with friends at this table — peer-to-peer WebRTC voice with zero sign-in or Discord needed.
+              Talk directly with friends at this table — WebRTC voice with automatic 4G/NAT relay and zero sign-in needed.
             </p>
           ) : (
             <ul className="mj-voice-list">
@@ -122,6 +202,31 @@ export function TableVoicePanel({
                 const isSpeaking = speakingGuestIds.has(vp.guestId);
                 const locallyMuted = mutedPeerIds.has(vp.guestId);
                 const seatWind = vp.seat !== null ? WIND_LABELS[SEAT_WINDS[vp.seat]].zh : null;
+                const peerState = !isMe && inVoice ? peerStates[vp.guestId] : undefined;
+
+                const statusText = isMe
+                  ? vp.muted
+                    ? 'Mic muted'
+                    : isSpeaking
+                      ? 'Speaking…'
+                      : 'Mic live'
+                  : !inVoice
+                    ? 'In voice — join to talk'
+                    : locallyMuted
+                      ? 'Muted for you'
+                      : peerState === 'connecting'
+                        ? 'Connecting audio…'
+                        : peerState === 'retrying'
+                          ? 'Reconnecting audio…'
+                          : vp.muted
+                            ? 'Mic muted'
+                            : isSpeaking
+                              ? 'Speaking…'
+                              : peerState === 'relay'
+                                ? 'Live · Relay'
+                                : peerState === 'connected'
+                                  ? 'Live · Direct'
+                                  : 'Connecting…';
 
                 return (
                   <li
@@ -137,19 +242,13 @@ export function TableVoicePanel({
                           {vp.name}
                           {isMe && ' (You)'}
                         </strong>
-                        <span>
-                          {vp.muted
-                            ? 'Mic muted'
-                            : isSpeaking
-                              ? 'Speaking…'
-                              : 'Connected'}
-                        </span>
+                        <span>{statusText}</span>
                       </div>
                     </div>
 
                     <div className="mj-voice-item__right">
                       {vp.muted && <MicOff size={13} className="mj-voice-muted-icon" />}
-                      {!isMe && (
+                      {!isMe && inVoice && (
                         <button
                           type="button"
                           className="mj-icon-btn mj-icon-btn--xs"

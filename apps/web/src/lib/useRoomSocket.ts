@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AmbientPresetId, ClientRoomState, PlayerAction, SeatIndex, TileKind } from '@mahjongnow/engine';
-import { ApiError, buildWsUrl, fetchRoom, submitRoomActionHttp } from './api';
+import {
+  ApiError,
+  buildWsUrl,
+  fetchRoom,
+  sendRoomChatHttp,
+  sendRoomReactionHttp,
+  submitRoomActionHttp,
+} from './api';
 
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'error';
 
@@ -8,7 +15,7 @@ export interface IncomingVoiceSignal {
   fromGuestId: string;
   fromName: string;
   signal: {
-    kind: 'offer' | 'answer' | 'ice';
+    kind: 'offer' | 'answer' | 'ice' | 'nudge';
     sdp?: RTCSessionDescriptionInit;
     candidate?: RTCIceCandidateInit;
   };
@@ -39,6 +46,7 @@ export type ChaosEventKind =
   | 'slipper'
   | 'pie'
   | 'tomato'
+  | 'coffee'
   | 'boba'
   | 'duck'
   | 'table_slam';
@@ -54,8 +62,15 @@ export interface IncomingChaosEvent {
   timestamp: number;
 }
 
+export interface IncomingVoiceAudio {
+  fromGuestId: string;
+  data: string;
+  sr: number;
+}
+
 export interface RoomMediaHandlers {
   onVoiceSignal?: (msg: IncomingVoiceSignal) => void;
+  onVoiceAudio?: (msg: IncomingVoiceAudio) => void;
   onVoicePeerLeft?: (guestId: string) => void;
   onMusicSignal?: (msg: IncomingMusicSignal) => void;
   onWatchSignal?: (msg: IncomingMusicSignal) => void;
@@ -96,8 +111,22 @@ export function useRoomConnection(roomCode: string | null) {
 
     let cancelled = false;
     let attempt = 0;
+    let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+    let pongTimeout: ReturnType<typeof setTimeout> | null = null;
+
+    const clearHeartbeat = () => {
+      if (heartbeatInterval) {
+        clearInterval(heartbeatInterval);
+        heartbeatInterval = null;
+      }
+      if (pongTimeout) {
+        clearTimeout(pongTimeout);
+        pongTimeout = null;
+      }
+    };
 
     const cleanupSocket = () => {
+      clearHeartbeat();
       if (retryTimerRef.current) {
         clearTimeout(retryTimerRef.current);
         retryTimerRef.current = null;
@@ -118,6 +147,7 @@ export function useRoomConnection(roomCode: string | null) {
 
     const connectSocket = () => {
       if (cancelled) return;
+      clearHeartbeat();
       const url = buildWsUrl(roomCode);
 
       const ws = new WebSocket(url);
@@ -127,6 +157,25 @@ export function useRoomConnection(roomCode: string | null) {
         if (cancelled) return;
         attempt = 0;
         setConnectionState('connected');
+
+        // 20s keepalive heartbeat prevents Render proxy & mobile 4G NATs from silently killing idle sockets!
+        heartbeatInterval = setInterval(() => {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          try {
+            ws.send(JSON.stringify({ type: 'ping' }));
+            if (pongTimeout) clearTimeout(pongTimeout);
+            pongTimeout = setTimeout(() => {
+              // Half-open dead TCP socket detected -> force clean reconnect!
+              try {
+                ws.close();
+              } catch {
+                // ignore
+              }
+            }, 8500);
+          } catch {
+            // ignore
+          }
+        }, 20000);
       };
 
       ws.onmessage = (event) => {
@@ -151,7 +200,17 @@ export function useRoomConnection(roomCode: string | null) {
             tileKind?: TileKind | null;
             timestamp?: number;
             signal?: IncomingVoiceSignal['signal'];
+            data?: string;
+            sr?: number;
           };
+
+          if (msg.type === 'pong') {
+            if (pongTimeout) {
+              clearTimeout(pongTimeout);
+              pongTimeout = null;
+            }
+            return;
+          }
 
           if (msg.type === 'room_state' && msg.state) {
             setRoomState(msg.state);
@@ -169,6 +228,12 @@ export function useRoomConnection(roomCode: string | null) {
               fromGuestId: msg.fromGuestId,
               fromName: msg.fromName ?? 'Guest',
               signal: msg.signal,
+            });
+          } else if (msg.type === 'voice_audio' && msg.fromGuestId && typeof msg.data === 'string') {
+            mediaHandlersRef.current.onVoiceAudio?.({
+              fromGuestId: msg.fromGuestId,
+              data: msg.data,
+              sr: typeof msg.sr === 'number' ? msg.sr : 16000,
             });
           } else if (msg.type === 'voice_peer_left' && msg.guestId) {
             mediaHandlersRef.current.onVoicePeerLeft?.(msg.guestId);
@@ -215,6 +280,7 @@ export function useRoomConnection(roomCode: string | null) {
 
       ws.onclose = (ev) => {
         if (cancelled) return;
+        clearHeartbeat();
         wsRef.current = null;
         if (ev.code === 1008) {
           setConnectionState('error');
@@ -261,8 +327,51 @@ export function useRoomConnection(roomCode: string | null) {
         setConnectionState('error');
       });
 
+    // Immediately recover WebSocket when returning from another app (e.g. Telegram on iOS) or regaining network!
+    const handleWake = () => {
+      if (cancelled || document.visibilityState === 'hidden') return;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        setConnectionState('reconnecting');
+        cleanupSocket();
+        void fetchRoom(roomCode)
+          .then((fresh) => {
+            if (!cancelled) {
+              setRoomState(fresh);
+              connectSocket();
+            }
+          })
+          .catch(() => {
+            if (!cancelled) connectSocket();
+          });
+      } else if (ws.readyState === WebSocket.OPEN) {
+        // Verify socket is genuinely alive with an instant ping
+        try {
+          ws.send(JSON.stringify({ type: 'ping' }));
+          if (pongTimeout) clearTimeout(pongTimeout);
+          pongTimeout = setTimeout(() => {
+            try {
+              ws.close();
+            } catch {
+              // ignore
+            }
+          }, 4500);
+        } catch {
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleWake);
+    window.addEventListener('online', handleWake);
+
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', handleWake);
+      window.removeEventListener('online', handleWake);
       cleanupSocket();
     };
   }, [roomCode]);
@@ -357,13 +466,36 @@ export function useRoomConnection(roomCode: string | null) {
   );
 
   const sendChatMessage = useCallback(
-    (text: string) => sendRaw({ type: 'chat_send', text }),
-    [sendRaw],
+    async (text: string): Promise<boolean> => {
+      const clean = text.trim();
+      if (!clean || !roomCode) return false;
+      if (sendRaw({ type: 'chat_send', text: clean })) {
+        return true;
+      }
+      // HTTP fallback guarantees live chat NEVER silently drops on mobile 4G reconnects!
+      try {
+        const updated = await sendRoomChatHttp(roomCode, clean);
+        if (updated && typeof updated === 'object' && 'roomCode' in updated) {
+          setRoomState(updated);
+        }
+        return true;
+      } catch {
+        setActionError('Could not send chat message — reconnecting…');
+        return false;
+      }
+    },
+    [roomCode, sendRaw],
   );
 
   const sendReaction = useCallback(
-    (emoji: string, label: string) => sendRaw({ type: 'react_send', emoji, label }),
-    [sendRaw],
+    (emoji: string, label: string) => {
+      if (sendRaw({ type: 'react_send', emoji, label })) return true;
+      if (roomCode) {
+        void sendRoomReactionHttp(roomCode, emoji, label).catch(() => {});
+      }
+      return false;
+    },
+    [roomCode, sendRaw],
   );
 
   const sendChaosEvent = useCallback(
@@ -387,6 +519,11 @@ export function useRoomConnection(roomCode: string | null) {
   const sendVoiceSignal = useCallback(
     (toGuestId: string, signal: IncomingVoiceSignal['signal']) =>
       sendRaw({ type: 'voice_signal', toGuestId, signal }),
+    [sendRaw],
+  );
+
+  const sendVoiceAudio = useCallback(
+    (data: string, sr = 16000) => sendRaw({ type: 'voice_audio', data, sr }),
     [sendRaw],
   );
 
@@ -425,6 +562,7 @@ export function useRoomConnection(roomCode: string | null) {
     sendVoiceLeave,
     sendVoiceMute,
     sendVoiceSignal,
+    sendVoiceAudio,
     setMediaHandlers,
   };
 }

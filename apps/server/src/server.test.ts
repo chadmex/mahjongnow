@@ -1,7 +1,58 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import WebSocket from 'ws';
 import type { ClientRoomState } from '@mahjongnow/engine';
 import { SESSION_COOKIE_NAME, buildServer } from './server.js';
+
+function createWsReader(ws: WebSocket) {
+  const queue: Record<string, unknown>[] = [];
+  const waiters: Array<{
+    pred: (msg: Record<string, unknown>) => boolean;
+    resolve: (msg: Record<string, unknown>) => void;
+    reject: (err: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }> = [];
+
+  ws.on('message', (raw) => {
+    const msg = JSON.parse(raw.toString()) as Record<string, unknown>;
+    const idx = waiters.findIndex((w) => w.pred(msg));
+    if (idx !== -1) {
+      const w = waiters.splice(idx, 1)[0]!;
+      clearTimeout(w.timer);
+      w.resolve(msg);
+    } else {
+      queue.push(msg);
+    }
+  });
+
+  return {
+    waitFor(
+      pred: (msg: Record<string, unknown>) => boolean,
+      timeoutMs = 3000,
+    ): Promise<Record<string, unknown>> {
+      const qIdx = queue.findIndex(pred);
+      if (qIdx !== -1) {
+        return Promise.resolve(queue.splice(qIdx, 1)[0]!);
+      }
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          const i = waiters.findIndex((w) => w.resolve === resolve);
+          if (i !== -1) waiters.splice(i, 1);
+          reject(new Error('Timed out waiting for WebSocket message'));
+        }, timeoutMs);
+        waiters.push({ pred, resolve, reject, timer });
+      });
+    },
+  };
+}
+
+function openWs(url: string): Promise<WebSocket> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    ws.once('open', () => resolve(ws));
+    ws.once('error', reject);
+  });
+}
 
 function extractSessionCookie(setCookieHeader: string | string[] | undefined): string {
   const raw = Array.isArray(setCookieHeader) ? setCookieHeader[0] : setCookieHeader;
@@ -326,5 +377,191 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
     expect(switched.rulesetId).toBe('orama-18');
     expect(switched.roundTargetHands).toBe(8);
     expect(switched.seats[0].score).toBe(0);
+  });
+
+  it('delivers ICE/TURN config, live WebSocket + HTTP fallback chat, ping/pong, VR coffee splash, and full 2-peer WebRTC voice signaling + reconnect', async () => {
+    const built = await buildServer({ roomManagerOptions: { botDelayMs: 5000 } });
+    app = built.app;
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const wsBase = address.replace(/^http/, 'ws');
+
+    // 1. Verify /api/ice-servers returns fast verified STUN servers
+    const iceRes = await app.inject({ method: 'GET', url: '/api/ice-servers' });
+    expect(iceRes.statusCode).toBe(200);
+    const iceJson = iceRes.json<{ iceServers: { urls: string }[] }>();
+    expect(iceJson.iceServers.some((s) => s.urls.startsWith('stun:'))).toBe(true);
+
+    // 2. Create room as Host & join as Friend
+    const hostCreate = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'private', name: 'Mex' },
+    });
+    const hostToken = hostCreate.headers['x-mahjongnow-session'] as string;
+    const hostRoom = hostCreate.json<ClientRoomState>();
+
+    const friendJoin = await app.inject({
+      method: 'POST',
+      url: `/api/rooms/${hostRoom.roomCode}/join`,
+      payload: { name: 'Dendi' },
+    });
+    const friendToken = friendJoin.headers['x-mahjongnow-session'] as string;
+    const friendRoom = friendJoin.json<ClientRoomState>();
+
+    // 3. Connect BOTH clients via real WebSocket using cross-origin wsToken
+    const wsA = await openWs(`${wsBase}/ws?room=${hostRoom.roomCode}&wsToken=${encodeURIComponent(hostToken)}`);
+    const wsB = await openWs(`${wsBase}/ws?room=${hostRoom.roomCode}&wsToken=${encodeURIComponent(friendToken)}`);
+    const readA = createWsReader(wsA);
+    const readB = createWsReader(wsB);
+
+    try {
+      // Heartbeat ping -> pong
+      wsA.send(JSON.stringify({ type: 'ping' }));
+      const pong = await readA.waitFor((m) => m.type === 'pong');
+      expect(typeof pong.ts).toBe('number');
+
+      // Live Chat via WebSocket
+      wsA.send(JSON.stringify({ type: 'chat_send', text: 'yo testing live chat!' }));
+      const chatOnB = await readB.waitFor(
+        (m) =>
+          m.type === 'room_state' &&
+          Array.isArray((m.state as ClientRoomState).chatMessages) &&
+          (m.state as ClientRoomState).chatMessages.some((c) => c.text === 'yo testing live chat!'),
+      );
+      expect((chatOnB.state as ClientRoomState).chatMessages).toHaveLength(1);
+
+      // Live Chat via HTTP fallback -> broadcasts live to Host's WebSocket!
+      const httpChatRes = await app.inject({
+        method: 'POST',
+        url: `/api/rooms/${hostRoom.roomCode}/chat`,
+        headers: { 'x-mahjongnow-session': friendToken },
+        payload: { text: 'http fallback works too!' },
+      });
+      expect(httpChatRes.statusCode).toBe(200);
+      const chatOnA = await readA.waitFor(
+        (m) =>
+          m.type === 'room_state' &&
+          (m.state as ClientRoomState).chatMessages.some(
+            (c) => c.text === 'http fallback works too!',
+          ),
+      );
+      expect((chatOnA.state as ClientRoomState).chatMessages).toHaveLength(2);
+
+      // VR Chaos Coffee Splash event broadcasts live
+      wsB.send(JSON.stringify({ type: 'chaos_send', chaosKind: 'coffee', targetSeat: 0 }));
+      const coffeeEv = await readA.waitFor(
+        (m) => m.type === 'chaos_event' && m.kind === 'coffee',
+      );
+      expect(coffeeEv.targetSeat).toBe(0);
+
+      // Full 2-peer WebRTC Voice Chat signaling (join -> offer -> answer -> ice -> nudge -> mute -> drop -> rejoin!)
+      wsA.send(JSON.stringify({ type: 'voice_join', muted: false }));
+      wsB.send(JSON.stringify({ type: 'voice_join', muted: false }));
+
+      await readA.waitFor(
+        (m) =>
+          m.type === 'room_state' && (m.state as ClientRoomState).voiceParticipants.length === 2,
+      );
+      await readB.waitFor(
+        (m) =>
+          m.type === 'room_state' && (m.state as ClientRoomState).voiceParticipants.length === 2,
+      );
+
+      // Offer A -> B
+      wsA.send(
+        JSON.stringify({
+          type: 'voice_signal',
+          toGuestId: friendRoom.viewerGuestId,
+          signal: { kind: 'offer', sdp: { type: 'offer', sdp: 'v=0 fake-offer' } },
+        }),
+      );
+      const offerOnB = await readB.waitFor(
+        (m) =>
+          m.type === 'voice_signal' &&
+          (m.signal as { kind?: string }).kind === 'offer',
+      );
+      expect(offerOnB.fromGuestId).toBe(hostRoom.viewerGuestId);
+
+      // Answer B -> A
+      wsB.send(
+        JSON.stringify({
+          type: 'voice_signal',
+          toGuestId: hostRoom.viewerGuestId,
+          signal: { kind: 'answer', sdp: { type: 'answer', sdp: 'v=0 fake-answer' } },
+        }),
+      );
+      const answerOnA = await readA.waitFor(
+        (m) =>
+          m.type === 'voice_signal' &&
+          (m.signal as { kind?: string }).kind === 'answer',
+      );
+      expect(answerOnA.fromGuestId).toBe(friendRoom.viewerGuestId);
+
+      // Nudge recovery signal B -> A
+      wsB.send(
+        JSON.stringify({
+          type: 'voice_signal',
+          toGuestId: hostRoom.viewerGuestId,
+          signal: { kind: 'nudge' },
+        }),
+      );
+      const nudgeOnA = await readA.waitFor(
+        (m) =>
+          m.type === 'voice_signal' &&
+          (m.signal as { kind?: string }).kind === 'nudge',
+      );
+      expect(nudgeOnA.fromGuestId).toBe(friendRoom.viewerGuestId);
+
+      // Built-in 16kHz µ-law WebSocket Voice Audio Relay delivers speech packets from A -> B (and NOT back to A!)
+      wsA.send(JSON.stringify({ type: 'voice_audio', data: 'f39/f39/f39/', sr: 16000 }));
+      const audioOnB = await readB.waitFor((m) => m.type === 'voice_audio');
+      expect(audioOnB.fromGuestId).toBe(hostRoom.viewerGuestId);
+      expect(audioOnB.data).toBe('f39/f39/f39/');
+      expect(audioOnB.sr).toBe(16000);
+
+      // Mute toggle
+      wsA.send(JSON.stringify({ type: 'voice_mute', muted: true }));
+      const mutedOnB = await readB.waitFor(
+        (m) =>
+          m.type === 'room_state' &&
+          (m.state as ClientRoomState).voiceParticipants.some(
+            (p) => p.guestId === hostRoom.viewerGuestId && p.muted === true,
+          ),
+      );
+      expect(mutedOnB.type).toBe('room_state');
+
+      // Disconnect Friend -> Host receives voice_peer_left, Friend reconnects & rejoins voice cleanly!
+      wsB.close();
+      const leftMsg = await readA.waitFor((m) => m.type === 'voice_peer_left');
+      expect(leftMsg.guestId).toBe(friendRoom.viewerGuestId);
+
+      const wsB2 = await openWs(`${wsBase}/ws?room=${hostRoom.roomCode}&wsToken=${encodeURIComponent(friendToken)}`);
+      const readB2 = createWsReader(wsB2);
+      try {
+        wsB2.send(JSON.stringify({ type: 'voice_join', muted: false }));
+        await readA.waitFor(
+          (m) =>
+            m.type === 'room_state' && (m.state as ClientRoomState).voiceParticipants.length === 2,
+        );
+        wsA.send(
+          JSON.stringify({
+            type: 'voice_signal',
+            toGuestId: friendRoom.viewerGuestId,
+            signal: { kind: 'offer', sdp: { type: 'offer', sdp: 'v=0 rejoin-offer' } },
+          }),
+        );
+        const rejoinOffer = await readB2.waitFor(
+          (m) =>
+            m.type === 'voice_signal' &&
+            (m.signal as { kind?: string }).kind === 'offer',
+        );
+        expect(rejoinOffer.fromGuestId).toBe(hostRoom.viewerGuestId);
+      } finally {
+        wsB2.close();
+      }
+    } finally {
+      wsA.close();
+      wsB.close();
+    }
   });
 });

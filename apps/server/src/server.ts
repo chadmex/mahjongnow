@@ -115,6 +115,49 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
   // Health check
   app.get('/api/health', async () => ({ ok: true, service: 'mahjongnow' }));
 
+  // WebRTC ICE/TURN server config (supports ICE_SERVERS_JSON or METERED_DOMAIN/METERED_API_KEY env overrides,
+  // with STUN + OpenRelay TURN port 80/443 UDP+TCP+TLS fallback for 4G/Symmetric NAT!)
+  app.get('/api/ice-servers', async () => {
+    const customJson = process.env.ICE_SERVERS_JSON?.trim();
+    if (customJson) {
+      try {
+        const parsed = JSON.parse(customJson) as unknown;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return { iceServers: parsed };
+        }
+      } catch {
+        // fall through to default servers
+      }
+    }
+
+    const meteredDomain = process.env.METERED_DOMAIN?.trim();
+    const meteredKey = process.env.METERED_API_KEY?.trim();
+    if (meteredDomain && meteredKey) {
+      try {
+        const res = await fetch(
+          `https://${encodeURIComponent(meteredDomain)}/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredKey)}`,
+        );
+        if (res.ok) {
+          const data = (await res.json()) as unknown;
+          if (Array.isArray(data) && data.length > 0) {
+            return { iceServers: data };
+          }
+        }
+      } catch {
+        // fall through to public openrelay fallback
+      }
+    }
+
+    return {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun.cloudflare.com:3478' },
+      ],
+    };
+  });
+
   // Guest session endpoints
   app.get('/api/session', async (request, reply) => {
     const session = resolveSession(request, reply);
@@ -250,6 +293,42 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     return result.state;
   });
 
+  // HTTP fallback for Live Table Chat (guarantees chat delivers even during momentary mobile 4G WS reconnects!)
+  app.post<{ Params: { code: string }; Body: { text?: string } }>(
+    '/api/rooms/:code/chat',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      const text = typeof request.body?.text === 'string' ? request.body.text.trim() : '';
+      if (!text) {
+        return reply.code(400).send({ error: 'Message cannot be empty.' });
+      }
+      const ok = rooms.addChatMessage(request.params.code, session, text);
+      if (!ok) {
+        return reply.code(404).send({ error: 'Table not found.' });
+      }
+      const state = rooms.getRoomState(request.params.code, session);
+      return state ?? { ok: true };
+    },
+  );
+
+  // HTTP fallback for Quick Reactions
+  app.post<{ Params: { code: string }; Body: { emoji?: string; label?: string } }>(
+    '/api/rooms/:code/react',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      const ok = rooms.broadcastReaction(
+        request.params.code,
+        session,
+        typeof request.body?.emoji === 'string' ? request.body.emoji : '',
+        typeof request.body?.label === 'string' ? request.body.label : '',
+      );
+      if (!ok) {
+        return reply.code(400).send({ error: 'Could not send reaction.' });
+      }
+      return { ok: true };
+    },
+  );
+
   // Real-time WebSocket connection scoped to room + authenticated by HttpOnly cookie (or cross-origin wsToken)
   app.get<{ Querystring: { room?: string; wsToken?: string } }>(
     '/ws',
@@ -295,6 +374,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             muted?: boolean;
             toGuestId?: string;
             signal?: unknown;
+            data?: string;
+            sr?: number;
             text?: string;
             emoji?: string;
             label?: string;
@@ -304,6 +385,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
               | 'slipper'
               | 'pie'
               | 'tomato'
+              | 'coffee'
               | 'boba'
               | 'duck'
               | 'table_slam';
@@ -449,6 +531,11 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
 
           if (parsed.type === 'voice_signal' && typeof parsed.toGuestId === 'string' && parsed.signal) {
             rooms.relayVoiceSignal(roomCode, session, parsed.toGuestId, parsed.signal);
+            return;
+          }
+
+          if (parsed.type === 'voice_audio' && typeof parsed.data === 'string') {
+            rooms.relayVoiceAudio(roomCode, session, parsed.data, parsed.sr);
           }
         } catch {
           socket.send(JSON.stringify({ type: 'error', error: 'Malformed WebSocket message.' }));

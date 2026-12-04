@@ -188,3 +188,26 @@ export function submitRoomActionHttp(
     body: JSON.stringify({ action, actionId, expectedVersion }),
   });
 }
+
+export function sendRoomChatHttp(code: string, text: string): Promise<ClientRoomState> {
+  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/chat`, {
+    method: 'POST',
+    body: JSON.stringify({ text }),
+  });
+}
+
+export function sendRoomReactionHttp(
+  code: string,
+  emoji: string,
+  label: string,
+): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/api/rooms/${encodeURIComponent(code)}/react`, {
+    method: 'POST',
+    body: JSON.stringify({ emoji, label }),
+  });
+}
+
+export async function fetchIceServers(): Promise<RTCIceServer[]> {
+  const data = await requestJson<{ iceServers?: RTCIceServer[] }>('/api/ice-servers');
+  return Array.isArray(data.iceServers) ? data.iceServers : [];
+}

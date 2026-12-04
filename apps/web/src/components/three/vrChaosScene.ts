@@ -3,7 +3,7 @@ import type { TileKind } from '@mahjongnow/engine';
 import { getTileFaceTexture } from './tileTextures';
 
 export type ChaosSide = 'top' | 'left' | 'right';
-export type VrChaosPropKind = 'tile_bonk' | 'slipper' | 'pie' | 'tomato' | 'duck' | 'boba';
+export type VrChaosPropKind = 'tile_bonk' | 'slipper' | 'pie' | 'tomato' | 'coffee' | 'duck' | 'boba';
 export type VrHitStyle = 'slap' | VrChaosPropKind;
 
 export interface VrAvatarRig {
@@ -29,6 +29,7 @@ export interface VrAvatarRig {
   starsGroup: THREE.Group;
   pieSplat: THREE.Group;
   tomatoSplat: THREE.Group;
+  coffeeSplat: THREE.Group;
   bobaSplat: THREE.Group;
   slapMark: THREE.Mesh;
   hitTime: number;
@@ -36,6 +37,7 @@ export interface VrAvatarRig {
   jumpTime: number;
   pieSplatTime: number;
   tomatoSplatTime: number;
+  coffeeSplatTime: number;
   bobaSplatTime: number;
   slapMarkTime: number;
   rageLevel: number;
@@ -329,6 +331,35 @@ function makeBobaCup(): THREE.Group {
   return g;
 }
 
+/** Hot Takeaway Kopi / Coffee Cup for splashing opponents! */
+function makeCoffeeCup(): THREE.Group {
+  const g = new THREE.Group();
+  const cupMat = new THREE.MeshStandardMaterial({ color: 0xf4eee6, roughness: 0.55 });
+  const sleeveMat = new THREE.MeshStandardMaterial({ color: 0xa46b3e, roughness: 0.72 });
+  const lidMat = new THREE.MeshStandardMaterial({ color: 0x241d19, roughness: 0.32 });
+  const coffeeMat = new THREE.MeshStandardMaterial({ color: 0x3b1d0d, roughness: 0.16 });
+
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.27, 0.92, 14), cupMat);
+  g.add(cup);
+
+  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.31, 0.36, 14), sleeveMat);
+  sleeve.position.y = 0.04;
+  g.add(sleeve);
+
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.39, 0.12, 14), lidMat);
+  lid.position.y = 0.49;
+  g.add(lid);
+
+  // Splashing hot coffee wave bursting out the top!
+  const splash = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), coffeeMat);
+  splash.position.set(0.08, 0.64, 0.05);
+  splash.scale.set(1.1, 0.8, 1.1);
+  g.add(splash);
+
+  g.scale.setScalar(1.12);
+  return g;
+}
+
 function makeFlyingTileProp(tileKind?: TileKind | null): THREE.Group {
   const g = new THREE.Group();
   const ivory = new THREE.MeshStandardMaterial({ color: 0xfbf5e8, roughness: 0.36 });
@@ -412,6 +443,38 @@ function makeFaceTomatoSplat(): THREE.Group {
     const s = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 6), seedMat);
     s.position.set(x, y, z);
     g.add(s);
+  }
+  g.visible = false;
+  return g;
+}
+
+function makeFaceCoffeeSplat(): THREE.Group {
+  const g = new THREE.Group();
+  const espressoMat = new THREE.MeshStandardMaterial({ color: 0x3b1d0c, roughness: 0.18 });
+  const foamMat = new THREE.MeshStandardMaterial({ color: 0xe6c8a3, roughness: 0.4 });
+
+  const blobs: [number, number, number, number][] = [
+    [0.02, 0.8, 1.01, 0.44],
+    [-0.38, 0.96, 0.92, 0.24],
+    [0.42, 0.76, 0.92, 0.24],
+    [-0.18, 0.42, 0.97, 0.2],
+    [0.2, 0.34, 0.98, 0.15],
+  ];
+  for (const [x, y, z, r] of blobs) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), espressoMat);
+    m.scale.set(1.18, 1.02, 0.24);
+    m.position.set(x, y, z);
+    g.add(m);
+  }
+  const foamSpots: [number, number, number][] = [
+    [-0.14, 0.9, 1.09],
+    [0.18, 0.78, 1.09],
+    [0.0, 0.62, 1.09],
+  ];
+  for (const [x, y, z] of foamSpots) {
+    const f = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), foamMat);
+    f.position.set(x, y, z);
+    g.add(f);
   }
   g.visible = false;
   return g;
@@ -584,6 +647,7 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
   // Persistent 3D Slapstick Face Splats & Slap Cheek Mark!
   const pieSplat = makeFacePieSplat();
   const tomatoSplat = makeFaceTomatoSplat();
+  const coffeeSplat = makeFaceCoffeeSplat();
   const bobaSplat = makeFaceBobaSplat();
   const slapMark = new THREE.Mesh(
     new THREE.SphereGeometry(0.24, 10, 8),
@@ -592,7 +656,7 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
   slapMark.scale.set(1.2, 0.85, 0.2);
   slapMark.position.set(0.52, 0.62, 0.84);
   slapMark.visible = false;
-  headPivot.add(pieSplat, tomatoSplat, bobaSplat, slapMark);
+  headPivot.add(pieSplat, tomatoSplat, coffeeSplat, bobaSplat, slapMark);
 
   // Removable Hat / Accessory Group (launches spinning when bonked or slapped!)
   const hatGroup = new THREE.Group();
@@ -700,6 +764,7 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     starsGroup,
     pieSplat,
     tomatoSplat,
+    coffeeSplat,
     bobaSplat,
     slapMark,
     hitTime: 0,
@@ -707,6 +772,7 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     jumpTime: 0,
     pieSplatTime: 0,
     tomatoSplatTime: 0,
+    coffeeSplatTime: 0,
     bobaSplatTime: 0,
     slapMarkTime: 0,
     rageLevel: 0,
@@ -773,6 +839,7 @@ export function createVrChaosSystem(): VrChaosSystem {
     const configs: Record<VrHitStyle, { colors: number[]; star: boolean; count: number; scale: number }> = {
       pie: { colors: [0xfffef9, 0xfff7e6, 0xe61c2c], star: false, count: 14, scale: 1.35 },
       tomato: { colors: [0xe61919, 0xb80f0f, 0xffd166], star: false, count: 14, scale: 1.1 },
+      coffee: { colors: [0x3b1d0c, 0x6b3a1e, 0xe6c8a3], star: false, count: 15, scale: 1.12 },
       boba: { colors: [0xdba063, 0x1c110c, 0x26160f], star: false, count: 13, scale: 1.0 },
       duck: { colors: [0xffdc2e, 0xf97316, 0xfff59d], star: true, count: 11, scale: 1.0 },
       slipper: { colors: [0x2563eb, 0xffdf36, 0xff5a36], star: true, count: 13, scale: 1.15 },
@@ -877,6 +944,11 @@ export function createVrChaosSystem(): VrChaosSystem {
       } else if (style === 'tomato') {
         rig.tomatoSplatTime = 3.8;
         rig.tomatoSplat.visible = true;
+      } else if (style === 'coffee') {
+        rig.coffeeSplatTime = 4.0;
+        rig.coffeeSplat.visible = true;
+        // Hot coffee immediately steams their ears!
+        rig.rageLevel = Math.max(rig.rageLevel, 2);
       } else if (style === 'boba') {
         rig.bobaSplatTime = 3.4;
         rig.bobaSplat.visible = true;
@@ -929,11 +1001,13 @@ export function createVrChaosSystem(): VrChaosSystem {
             ? makeCreamPie()
             : kind === 'tomato'
               ? makeTomato()
-              : kind === 'duck'
-                ? makeRubberDuck()
-                : kind === 'boba'
-                  ? makeBobaCup()
-                  : makeFlyingTileProp(tileKind);
+              : kind === 'coffee'
+                ? makeCoffeeCup()
+                : kind === 'duck'
+                  ? makeRubberDuck()
+                  : kind === 'boba'
+                    ? makeBobaCup()
+                    : makeFlyingTileProp(tileKind);
       const startPos = getSideOriginPos(fromSide);
       const targetPos = getTargetFacePos(targetSide);
       mesh.position.copy(startPos);
@@ -995,6 +1069,10 @@ export function createVrChaosSystem(): VrChaosSystem {
         if (rig.tomatoSplatTime > 0) {
           rig.tomatoSplatTime = Math.max(0, rig.tomatoSplatTime - dtSec);
           rig.tomatoSplat.visible = rig.tomatoSplatTime > 0;
+        }
+        if (rig.coffeeSplatTime > 0) {
+          rig.coffeeSplatTime = Math.max(0, rig.coffeeSplatTime - dtSec);
+          rig.coffeeSplat.visible = rig.coffeeSplatTime > 0;
         }
         if (rig.bobaSplatTime > 0) {
           rig.bobaSplatTime = Math.max(0, rig.bobaSplatTime - dtSec);

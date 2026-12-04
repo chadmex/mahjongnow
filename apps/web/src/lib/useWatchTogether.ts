@@ -1,13 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RoomWatchState } from '@mahjongnow/engine';
 import type { ConnectionState, IncomingMusicSignal, RoomMediaHandlers } from './useRoomSocket';
-
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun2.l.google.com:19302' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-];
+import { getIceServers, getIceServersSync } from './iceServers';
 
 export interface UseWatchTogetherOptions {
   roomCode: string | null;
@@ -57,6 +51,13 @@ export function useWatchTogether({
   const viewerPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const viewerMediaStreamRef = useRef<MediaStream | null>(null);
   const viewerOfferStartedAtRef = useRef<number>(0);
+  const iceServersRef = useRef<RTCIceServer[]>(getIceServersSync());
+
+  useEffect(() => {
+    void getIceServers().then((servers) => {
+      iceServersRef.current = servers;
+    });
+  }, []);
 
   const cleanupViewer = useCallback(() => {
     if (viewerPcRef.current) {
@@ -114,7 +115,7 @@ export function useWatchTogether({
         }
       }
 
-      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      const pc = new RTCPeerConnection({ iceServers: iceServersRef.current, iceCandidatePoolSize: 4 });
       const slot: HostPeerSlot = { pc, pendingIce: [] };
       hostPeersRef.current.set(viewerGuestId, slot);
 
@@ -208,7 +209,7 @@ export function useWatchTogether({
           cleanupViewer();
           setViewerStatus('connecting');
           viewerOfferStartedAtRef.current = Date.now();
-          const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+          const pc = new RTCPeerConnection({ iceServers: iceServersRef.current, iceCandidatePoolSize: 4 });
           const assembledStream = new MediaStream();
           viewerPcRef.current = pc;
           viewerMediaStreamRef.current = assembledStream;
