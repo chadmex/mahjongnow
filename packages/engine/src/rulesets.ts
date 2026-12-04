@@ -14,6 +14,8 @@ export const RULESET_LIST: readonly RulesetMeta[] = [
     supportsSpecialHands: false,
     deadWallSize: 0,
     roundTargetHands: null,
+    startingHandSize: 13,
+    requiredMelds: 4,
   },
   {
     id: 'hk-new18',
@@ -28,6 +30,41 @@ export const RULESET_LIST: readonly RulesetMeta[] = [
     supportsSpecialHands: true,
     deadWallSize: 0,
     roundTargetHands: null,
+    startingHandSize: 13,
+    requiredMelds: 4,
+  },
+  {
+    id: 'sg-my',
+    shortName: 'SG / MY',
+    name: 'Singapore & Malaysia (星馬麻將 · 1–5 Tai + Animals)',
+    chinese: '星馬麻將',
+    tagline: '1–5 Tai · Cat/Mouse/Rooster/Centipede Instant Payout · Shooter Pays',
+    unitLabel: 'Tai',
+    startingScore: 1000,
+    minScoreToWin: 1,
+    supportsRiichi: false,
+    supportsSpecialHands: true,
+    deadWallSize: 0,
+    roundTargetHands: null,
+    startingHandSize: 13,
+    requiredMelds: 4,
+    hasAnimals: true,
+  },
+  {
+    id: 'tw-16',
+    shortName: 'Taiwan 16',
+    name: 'Taiwanese 16-Tile (台灣16張 · 5 Melds + Pair)',
+    chinese: '台灣16張',
+    tagline: '16-Tile Hand (17 on East) · 5 Melds + 1 Pair · Classic Tai Scoring',
+    unitLabel: 'Tai',
+    startingScore: 1000,
+    minScoreToWin: 0,
+    supportsRiichi: false,
+    supportsSpecialHands: false,
+    deadWallSize: 0,
+    roundTargetHands: null,
+    startingHandSize: 16,
+    requiredMelds: 5,
   },
   {
     id: 'riichi',
@@ -42,6 +79,8 @@ export const RULESET_LIST: readonly RulesetMeta[] = [
     supportsSpecialHands: true,
     deadWallSize: 14,
     roundTargetHands: null,
+    startingHandSize: 13,
+    requiredMelds: 4,
   },
   {
     id: 'mcr',
@@ -56,6 +95,8 @@ export const RULESET_LIST: readonly RulesetMeta[] = [
     supportsSpecialHands: true,
     deadWallSize: 0,
     roundTargetHands: null,
+    startingHandSize: 13,
+    requiredMelds: 4,
   },
   {
     id: 'orama-18',
@@ -70,6 +111,8 @@ export const RULESET_LIST: readonly RulesetMeta[] = [
     supportsSpecialHands: true,
     deadWallSize: 0,
     roundTargetHands: 8,
+    startingHandSize: 13,
+    requiredMelds: 4,
   },
 ] as const;
 
@@ -81,6 +124,8 @@ export function isValidRulesetId(value: unknown): value is RulesetId {
   return (
     value === 'hk-136-v1' ||
     value === 'hk-new18' ||
+    value === 'sg-my' ||
+    value === 'tw-16' ||
     value === 'riichi' ||
     value === 'mcr' ||
     value === 'orama-18'

@@ -77,9 +77,30 @@ const SCORING_CHEAT_SHEETS: Record<
       { name: 'Self-Draw Payout (×8)', zh: '自摸', val: 'Pts × 8', note: 'Winner gains pts × 8; opponents stay non-negative' },
       { name: 'Discard Win Payout (×6 / ×1 / 0)', zh: '點炮', val: 'Pts × 6', note: 'Winner ×6, two neutral players +1× each, discarder 0' },
       { name: 'All Simples / Pinfu / Dragon or Wind', zh: '斷么 / 平糊 / 番牌', val: '1–2 Pts', note: 'Stack patterns to hit the 5-pt minimum!' },
-      { name: 'All Pongs / Half Flush / Straight / 7 Pairs', zh: '對對 / 混一色 / 一條龍 / 七對', val: '3–6 Pts', note: 'Reliable 5+ point tournament hands' },
-      { name: 'Pure Flush / Little 3 Dragons / All Terminals', zh: '清一色 / 小三元 / 混老頭', val: '7–10 Pts', note: 'Big tournament swing hands' },
+      { name: 'All Pongs / Half Flush / Pure Straight', zh: '對對 / 混一色 / 一條龍', val: '3–4 Pts', note: 'Reliable tournament builders' },
+      { name: 'Seven Pairs / Pure Flush / Little 3 Dragons', zh: '七對 / 清一色 / 小三元', val: '5–8 Pts', note: 'Instant 5+ point qualifiers!' },
       { name: 'Limit Hands (13 Orphans / Big 3 Dragons / 4 Winds)', zh: '例牌滿分', val: '18 Pts', note: 'Maximum 18-point cap per hand!' },
+    ],
+  },
+  'sg-my': {
+    minRule: '1 Tai minimum · 5 Tai Shooter-Pays Limit (包牌) · 4 Animals (🐱🐭🐓🐛) instant bite payouts!',
+    rows: [
+      { name: 'Animal Bonus (Cat / Mouse / Rooster / Centipede)', zh: '動物牌', val: '+1 Tai each', note: 'Auto-revealed on draw! Matching predator pair triggers instant bite payout!' },
+      { name: 'Dragon / Seat Wind / Round Wind / All Chows', zh: '三元 / 風牌 / 平糊', val: '+1 Tai', note: 'Quickest ways to reach the 1-Tai minimum' },
+      { name: 'All Pongs / Half Flush', zh: '對對糊 / 混一色', val: '+2 Tai', note: 'Classic Singapore & Malaysia kopitiam staples' },
+      { name: 'Pure Flush / Lesser Three Dragons', zh: '清一色 / 小三元', val: '+4 Tai', note: 'Heavy 4-Tai punishers' },
+      { name: 'Shooter Pays (Bao Pai) on Discard Win', zh: '放銃包牌', val: 'Full Payout', note: 'Whoever feeds Ron pays the entire table’s share!' },
+      { name: '5 Tai Limit (13 Orphans / Big 3 Dragons / All Honors)', zh: '滿台 / 爆台', val: '5 Tai Max', note: 'Instant 5-Tai ceiling!' },
+    ],
+  },
+  'tw-16': {
+    minRule: '16-Tile Hand (17 on draw!) · 5 Melds + 1 Pair · Base + Per-Tai Scoring',
+    rows: [
+      { name: 'Dealer / Streak / Self-Draw / Concealed', zh: '莊家 / 自摸 / 門清', val: '+1–3 Tai', note: 'Menzen Tsumo (門清一摸三) awards +3 Tai!' },
+      { name: 'Dragon / Seat Wind / Round Wind / All Chows', zh: '三元 / 風牌 / 平糊', val: '+1–2 Tai', note: 'Stackable across 5 full melds!' },
+      { name: 'All Pongs / Half Flush', zh: '碰碰糊 / 湊一色', val: '+4 Tai', note: 'Five triplets or single suit + honors' },
+      { name: 'Pure Flush / Small Three Dragons', zh: '清一色 / 小三元', val: '+4–8 Tai', note: 'Massive Taiwanese 16-tile payouts' },
+      { name: 'Big Three Dragons / Four Winds / Five Concealed', zh: '大三元 / 大四喜 / 五暗刻', val: '+8–16 Tai', note: 'Legendary 16-tile monster hands!' },
     ],
   },
 };
@@ -98,8 +119,8 @@ export function LearnModal({ open, onClose, activeRuleset = 'hk-136-v1' }: Learn
           <div className="mj-modal-title">
             <BookOpen size={18} />
             <div>
-              <h2>How to Play — 5 Rulesets &amp; VR Fun Mode</h2>
-              <p>HK Classic · HK New 18 · Japanese Riichi · Chinese MCR · Indonesia ORAMA 18</p>
+              <h2>How to Play — 7 Rulesets &amp; VR Fun Mode</h2>
+              <p>HK Classic · HK New 18 · Riichi · MCR · ORAMA 18 · SG/MY Animals · Taiwan 16</p>
             </div>
           </div>
           <button type="button" className="mj-icon-btn" onClick={onClose} aria-label="Close guide">
@@ -124,7 +145,7 @@ export function LearnModal({ open, onClose, activeRuleset = 'hk-136-v1' }: Learn
             className={`mj-tab ${tab === 'modes' ? 'is-active' : ''}`}
             onClick={() => setTab('modes')}
           >
-            <Globe size={14} /> 5 Modes
+            <Globe size={14} /> 7 Modes
           </button>
           <button
             type="button"
@@ -211,6 +232,10 @@ export function LearnModal({ open, onClose, activeRuleset = 'hk-136-v1' }: Learn
                       'Official Chinese Competition Rules (國標麻將). Strictly requires 8 Fan minimum (with official 8-Fan Chicken Hand for pure 0-fan shapes), 81-pattern competition scoring including Mixed Straight, Reversible Tiles, Seven Pairs (24), Knitted Honors (12/24), and 8-pt base payout.'}
                     {r.id === 'orama-18' &&
                       'Indonesia PB ORAMA 108 competitive sport format. 8-hand rounds, 5-point minimum, non-negative scoring starting from 0: Self-Draw pays Winner ×8, Discard Win pays Winner ×6, neutral players ×1 each, and discarder 0.'}
+                    {r.id === 'sg-my' &&
+                      'Beloved Singapore & Malaysia rules (1–5 Tai cap). Features 4 live Animal bonus tiles (Cat 🐱, Mouse 🐭, Rooster 🐓, Centipede 🐛) with instant predator bite payouts and classic Shooter Pays (包牌) discard liability!'}
+                    {r.id === 'tw-16' &&
+                      'Authentic Taiwanese 16-Tile Mahjong (台灣十六張). Every player starts with 16 tiles (17 on draw!) and builds 5 Melds + 1 Pair with Base + stackable Tai scoring and Menzen Tsumo (+3 Tai)!'}
                   </p>
                 </div>
               ))}

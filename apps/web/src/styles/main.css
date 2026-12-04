@@ -4925,15 +4925,21 @@ input:focus-visible {
 }
 
 .mj-pov-splat__stamp {
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: break-word;
   padding: 12px 24px;
   border-radius: 14px;
   border: 3px solid #ffd166;
   background: rgba(196, 36, 26, 0.88);
   color: #fffaf4;
-  font-size: clamp(26px, 5vw, 42px);
+  font-size: clamp(22px, 5vw, 40px);
   font-weight: 900;
-  letter-spacing: 0.05em;
-  transform: rotate(-8deg);
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  transform: rotate(-6deg);
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
 }
 
@@ -5130,8 +5136,9 @@ input:focus-visible {
   left: 50%;
   transform: translateX(-50%);
   z-index: 22;
-  max-width: min(88%, 340px);
+  max-width: calc(100% - 24px);
   width: max-content;
+  white-space: normal;
   box-sizing: border-box;
   padding: 7px 14px;
   border-radius: 10px;
@@ -5297,11 +5304,13 @@ input:focus-visible {
 .mj-pov-splat.is-wipeable {
   pointer-events: auto;
   cursor: grab;
+  touch-action: none;
+  inset: 0 0 18% 0;
 }
 
 .mj-pov-splat__wipe-hint {
   position: absolute;
-  bottom: 18%;
+  bottom: 12%;
   left: 50%;
   transform: translateX(-50%);
   padding: 4px 10px;
@@ -5318,6 +5327,9 @@ input:focus-visible {
   position: relative;
   overflow: hidden;
   user-select: none;
+}
+
+.mj-chaos-btn.is-flip-hold.is-charging {
   touch-action: none;
 }
 
@@ -5909,6 +5921,13 @@ input:focus-visible {
   .mj-3d-badge--bottom {
     bottom: 4px;
     left: 6px;
+    max-width: calc(100% - 134px);
+  }
+
+  .mj-3d-badge .mj-wind-medallion {
+    width: 22px;
+    height: 22px;
+    font-size: 12px;
   }
 
   /* Move Last Discard Card to bottom-right pill on phones so it NEVER collides with Top or Right seat badges! */
@@ -5930,6 +5949,8 @@ input:focus-visible {
     --tile-w: 30px;
     --tile-h: 41px;
     --tile-radius: 5px;
+    --slab-ivory: 1.5px;
+    --slab-back: 2.5px;
   }
 
   .mj-last-discard-card__meta {
@@ -5962,10 +5983,12 @@ input:focus-visible {
     height: 40px;
   }
 
-  /* Prevent iOS Safari auto-zoom when tapping chat or lobby text inputs! */
+  /* Prevent iOS Safari auto-zoom when tapping chat, watch, guest, or lobby text inputs! */
   .mj-chat-form .mj-input,
   .mj-lobby-chat__form .mj-input,
   .mj-lobby-name-controls .mj-input,
+  .mj-guest-form .mj-input,
+  .mj-watch-popover .mj-input,
   .mj-music-input,
   .mj-join-code-input {
     font-size: 16px;
@@ -5989,8 +6012,25 @@ input:focus-visible {
   }
 
   .mj-pov-splat__stamp {
-    padding: 8px 16px;
-    font-size: clamp(20px, 5.5vw, 30px);
+    padding: 8px 14px;
+    font-size: clamp(18px, 5vw, 26px);
+    max-width: calc(100% - 24px);
+    white-space: normal;
+  }
+
+  /* Soundboard & Drip popovers dock as full-width bottom sheet on mobile so nothing clips off-screen! */
+  .mj-chaos-popover {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-height: 70dvh;
+    overflow-y: auto;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    padding: 14px 14px max(16px, env(safe-area-inset-bottom));
+    z-index: 110;
   }
 
   .mj-vr-toggle-pill {
@@ -6012,6 +6052,8 @@ input:focus-visible {
     overflow-x: auto;
     scrollbar-width: none;
     padding-bottom: 1px;
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 90%, transparent 100%);
+    mask-image: linear-gradient(90deg, #000 0%, #000 90%, transparent 100%);
   }
 
   .mj-chaos-btns::-webkit-scrollbar {
@@ -6156,15 +6198,37 @@ input:focus-visible {
     font-size: 12.5px;
   }
 
-  /* Unified fixed 2-row × 7-col mobile rack: slot 14 (NEW drawn tile) sits cleanly in row 2 with ZERO vertical jump! */
+  /* Unified fixed 2-row × 7-col mobile rack: clean row-gap (no badge collision) & single safe-area inset! */
+  .mj-rack-wrapper {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
   .mj-rack {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
     justify-items: center;
     align-items: end;
-    padding: 8px 6px max(10px, env(safe-area-inset-bottom));
+    padding: 10px 6px 8px;
     border-radius: 12px;
-    gap: 4px 3px;
+    gap: 10px 3px;
+    min-height: 122px;
+  }
+
+  .mj-rack.is-sixteen-tile {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    gap: 8px 2px;
+  }
+
+  .mj-rack.is-sixteen-tile .mj-tile--rack {
+    --tile-w: clamp(32px, 9.6vw, 40px);
+    --tile-h: clamp(44px, 13.2vw, 55px);
+  }
+
+  .mj-rack .mj-drawn-badge,
+  .mj-rack .mj-safe-badge {
+    top: -6px;
+    font-size: 8px;
+    padding: 1px 4px;
   }
 
   .mj-rack-main,
@@ -6206,7 +6270,7 @@ input:focus-visible {
   }
 
   .mj-hero-tray__tiles {
-    gap: 4px;
+    gap: 14px 4px;
   }
 
   .mj-hero-tray__footer {
@@ -6306,3 +6370,754 @@ input:focus-visible {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ==========================================================================
+   Vegas Infinite Parlor, Viral 9:16 Receipts, Daily 何切る, AI Coach, Raids & Voice Diag
+   ========================================================================== */
+
+/* Desktop fluid rack sizing when side drawer is open (prevents horizontal squeeze) */
+@media (min-width: 821px) {
+  .mj-rack.is-sixteen-tile .mj-tile--rack {
+    --tile-w: clamp(34px, 3.6vw, 46px);
+    --tile-h: clamp(46px, 4.9vw, 62px);
+  }
+}
+
+/* Landing Extras: Seeded Wall Challenge, Daily Nanikiru & AI Chaos Cage Match */
+.mj-seed-challenge-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(217, 169, 89, 0.16), rgba(185, 28, 28, 0.18));
+  border: 1px solid rgba(217, 169, 89, 0.55);
+  text-align: left;
+}
+
+.mj-seed-challenge-banner__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+}
+
+.mj-seed-challenge-banner__text strong {
+  color: var(--accent-gold);
+  font-size: 13.5px;
+}
+
+.mj-seed-challenge-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mj-hero-extras {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.mj-extra-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.mj-extra-pill:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent-gold);
+  background: rgba(217, 169, 89, 0.14);
+}
+
+.mj-extra-pill.is-cage {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.mj-extra-pill.is-cage:hover {
+  border-color: #f87171;
+  background: rgba(239, 68, 68, 0.22);
+}
+
+/* Lobby VR Shirt Swatches */
+.mj-drip-swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.mj-drip-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.mj-drip-swatch.is-active {
+  transform: scale(1.16);
+  border-color: #ffd166;
+  box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.45);
+}
+
+/* Voice Panel Live TX/RX Diagnostics + Effect Badge */
+.mj-voice-diag-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-secondary);
+}
+
+.mj-voice-effect-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+  font-weight: 800;
+  font-size: 10.5px;
+}
+
+.mj-btn--sm.is-active {
+  border-color: var(--accent-gold);
+  background: rgba(217, 169, 89, 0.2);
+  color: #fff6e0;
+}
+
+/* Combined NEW+SAFE badge, Coach highlight, and Seen count pip on PlayerRack */
+.mj-drawn-badge.is-safe-combo {
+  background: linear-gradient(90deg, #d97706, #16a34a);
+  color: #fff;
+}
+
+.mj-rack-tile-btn.is-coach-pick .mj-tile__body {
+  box-shadow: 0 0 0 2.5px #38bdf8, 0 8px 20px rgba(56, 189, 248, 0.38);
+}
+
+.mj-rack-tile-btn.is-coach-devil .mj-tile__body {
+  box-shadow: 0 0 0 2.5px #f43f5e, 0 8px 20px rgba(244, 63, 94, 0.45);
+}
+
+.mj-coach-pip {
+  position: absolute;
+  top: -9px;
+  right: -4px;
+  z-index: 6;
+  font-size: 13px;
+  line-height: 1;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.65));
+  pointer-events: none;
+}
+
+.mj-seen-pip {
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(12, 16, 22, 0.88);
+  border: 1px solid rgba(255, 209, 102, 0.55);
+  color: #ffd166;
+  font-size: 9.5px;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+.mj-seen-inline {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 209, 102, 0.14);
+  border: 1px solid rgba(255, 209, 102, 0.4);
+  color: #ffd166;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* Compact Auto / Bot Speed Popover + Coach Toggle */
+.mj-auto-menu-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.mj-auto-pill.is-devil {
+  background: rgba(244, 63, 94, 0.22);
+  border-color: #fb7185;
+  color: #ffe4e6;
+}
+
+.mj-auto-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: 230px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(18, 16, 15, 0.97);
+  border: 1px solid var(--accent-gold);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: #f7f1e6;
+}
+
+.mj-auto-popover__section {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-gold);
+  margin-top: 4px;
+}
+
+.mj-auto-popover__section:first-child {
+  margin-top: 0;
+}
+
+.mj-auto-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: #f3ece0;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mj-auto-row.is-on {
+  border-color: rgba(217, 169, 89, 0.55);
+  background: rgba(217, 169, 89, 0.16);
+}
+
+.mj-auto-row strong {
+  font-size: 10.5px;
+  color: #ffd166;
+}
+
+.mj-speed-pills {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.mj-speed-pill {
+  padding: 5px 4px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e8dfd0;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mj-speed-pill.is-active {
+  border-color: #ffd166;
+  background: rgba(255, 209, 102, 0.22);
+  color: #fffaf0;
+}
+
+/* AI Hand Coach Floating Advice Bar */
+.mj-coach-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  background: rgba(14, 24, 34, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+}
+
+.mj-coach-banner.is-devil {
+  background: rgba(38, 12, 18, 0.93);
+  border-color: rgba(244, 63, 94, 0.65);
+  color: #ffe4e6;
+}
+
+.mj-coach-banner__main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mj-coach-banner__main strong {
+  font-weight: 800;
+  color: #fff;
+}
+
+.mj-coach-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mj-coach-switch-btn {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Stephen Chow Live Commentator Caption */
+.mj-commentator-bar {
+  position: absolute;
+  bottom: 54px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 23;
+  max-width: min(92%, 440px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(12, 10, 14, 0.88);
+  border: 1px solid rgba(255, 209, 102, 0.5);
+  color: #fff4d6;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+}
+
+/* Roaming Loan Shark Offer Toast */
+.mj-loanshark-toast {
+  position: absolute;
+  top: 56px;
+  right: 12px;
+  z-index: 33;
+  max-width: min(320px, calc(100% - 24px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(36, 16, 12, 0.96);
+  border: 1.5px solid #f59e0b;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+  color: #fff7ed;
+}
+
+.mj-loanshark-toast__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+}
+
+.mj-loanshark-toast__body strong {
+  color: #fcd34d;
+  font-size: 12.5px;
+}
+
+.mj-loanshark-toast__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* 1.6s Celebration Anime Win Cut-In */
+.mj-win-cutin {
+  position: absolute;
+  inset: 0;
+  z-index: 34;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: radial-gradient(circle at center, rgba(168, 28, 22, 0.72), rgba(8, 6, 8, 0.78));
+  border: none;
+  color: #fffaf0;
+  cursor: pointer;
+  animation: winCutInPop 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mj-win-cutin__badge {
+  padding: 5px 16px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59e0b, #ef4444);
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+}
+
+.mj-win-cutin__winner {
+  font-size: clamp(28px, 6vw, 48px);
+  font-weight: 900;
+  text-shadow: 0 6px 24px rgba(0, 0, 0, 0.65);
+}
+
+.mj-win-cutin__score {
+  font-size: clamp(14px, 3vw, 20px);
+  font-weight: 800;
+  color: #fde68a;
+}
+
+.mj-win-cutin__skip {
+  margin-top: 8px;
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+@keyframes winCutInPop {
+  from {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 5th-Friend Spectator Rail + Bot Hot-Swap Bar */
+.mj-spectator-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(16, 20, 18, 0.92);
+  border: 1px solid rgba(217, 169, 89, 0.4);
+  color: #f3ece0;
+  font-size: 12.5px;
+}
+
+.mj-spectator-bar__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mj-spectator-bar__info span {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.mj-spectator-bar__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 3D Parlor Raid Panic Overlay & Stand-Up Freeroam Bar */
+.mj-raid-banner {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: calc(100% - 24px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(153, 27, 27, 0.94);
+  border: 2px solid #93c5fd;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 800;
+  box-shadow: 0 0 28px rgba(59, 130, 246, 0.55);
+  animation: raidStrobe 0.55s ease-in-out infinite alternate;
+}
+
+.mj-raid-banner.is-blackout {
+  background: rgba(10, 10, 16, 0.95);
+  border-color: #fde047;
+  box-shadow: 0 0 24px rgba(253, 224, 71, 0.35);
+  animation: none;
+}
+
+.mj-raid-hide-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 2px solid #fff;
+  background: #2563eb;
+  color: #fff;
+  font-weight: 900;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+@keyframes raidStrobe {
+  from {
+    border-color: #ef4444;
+    box-shadow: 0 0 24px rgba(239, 68, 68, 0.65);
+  }
+  to {
+    border-color: #3b82f6;
+    box-shadow: 0 0 24px rgba(59, 130, 246, 0.65);
+  }
+}
+
+.mj-freeroam-bar {
+  position: absolute;
+  top: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  max-width: calc(100% - 20px);
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(18, 16, 14, 0.92);
+  border: 1px solid var(--accent-gold);
+  backdrop-filter: blur(8px);
+}
+
+.mj-freeroam-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f7f1e6;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mj-freeroam-chip.is-active {
+  background: rgba(217, 169, 89, 0.28);
+  border-color: #ffd166;
+  color: #fff;
+}
+
+.mj-freeroam-chip.is-exit {
+  background: rgba(239, 68, 68, 0.25);
+  border-color: #f87171;
+}
+
+/* Clip Recorder Active Pill */
+.mj-chaos-btn.is-recording {
+  background: rgba(220, 38, 38, 0.88);
+  border-color: #fecaca;
+  color: #fff;
+  animation: parryPulse 0.7s ease-in-out infinite alternate;
+}
+
+/* SG/MY Animal Tags */
+.mj-animal-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  margin-left: 3px;
+}
+
+/* RoundResultModal Clean Top Bar + Ura-Dora Flip Accent */
+.mj-result-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.mj-result-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mj-seed-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.mj-dora-group.is-ura-flip {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(217, 169, 89, 0.14);
+  border: 1px solid rgba(217, 169, 89, 0.45);
+}
+
+/* 9:16 Shame Receipt Modal */
+.mj-receipt-modal {
+  max-width: 440px;
+  width: 100%;
+}
+
+.mj-receipt-preview-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 12px;
+}
+
+.mj-receipt-canvas {
+  width: min(260px, 68vw);
+  aspect-ratio: 9 / 16;
+  height: auto;
+  border-radius: 14px;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(217, 169, 89, 0.45);
+}
+
+.mj-receipt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* Daily 何切る (Nanikiru) 60s Puzzle Modal */
+.mj-nanikiru-modal {
+  max-width: 680px;
+  width: 100%;
+}
+
+.mj-nanikiru-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.mj-nanikiru-meta .is-urgent {
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+
+.mj-nanikiru-prompt {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin: 0 0 10px;
+}
+
+.mj-nanikiru-hand {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  padding: 12px 8px;
+  border-radius: 12px;
+  background: rgba(14, 42, 31, 0.65);
+  border: 1px solid rgba(217, 169, 89, 0.35);
+  margin-bottom: 12px;
+}
+
+.mj-nanikiru-tile-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.mj-nanikiru-tile-btn:not(:disabled):hover {
+  transform: translateY(-6px);
+}
+
+.mj-nanikiru-tile-btn.is-best .mj-tile__body {
+  box-shadow: 0 0 0 2.5px #22c55e, 0 8px 18px rgba(34, 197, 94, 0.4);
+}
+
+.mj-nanikiru-tile-btn.is-wrong .mj-tile__body {
+  box-shadow: 0 0 0 2.5px #ef4444;
+}
+
+.mj-nanikiru-result {
+  padding: 12px 14px;
+  border-radius: 10px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.mj-nanikiru-result.is-optimal {
+  background: rgba(22, 163, 74, 0.16);
+  border: 1px solid rgba(34, 197, 94, 0.5);
+}
+
+.mj-nanikiru-result.is-close {
+  background: rgba(217, 119, 6, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+}
+
+.mj-nanikiru-result.is-chonbo {
+  background: rgba(220, 38, 38, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.5);
+}
+
+.mj-nanikiru-result__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.mj-nanikiru-waits {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.mj-nanikiru-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+

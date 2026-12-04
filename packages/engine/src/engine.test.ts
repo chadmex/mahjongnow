@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  analyzeHandForCoach,
   applyAction,
+  buildNanikiruShareText,
   calculateScoreDeltas,
   chooseBotAction,
   createFullDeck,
   createInitialHand,
   evaluateWinningHand,
+  getDailyNanikiruPuzzle,
   getLegalActions,
   getWaitingTiles,
   isSeatFuriten,
@@ -669,5 +672,144 @@ describe('Hong Kong 136-Tile & Multi-Ruleset Engine', () => {
       isLastTile: false,
     });
     expect(oramaRejected).toBeNull();
+  });
+
+  it('blocks illegal win_tsumo immediately after Pon/Chi, rejects phantom 5th-copy waits, and detects HK Classic 13 Orphans waits', () => {
+    // Player 1 has an exposed Pong and 11 concealed tiles forming a complete shape,
+    // BUT drawnTileId is null (just claimed a Pong/Chi, must discard!) -> win_tsumo MUST be illegal!
+    const pongMeld: Meld = {
+      type: 'pong',
+      tiles: makeTiles(['2m', '2m', '2m'], 100),
+      fromSeat: 0,
+      claimedTileId: 102,
+    };
+    const afterCallHand = makeCustomHand({
+      rulesetId: 'hk-136-v1',
+      activeSeat: 1,
+      phase: 'discard',
+      players: {
+        0: makeSeat(0, makeTiles(['1m', '2m', '3m', '4p', '5p', '6p', '7s', '8s', '9s', 'E', 'S', 'W', 'N'], 0)),
+        1: makeSeat(
+          1,
+          makeTiles(['3m', '4m', '5m', '4p', '5p', '6p', '7s', '8s', '9s', 'C', 'C'], 20),
+          { melds: [pongMeld], drawnTileId: null },
+        ),
+        2: makeSeat(2, makeTiles(['1m', '2m', '3m', '4p', '5p', '6p', '7s', '8s', '9s', 'E', 'S', 'W', 'N'], 40)),
+        3: makeSeat(3, makeTiles(['1m', '2m', '3m', '4p', '5p', '6p', '7s', '8s', '9s', 'E', 'S', 'W', 'N'], 60)),
+      },
+    });
+    const postCallActions = getLegalActions(afterCallHand, 1).map((o) => o.action.type);
+    expect(postCallActions).not.toContain('win_tsumo');
+
+    // Phantom 5th-copy wait test: holding 4 copies of 5m across concealed+melds must NOT list 5m as a wait!
+    const kong5m: Meld = {
+      type: 'kong_exposed',
+      tiles: makeTiles(['5m', '5m', '5m', '5m'], 200),
+      fromSeat: 0,
+      claimedTileId: 203,
+    };
+    const waitsWithKong = getWaitingTiles(
+      makeTiles(['3m', '4m', '1p', '2p', '3p', '7s', '8s', '9s', 'C', 'C'], 10),
+      1,
+      'hk-136-v1',
+      [kong5m],
+    );
+    expect(waitsWithKong).toContain('2m');
+    expect(waitsWithKong).not.toContain('5m');
+
+    // HK Classic 13 Orphans waiting detection (all 13 terminals/honors!)
+    const thirteenOrphansReady = makeTiles(
+      ['1m', '9m', '1p', '9p', '1s', '9s', 'E', 'S', 'W', 'N', 'C', 'F', 'B'],
+      300,
+    );
+    const orphanWaits = getWaitingTiles(thirteenOrphansReady, 0, 'hk-136-v1');
+    expect(orphanWaits).toHaveLength(13);
+  });
+
+  it('supports Singapore/Malaysia (sg-my) Animals + Shooter Pays and Taiwanese 16-Tile (tw-16) 17-tile dealing & 5-meld wins', () => {
+    // SG/MY: Animal bonus tiles + Dragon Pong + Shooter Pays (包牌)
+    const sgTiles = makeTiles(
+      ['C', 'C', 'C', '2m', '3m', '4m', '4p', '5p', '6p', '6s', '7s', '8s', '5m', '5m'],
+      0,
+    );
+    const sgWin = evaluateWinningHand({
+      rulesetId: 'sg-my',
+      concealed: sgTiles,
+      melds: [],
+      winningTile: sgTiles[13]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'ron',
+      isReplacementDraw: false,
+      isLastTile: false,
+      bonusTiles: ['cat', 'mouse'],
+    });
+    expect(sgWin).not.toBeNull();
+    expect(sgWin!.unitLabel).toBe('Tai');
+    expect(sgWin!.fans.some((f) => f.code === 'sg_animals')).toBe(true);
+    const sgDeltas = calculateScoreDeltas(1, 'ron', 0, sgWin!.basePoints, {
+      rulesetId: 'sg-my',
+      totalFan: sgWin!.cappedFan,
+    });
+    expect(sgDeltas[1]).toBeGreaterThan(0);
+    expect(sgDeltas[0]).toBe(-sgDeltas[1]); // Shooter pays 100%!
+    expect(sgDeltas[2]).toBe(0);
+    expect(sgDeltas[3]).toBe(0);
+
+    // Taiwan 16-Tile: East starts with 17 tiles, others 16, and 5 melds + 1 pair wins!
+    const twHand = createInitialHand({ rulesetId: 'tw-16', seed: 'TWSEED99', now: 1000 });
+    expect(twHand.players[0].concealed).toHaveLength(17);
+    expect(twHand.players[1].concealed).toHaveLength(16);
+    expect(twHand.players[2].concealed).toHaveLength(16);
+    expect(twHand.players[3].concealed).toHaveLength(16);
+
+    const twWinTiles = makeTiles(
+      [
+        '1m', '2m', '3m',
+        '4m', '5m', '6m',
+        '2p', '3p', '4p',
+        '5s', '6s', '7s',
+        'C', 'C', 'C',
+        '8p', '8p',
+      ],
+      0,
+    );
+    const twWin = evaluateWinningHand({
+      rulesetId: 'tw-16',
+      concealed: twWinTiles,
+      melds: [],
+      winningTile: twWinTiles[16]!,
+      winningTileInConcealed: true,
+      seatWind: 'E',
+      prevalentWind: 'E',
+      winMethod: 'tsumo',
+      isReplacementDraw: false,
+      isLastTile: false,
+    });
+    expect(twWin).not.toBeNull();
+    expect(twWin!.unitLabel).toBe('Tai');
+    expect(twWin!.melds).toHaveLength(6); // 5 melds + 1 pair!
+  });
+
+  it('replays deterministic walls from handSeed and runs zero-cost AI Hand Coach & Daily 何切る puzzles', () => {
+    const h1 = createInitialHand({ rulesetId: 'riichi', seed: 'KOWLOON77', now: 1000 });
+    const h2 = createInitialHand({ rulesetId: 'riichi', seed: 'KOWLOON77', now: 2000 });
+    expect(h1.handSeed).toBe('KOWLOON77');
+    expect(h1.players[0].concealed.map((t) => t.kind)).toEqual(
+      h2.players[0].concealed.map((t) => t.kind),
+    );
+    expect(h1.wall.map((t) => t.kind)).toEqual(h2.wall.map((t) => t.kind));
+
+    const clientView = projectClientHandState(h1, 0);
+    const sensei = analyzeHandForCoach(clientView, 0, 'sensei');
+    const devil = analyzeHandForCoach(clientView, 0, 'devil');
+    expect(sensei.recommendedTileId).not.toBeNull();
+    expect(devil.recommendedTileId).not.toBeNull();
+
+    const daily = getDailyNanikiruPuzzle('2026-12-05');
+    expect(daily.puzzle.hand).toHaveLength(14);
+    const share = buildNanikiruShareText(daily.dayNumber, daily.puzzle, daily.puzzle.bestDiscard, 12);
+    expect(share).toContain('OPTIMAL');
   });
 });

@@ -152,6 +152,12 @@ export function useWatchTogether({
 
   useEffect(() => {
     setMediaHandlers({
+      onWatchError: (err) => {
+        if (hostStreamRef.current && !hostConfirmedByRoomRef.current) {
+          setScreenError(err);
+          cleanupHost(false);
+        }
+      },
       onWatchSignal: async ({ fromGuestId, signal }) => {
         if (signal.kind === 'request_stream') {
           if (hostStreamRef.current) {
@@ -287,9 +293,15 @@ export function useWatchTogether({
   useEffect(() => {
     const isRoomSharing = watch?.source === 'screen_share' && Boolean(watch.hostGuestId);
 
-    // If room confirms WE are the active host, mark confirmed so a later external stop cleans us up
+    // If room thinks WE are the active host:
+    // - If we have a live capture stream -> mark confirmed!
+    // - If we reloaded the page within 7s grace and have NO stream -> immediately stop orphaned server share!
     if (isRoomSharing && localGuestId && watch?.hostGuestId === localGuestId) {
-      hostConfirmedByRoomRef.current = true;
+      if (hostStreamRef.current) {
+        hostConfirmedByRoomRef.current = true;
+      } else if (connectionState === 'connected') {
+        sendWatchControl('stop');
+      }
       return;
     }
 
@@ -314,8 +326,16 @@ export function useWatchTogether({
 
     // Viewer path: wait until WebSocket is actually connected, then request + retry safely if stalled/failed!
     if (localGuestId && watch?.hostGuestId !== localGuestId && connectionState === 'connected') {
-      setViewerStatus((prev) => (prev === 'live' ? prev : 'requesting'));
-      sendWatchStreamRequest();
+      const curPc = viewerPcRef.current;
+      const alreadyLive =
+        curPc &&
+        (curPc.connectionState === 'connected' ||
+          curPc.iceConnectionState === 'connected' ||
+          curPc.iceConnectionState === 'completed');
+      if (!alreadyLive) {
+        setViewerStatus((prev) => (prev === 'live' ? prev : 'requesting'));
+        sendWatchStreamRequest();
+      }
 
       const retryTimer = window.setInterval(() => {
         const pc = viewerPcRef.current;
@@ -346,6 +366,7 @@ export function useWatchTogether({
     cleanupViewer,
     connectionState,
     localGuestId,
+    sendWatchControl,
     sendWatchSet,
     sendWatchStreamRequest,
     watch?.source,

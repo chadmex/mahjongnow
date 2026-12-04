@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { SEAT_WINDS, WIND_LABELS } from '@mahjongnow/engine';
 import type { VoiceParticipant } from '@mahjongnow/engine';
-import type { VoicePeerState } from '../lib/useVoiceChat';
+import type { VoiceFilterEffect, VoicePeerState } from '../lib/useVoiceChat';
 
 export interface TableVoicePanelProps {
   localGuestId: string;
@@ -23,14 +23,21 @@ export interface TableVoicePanelProps {
   audioBlocked: boolean;
   localMicLevel: number;
   peerStates: Record<string, VoicePeerState>;
+  txPackets?: number;
+  rxPackets?: number;
+  forceRelay?: boolean;
+  loopbackTesting?: boolean;
+  voiceEffect?: VoiceFilterEffect;
   speakingGuestIds: Set<string>;
   mutedPeerIds: Set<string>;
   onJoinVoice: () => void;
   onLeaveVoice: () => void;
   onToggleMute: () => void;
   onTogglePeerLocalMute: (guestId: string) => void;
+  onToggleForceRelay?: () => void;
   onUnlockAudio: () => void;
   onTestSpeakers: () => void;
+  onTestMicLoopback?: () => void;
   onReconnectVoice: () => void;
   onClearVoiceError: () => void;
 }
@@ -45,14 +52,21 @@ export function TableVoicePanel({
   audioBlocked,
   localMicLevel,
   peerStates,
+  txPackets = 0,
+  rxPackets = 0,
+  forceRelay = false,
+  loopbackTesting = false,
+  voiceEffect = 'normal',
   speakingGuestIds,
   mutedPeerIds,
   onJoinVoice,
   onLeaveVoice,
   onToggleMute,
   onTogglePeerLocalMute,
+  onToggleForceRelay,
   onUnlockAudio,
   onTestSpeakers,
+  onTestMicLoopback,
   onReconnectVoice,
   onClearVoiceError,
 }: TableVoicePanelProps) {
@@ -160,7 +174,10 @@ export function TableVoicePanel({
           {inVoice && (
             <div className="mj-voice-mic-meter" aria-label="Your microphone input level">
               <div className="mj-voice-mic-meter__row">
-                <span>{isMuted ? 'Mic Muted' : 'Your Mic Level'}</span>
+                <span>
+                  {isMuted ? 'Mic Muted' : 'Your Mic'}
+                  {voiceEffect === 'helium' ? ' · 🎈Helium!' : voiceEffect === 'demon' ? ' · 👹Demon!' : ''}
+                </span>
                 <div className="mj-voice-mic-meter__actions">
                   <button
                     type="button"
@@ -169,8 +186,30 @@ export function TableVoicePanel({
                     title="Play test chime & unlock audio playback"
                   >
                     <Volume2 size={11} />
-                    <span>Test Sound</span>
+                    <span>Chime</span>
                   </button>
+                  {onTestMicLoopback && (
+                    <button
+                      type="button"
+                      className={`mj-voice-mini-btn ${loopbackTesting ? 'is-active' : ''}`}
+                      onClick={onTestMicLoopback}
+                      disabled={loopbackTesting}
+                      title="Record 1.4s of your mic and play it back to verify voice end-to-end"
+                    >
+                      <Mic size={11} />
+                      <span>{loopbackTesting ? 'Listening…' : 'Echo Test'}</span>
+                    </button>
+                  )}
+                  {onToggleForceRelay && (
+                    <button
+                      type="button"
+                      className={`mj-voice-mini-btn ${forceRelay ? 'is-active' : ''}`}
+                      onClick={onToggleForceRelay}
+                      title="Force 4G-safe server audio relay if P2P is quiet"
+                    >
+                      <span>{forceRelay ? '4G Relay ON' : '4G Relay'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="mj-voice-mini-btn"
@@ -178,7 +217,6 @@ export function TableVoicePanel({
                     title="Reconnect voice audio to all friends"
                   >
                     <RefreshCw size={11} />
-                    <span>Reconnect</span>
                   </button>
                 </div>
               </div>
@@ -187,6 +225,11 @@ export function TableVoicePanel({
                   className={`mj-voice-meter-fill ${isMuted ? 'is-muted' : ''}`}
                   style={{ width: `${Math.round(isMuted ? 0 : Math.max(4, localMicLevel * 100))}%` }}
                 />
+              </div>
+              <div className="mj-voice-diag-row">
+                <span>TX: {txPackets > 0 ? `${txPackets} pkts ✓` : 'Ready'}</span>
+                <span>RX: {rxPackets > 0 ? `${rxPackets} pkts ✓` : 'Listening'}</span>
+                <span>{forceRelay ? '4G Server Relay' : 'Auto P2P + 4G Relay'}</span>
               </div>
             </div>
           )}

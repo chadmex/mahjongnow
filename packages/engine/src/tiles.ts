@@ -1,4 +1,13 @@
-import type { DragonCode, SeatIndex, Suit, TileInstance, TileKind, WindCode } from './types.js';
+import type { AnimalKind, DragonCode, SeatIndex, Suit, TileInstance, TileKind, WindCode } from './types.js';
+
+export const ANIMAL_KINDS: readonly AnimalKind[] = ['cat', 'mouse', 'rooster', 'centipede'] as const;
+
+export const ANIMAL_LABELS: Record<AnimalKind, { emoji: string; en: string; zh: string }> = {
+  cat: { emoji: '🐱', en: 'Cat', zh: '貓' },
+  mouse: { emoji: '🐭', en: 'Mouse', zh: '鼠' },
+  rooster: { emoji: '🐓', en: 'Rooster', zh: '雞' },
+  centipede: { emoji: '🐛', en: 'Centipede', zh: '蜈蚣' },
+};
 
 export const SUIT_RANKS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 export const SUITS: readonly Suit[] = ['m', 'p', 's'] as const;
@@ -167,6 +176,31 @@ export function shuffleWall(rng: () => number = Math.random): TileInstance[] {
     deck[j] = tmp;
   }
   return deck;
+}
+
+/** Deterministic seeded PRNG (FNV-1a hash + Mulberry32) for "Replay This Exact Wall" share links! */
+export function createSeededRng(seed: string): () => number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  let a = (h >>> 0) || 0x9e3779b9;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function generateWallSeed(): string {
+  const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let out = '';
+  for (let i = 0; i < 6; i += 1) {
+    out += chars[Math.floor(Math.random() * chars.length)]!;
+  }
+  return out;
 }
 
 export function nextSeat(seat: SeatIndex): SeatIndex {

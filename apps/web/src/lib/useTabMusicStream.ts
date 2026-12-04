@@ -59,11 +59,13 @@ export function useTabMusicStream({
   const [needsAudioUnlock, setNeedsAudioUnlock] = useState(false);
 
   const djStreamRef = useRef<MediaStream | null>(null);
+  const djTitleRef = useRef<string | undefined>(undefined);
   const djConfirmedByRoomRef = useRef(false);
   const djPeersRef = useRef<Map<string, DjPeerSlot>>(new Map());
   const listenerPcRef = useRef<RTCPeerConnection | null>(null);
   const listenerPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const listenerAudioRef = useRef<HTMLAudioElement | null>(null);
+  const listenerOfferStartedAtRef = useRef<number>(0);
   const iceServersRef = useRef<RTCIceServer[]>(getIceServersSync());
 
   useEffect(() => {
@@ -210,6 +212,12 @@ export function useTabMusicStream({
 
   useEffect(() => {
     setMediaHandlers({
+      onMusicError: (err) => {
+        if (djStreamRef.current && !djConfirmedByRoomRef.current) {
+          setStreamError(err);
+          cleanupDj(false);
+        }
+      },
       onMusicSignal: async ({ fromGuestId, signal }) => {
         if (signal.kind === 'request_stream') {
           if (djStreamRef.current) {
@@ -268,6 +276,7 @@ export function useTabMusicStream({
 
         if (signal.kind === 'offer' && signal.sdp) {
           cleanupListener();
+          listenerOfferStartedAtRef.current = Date.now();
           const pc = new RTCPeerConnection({ iceServers: iceServersRef.current, iceCandidatePoolSize: 4 });
           listenerPcRef.current = pc;
           listenerPendingIceRef.current = [];
@@ -353,7 +362,12 @@ export function useTabMusicStream({
     const isRoomTabStream = music?.source === 'tab_stream' && Boolean(music.djGuestId);
 
     if (isRoomTabStream && localGuestId && music?.djGuestId === localGuestId) {
-      djConfirmedByRoomRef.current = true;
+      if (djStreamRef.current) {
+        djConfirmedByRoomRef.current = true;
+      } else if (connectionState === 'connected') {
+        // Reloaded within 7s grace without local capture stream -> clear stale server DJ!
+        sendMusicControl('stop');
+      }
       return;
     }
 
@@ -364,6 +378,8 @@ export function useTabMusicStream({
         cleanupDj(false);
       } else if (anotherDjTookOver) {
         cleanupDj(false);
+      } else if (!isRoomTabStream && !djConfirmedByRoomRef.current && connectionState === 'connected') {
+        sendMusicSet({ source: 'tab_stream', title: djTitleRef.current });
       }
     }
 
@@ -373,12 +389,35 @@ export function useTabMusicStream({
     }
 
     if (localGuestId && music?.djGuestId !== localGuestId && connectionState === 'connected') {
-      sendMusicStreamRequest();
+      const existingPc = listenerPcRef.current;
+      const alreadyLive =
+        existingPc &&
+        (existingPc.connectionState === 'connected' ||
+          existingPc.iceConnectionState === 'connected' ||
+          existingPc.iceConnectionState === 'completed');
+      if (!alreadyLive) {
+        sendMusicStreamRequest();
+      }
       const retryTimer = window.setInterval(() => {
-        if (!isListeningRef.current) {
+        const pc = listenerPcRef.current;
+        if (!pc) {
+          sendMusicStreamRequest();
+          return;
+        }
+        const connected =
+          pc.connectionState === 'connected' ||
+          pc.iceConnectionState === 'connected' ||
+          pc.iceConnectionState === 'completed';
+        if (connected) return;
+        const failed =
+          pc.connectionState === 'failed' ||
+          pc.connectionState === 'closed' ||
+          pc.iceConnectionState === 'failed';
+        const stalled = Date.now() - listenerOfferStartedAtRef.current > 9000;
+        if (failed || stalled) {
           sendMusicStreamRequest();
         }
-      }, 2800);
+      }, 3200);
       return () => window.clearInterval(retryTimer);
     }
   }, [
@@ -389,6 +428,8 @@ export function useTabMusicStream({
     music?.source,
     music?.djGuestId,
     music?.version,
+    sendMusicControl,
+    sendMusicSet,
     sendMusicStreamRequest,
   ]);
 
@@ -438,6 +479,7 @@ export function useTabMusicStream({
       }
       djConfirmedByRoomRef.current = false;
       djStreamRef.current = displayStream;
+      djTitleRef.current = label ? `Live Tab · ${label.slice(0, 40)}` : undefined;
       setIsDj(true);
 
       audioTrack.onended = () => {
@@ -446,7 +488,7 @@ export function useTabMusicStream({
 
       sendMusicSet({
         source: 'tab_stream',
-        title: label ? `Live Tab · ${label.slice(0, 40)}` : undefined,
+        title: djTitleRef.current,
       });
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'NotAllowedError') {

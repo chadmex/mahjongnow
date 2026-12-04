@@ -28,6 +28,13 @@ export interface PlayerRackProps {
   lockedTileId?: number | null;
   /** Guaranteed-safe (Genbutsu) tiles when an opponent is in Riichi */
   safeTileKinds?: Set<TileKind> | null;
+  /** Recommended discard tile from the local AI Hand Coach */
+  coachRecommendedTileId?: number | null;
+  coachMode?: 'sensei' | 'devil' | null;
+  /** Visible counts of each tile kind on table + own hand for instant X/4 dead-tile awareness */
+  visibleTileCounts?: Map<TileKind, number>;
+  /** Compact 16/17-tile spacing for Taiwanese 16-Tile mode */
+  isSixteenTile?: boolean;
   onSelectTile: (tileId: number | null) => void;
   onHoverTile?: (tileId: number | null) => void;
   onDiscardTile: (tileId: number) => void;
@@ -46,6 +53,10 @@ export function PlayerRack({
   riichiAllowedTileIds = null,
   lockedTileId = null,
   safeTileKinds = null,
+  coachRecommendedTileId = null,
+  coachMode = null,
+  visibleTileCounts,
+  isSixteenTile = false,
   onSelectTile,
   onHoverTile,
   onDiscardTile,
@@ -239,6 +250,8 @@ export function PlayerRack({
     const blocked = isTileBlocked(tile.id);
     const riichiCandidate = Boolean(riichiAllowedTileIds?.has(tile.id));
     const isSafe = Boolean(safeTileKinds?.has(tile.kind));
+    const isCoachPick = coachRecommendedTileId !== null && coachRecommendedTileId === tile.id;
+    const seenCount = visibleTileCounts?.get(tile.kind) ?? 0;
 
     let dragStyle: React.CSSProperties | undefined;
     if (isDraggingThis && drag) {
@@ -269,12 +282,14 @@ export function PlayerRack({
           isLaunching ? 'is-launching' : '',
           blocked ? 'is-blocked' : '',
           riichiCandidate ? 'is-riichi-candidate' : '',
+          isCoachPick ? `is-coach-pick is-coach-${coachMode ?? 'sensei'}` : '',
         ]
           .filter(Boolean)
           .join(' ')}
         style={dragStyle}
         aria-pressed={isSelected}
-        aria-label={`${formatTileName(tile.kind)}${isDrawn ? ' (Newly drawn)' : ''}${isSelected ? ' (Selected)' : ''}`}
+        aria-label={`${formatTileName(tile.kind)}${isDrawn ? ' (Newly drawn)' : ''}${isSafe ? ' (Safe)' : ''}${isSelected ? ' (Selected)' : ''}`}
+        title={`${formatTileName(tile.kind)} · ${seenCount}/4 seen`}
         data-tile-id={tile.id}
         data-tile-kind={tile.kind}
         onPointerDown={(e) => handlePointerDown(tile, e)}
@@ -286,10 +301,31 @@ export function PlayerRack({
         onClick={(e) => handleTileClick(tile, e)}
         onKeyDown={(e) => handleKeyDown(tile, e)}
       >
-        {isDrawn && <span className="mj-drawn-badge">NEW</span>}
-        {isSafe && !isDrawn && (
+        {isDrawn && isSafe ? (
+          <span
+            className="mj-drawn-badge is-safe-combo"
+            title="Newly drawn & guaranteed safe (Genbutsu) against Riichi"
+          >
+            NEW·SAFE
+          </span>
+        ) : isDrawn ? (
+          <span className="mj-drawn-badge">NEW</span>
+        ) : isSafe ? (
           <span className="mj-safe-badge" title="Guaranteed safe (Genbutsu) against Riichi">
             SAFE
+          </span>
+        ) : null}
+        {isCoachPick && (
+          <span
+            className={`mj-coach-pip is-${coachMode ?? 'sensei'}`}
+            title={coachMode === 'devil' ? 'Shoulder Devil pick' : 'Pro Sensei pick'}
+          >
+            {coachMode === 'devil' ? '😈' : '🥋'}
+          </span>
+        )}
+        {isSelected && seenCount > 0 && (
+          <span className="mj-seen-pip" aria-label={`${seenCount} of 4 seen`}>
+            {seenCount}/4
           </span>
         )}
         <MahjongTile
@@ -327,7 +363,7 @@ export function PlayerRack({
       </div>
 
       <div
-        className={`mj-rack ${canDiscard ? 'is-my-turn' : ''} ${riichiAllowedTileIds ? 'is-riichi-arming' : ''}`}
+        className={`mj-rack ${canDiscard ? 'is-my-turn' : ''} ${riichiAllowedTileIds ? 'is-riichi-arming' : ''} ${isSixteenTile || tiles.length >= 15 ? 'is-sixteen-tile' : ''}`}
         role="group"
         aria-label="Your concealed hand"
       >

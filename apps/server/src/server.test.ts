@@ -380,7 +380,9 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
   });
 
   it('delivers ICE/TURN config, live WebSocket + HTTP fallback chat, ping/pong, VR coffee splash, and full 2-peer WebRTC voice signaling + reconnect', async () => {
-    const built = await buildServer({ roomManagerOptions: { botDelayMs: 5000 } });
+    const built = await buildServer({
+      roomManagerOptions: { botDelayMs: 5000, voiceGraceMs: 120 },
+    });
     app = built.app;
     const address = await app.listen({ host: '127.0.0.1', port: 0 });
     const wsBase = address.replace(/^http/, 'ws');
@@ -612,7 +614,7 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
       url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
     });
     expect(hijackMusic.ok).toBe(false);
-    expect(built.rooms.addChatMessage(hostRoom.roomCode, outsider, 'spam')).toBe(false);
+    expect(built.rooms.addChatMessage(hostRoom.roomCode, outsider, 'spam').ok).toBe(false);
 
     // Seated friend joins & tests expanded VR Chaos 2.5 events (table_flip, parry, stinger) + chaosStats tracking
     const friendJoin = await app.inject({
@@ -655,5 +657,124 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
       wsA.close();
       wsB.close();
     }
+  });
+
+  it('recovers from stale cookies via live session header, lets connected unseated spectators chat & hot-swap bots, and runs Cage Match + Raids + Seeded Replay', async () => {
+    const built = await buildServer({
+      roomManagerOptions: { botDelayMs: 5000, voiceGraceMs: 1500 },
+    });
+    app = built.app;
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const wsBase = address.replace(/^http/, 'ws');
+
+    // 1. Create a seeded private room and start with 1 human + 3 bots
+    const hostCreate = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'private', name: 'HostAce', rulesetId: 'sg-my', seed: 'TESTSEED88' },
+    });
+    const hostToken = hostCreate.headers['x-mahjongnow-session'] as string;
+    const hostRoom = hostCreate.json<ClientRoomState>();
+    expect(hostRoom.rulesetId).toBe('sg-my');
+
+    // Stale cookie MUST NOT override a live x-mahjongnow-session header!
+    const staleCookieCheck = await app.inject({
+      method: 'GET',
+      url: '/api/session',
+      headers: {
+        cookie: 'mahjongnow_sid=dead_stale_cookie_token',
+        'x-mahjongnow-session': hostToken,
+      },
+    });
+    expect(staleCookieCheck.statusCode).toBe(200);
+    expect(staleCookieCheck.json<{ guestId: string }>().guestId).toBe(hostRoom.viewerGuestId);
+
+    // Start private game (seats 1, 2, 3 filled by persona bots!)
+    const startedRes = await app.inject({
+      method: 'POST',
+      url: `/api/rooms/${hostRoom.roomCode}/start`,
+      headers: { 'x-mahjongnow-session': hostToken },
+    });
+    expect(startedRes.statusCode).toBe(200);
+    const startedRoom = startedRes.json<ClientRoomState>();
+    expect(startedRoom.hand?.handSeed).toBe('TESTSEED88');
+
+    // 2. 5th Friend opens room mid-hand as connected Spectator -> CAN chat + trigger raid + Hot-Swap into a bot seat!
+    const specSessRes = await app.inject({ method: 'GET', url: '/api/session' });
+    const specToken = specSessRes.headers['x-mahjongnow-session'] as string;
+
+    // Before connecting WS, outsider HTTP chat MUST fail with 403!
+    const blockedChat = await app.inject({
+      method: 'POST',
+      url: `/api/rooms/${hostRoom.roomCode}/chat`,
+      headers: { 'x-mahjongnow-session': specToken },
+      payload: { text: 'unconnected outsider' },
+    });
+    expect(blockedChat.statusCode).toBe(403);
+
+    // Once connected to the room WS, spectator CAN chat and voice-join cleanly!
+    const wsHost = await openWs(`${wsBase}/ws?room=${hostRoom.roomCode}&wsToken=${encodeURIComponent(hostToken)}`);
+    const wsSpec = await openWs(`${wsBase}/ws?room=${hostRoom.roomCode}&wsToken=${encodeURIComponent(specToken)}`);
+    const readHost = createWsReader(wsHost);
+    const readSpec = createWsReader(wsSpec);
+
+    try {
+      wsSpec.send(JSON.stringify({ type: 'chat_send', text: 'spectator cheering from the rail!' }));
+      const specChatOnHost = await readHost.waitFor(
+        (m) =>
+          m.type === 'room_state' &&
+          (m.state as ClientRoomState).chatMessages.some(
+            (c) => c.text === 'spectator cheering from the rail!',
+          ),
+      );
+      expect(specChatOnHost.type).toBe('room_state');
+
+      // Spectator hot-swaps into a Bot seat mid-hand!
+      const takeSeatRes = await app.inject({
+        method: 'POST',
+        url: `/api/rooms/${hostRoom.roomCode}/take-seat`,
+        headers: { 'x-mahjongnow-session': specToken },
+        payload: { name: 'SubPlayer' },
+      });
+      expect(takeSeatRes.statusCode).toBe(200);
+      const takenRoom = takeSeatRes.json<ClientRoomState>();
+      expect(takenRoom.viewerSeat).not.toBeNull();
+      expect(takenRoom.seats[takenRoom.viewerSeat!].name).toBe('SubPlayer');
+
+      // Parlor Police Raid trigger + raid_hide syncs over WS!
+      wsHost.send(JSON.stringify({ type: 'raid_trigger', raidKind: 'police_raid' }));
+      const raidState = await readSpec.waitFor(
+        (m) => m.type === 'room_state' && (m.state as ClientRoomState).activeRaid?.kind === 'police_raid',
+      );
+      expect((raidState.state as ClientRoomState).activeRaid?.kind).toBe('police_raid');
+
+      wsHost.send(JSON.stringify({ type: 'raid_hide' }));
+      const hiddenState = await readSpec.waitFor(
+        (m) =>
+          m.type === 'room_state' &&
+          ((m.state as ClientRoomState).activeRaid?.hiddenSeats.includes(0) ?? false),
+      );
+      expect((hiddenState.state as ClientRoomState).activeRaid?.hiddenSeats).toContain(0);
+    } finally {
+      wsHost.close();
+      wsSpec.close();
+    }
+
+    // 3. Zero-Player AI Chaos Cage Match (4 persona bots live immediately, viewer spectates!)
+    const cageRes = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'cage', rulesetId: 'tw-16', botSpeed: 'turbo' },
+    });
+    expect(cageRes.statusCode).toBe(201);
+    const cageRoom = cageRes.json<ClientRoomState>();
+    expect(cageRoom.mode).toBe('cage');
+    expect(cageRoom.status).toBe('playing');
+    expect(cageRoom.viewerSeat).toBeNull();
+    expect(cageRoom.seats[0].kind).toBe('bot');
+    expect(cageRoom.seats[1].kind).toBe('bot');
+    expect(cageRoom.seats[2].kind).toBe('bot');
+    expect(cageRoom.seats[3].kind).toBe('bot');
+    expect(cageRoom.hand?.players[0].concealedCount).toBe(17);
   });
 });

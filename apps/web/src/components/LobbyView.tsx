@@ -11,6 +11,7 @@ import {
   AlertCircle,
   Crown,
   MessageSquare,
+  MoreVertical,
   Send,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -33,7 +34,17 @@ const LOBBY_HATS: { id: VrAvatarHat; label: string }[] = [
   { id: 'dragon_tile', label: '🀄 中 Tile' },
   { id: 'crown', label: '👑 Crown' },
   { id: 'frog', label: '🐸 Frog' },
+  { id: 'pot', label: '🍲 Pot' },
 ];
+
+const LOBBY_SHIRTS = [
+  { hex: '#c0392b', label: 'Lucky Red' },
+  { hex: '#1e6b4a', label: 'Jade Green' },
+  { hex: '#2563eb', label: 'Kowloon Blue' },
+  { hex: '#d97706', label: 'Gold Rush' },
+  { hex: '#7c3aed', label: 'Neon Violet' },
+  { hex: '#1f2937', label: 'Midnight Ink' },
+] as const;
 
 const LOBBY_FACES: { id: VrAvatarFace; label: string }[] = [
   { id: 'shades', label: '🕶️ Shades' },
@@ -81,6 +92,7 @@ export function LobbyView({
   const [nameInput, setNameInput] = useState(guestName);
   const nameDirtyRef = useRef(false);
   const [lobbyChatInput, setLobbyChatInput] = useState('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const lobbyChatRef = useRef<HTMLOListElement | null>(null);
   const rulesetMeta = getRulesetMeta(room.rulesetId);
 
@@ -165,6 +177,46 @@ export function LobbyView({
             >
               <BookOpen size={16} />
             </button>
+          </div>
+          <div className="mj-mobile-more-wrap">
+            <button
+              type="button"
+              className={`mj-icon-btn ${mobileMenuOpen ? 'is-active' : ''}`}
+              onClick={() => setMobileMenuOpen((o) => !o)}
+              aria-label="Lobby settings and rules"
+            >
+              <MoreVertical size={16} />
+            </button>
+            {mobileMenuOpen && (
+              <div className="mj-mobile-menu" role="menu">
+                <div className="mj-mobile-menu__label">Table View</div>
+                <ThemeSwitcher compact />
+                <div className="mj-mobile-menu__grid">
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn--secondary mj-btn--sm"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenSettings();
+                    }}
+                  >
+                    <SlidersHorizontal size={14} />
+                    <span>3D Settings</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn--secondary mj-btn--sm"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenLearn();
+                    }}
+                  >
+                    <BookOpen size={14} />
+                    <span>Rules</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </header>
@@ -291,6 +343,21 @@ export function LobbyView({
                   >
                     {f.label}
                   </button>
+                ))}
+              </div>
+              <div className="mj-drip-swatches" role="radiogroup" aria-label="Avatar shirt color">
+                {LOBBY_SHIRTS.map((shirt) => (
+                  <button
+                    key={shirt.hex}
+                    type="button"
+                    role="radio"
+                    aria-checked={avatarStyle.shirtHex === shirt.hex}
+                    className={`mj-drip-swatch ${avatarStyle.shirtHex === shirt.hex ? 'is-active' : ''}`}
+                    style={{ backgroundColor: shirt.hex }}
+                    title={shirt.label}
+                    aria-label={shirt.label}
+                    onClick={() => void onUpdateAvatarStyle({ ...avatarStyle, shirtHex: shirt.hex })}
+                  />
                 ))}
               </div>
             </div>

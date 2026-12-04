@@ -1,13 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Trophy, RefreshCw, Home, Scale, Eye, Award } from 'lucide-react';
+import { Trophy, RefreshCw, Home, Scale, Eye, Award, Receipt, RotateCcw } from 'lucide-react';
 import { SEAT_WINDS, WIND_LABELS, getNextDoraKind, formatTileShort } from '@mahjongnow/engine';
-import type { ClientRoomState, SeatIndex } from '@mahjongnow/engine';
+import type { ClientRoomState, RulesetId, SeatIndex } from '@mahjongnow/engine';
 import { MahjongTile } from './MahjongTile';
+import { ShameReceiptModal } from './ShameReceiptModal';
 
 interface RoundResultModalProps {
   room: ClientRoomState;
   chaosMode?: boolean;
   onFlipTable?: () => void;
+  onReplaySeed?: (seed: string, rulesetId: RulesetId) => void;
   onNextHand: () => void;
   onExit: () => void;
   loadingNext: boolean;
@@ -17,20 +19,15 @@ export function RoundResultModal({
   room,
   chaosMode = false,
   onFlipTable,
+  onReplaySeed,
   onNextHand,
   onExit,
   loadingNext,
 }: RoundResultModalProps) {
   const [peekingBoard, setPeekingBoard] = useState(false);
-  const result = room.hand?.result;
-  if (!result) return null;
+  const [receiptOpen, setReceiptOpen] = useState(false);
 
-  const isWin = result.type === 'win';
-  const winnerSeat = isWin ? room.seats[result.winner] : null;
-  const fromSeat = isWin && result.fromSeat !== null ? room.seats[result.fromSeat] : null;
-  const iDealtIn = isWin && result.fromSeat !== null && result.fromSeat === room.viewerSeat;
-
-  // Compute fun VR Chaos Superlative Awards from room.chaosStats!
+  // CRITICAL (Rules of Hooks): Keep ALL hooks unconditionally before any early return!
   const chaosAwards = useMemo(() => {
     const entries = room.chaosStats ?? [];
     if (entries.length === 0) return [];
@@ -80,6 +77,15 @@ export function RoundResultModal({
     [room.seats],
   );
 
+  const result = room.hand?.result;
+  if (!result) return null;
+
+  const seed = room.hand?.handSeed ?? '';
+  const isWin = result.type === 'win';
+  const winnerSeat = isWin ? room.seats[result.winner] : null;
+  const fromSeat = isWin && result.fromSeat !== null ? room.seats[result.fromSeat] : null;
+  const iDealtIn = isWin && result.fromSeat !== null && result.fromSeat === room.viewerSeat;
+
   // Floating minimal pill when player taps "Peek Board" to inspect the final 3D table & discards
   if (peekingBoard) {
     return (
@@ -97,19 +103,40 @@ export function RoundResultModal({
   }
 
   return (
-    <div className="mj-modal-backdrop" role="dialog" aria-modal="true" aria-label="Hand Result">
-      <div className="mj-modal mj-result-modal">
-        <button
-          type="button"
-          className="mj-btn mj-btn--ghost mj-btn--sm mj-result-peek-btn"
-          onClick={() => setPeekingBoard(true)}
-          title="Hide popup temporarily to inspect the final table & discards"
-        >
-          <Eye size={14} />
-          <span>Peek Board</span>
-        </button>
+    <>
+      <div className="mj-modal-backdrop" role="dialog" aria-modal="true" aria-label="Hand Result">
+        <div className="mj-modal mj-result-modal">
+          <div className="mj-result-top-bar">
+            {seed ? (
+              <span className="mj-seed-chip" title="Deterministic Wall Seed">
+                Wall #{seed}
+              </span>
+            ) : (
+              <span />
+            )}
+            <div className="mj-result-top-actions">
+              <button
+                type="button"
+                className="mj-btn mj-btn--secondary mj-btn--sm"
+                onClick={() => setReceiptOpen(true)}
+                title="Generate a 9:16 TikTok/Instagram Shame Receipt card"
+              >
+                <Receipt size={14} />
+                <span>9:16 Receipt</span>
+              </button>
+              <button
+                type="button"
+                className="mj-btn mj-btn--ghost mj-btn--sm"
+                onClick={() => setPeekingBoard(true)}
+                title="Hide popup temporarily to inspect the final table & discards"
+              >
+                <Eye size={14} />
+                <span>Peek Board</span>
+              </button>
+            </div>
+          </div>
 
-        <div className="mj-result-header">
+          <div className="mj-result-header">
           <div className={`mj-result-badge ${room.matchComplete ? 'is-win' : isWin ? 'is-win' : 'is-draw'}`}>
             {room.matchComplete ? <Award size={18} /> : isWin ? <Trophy size={18} /> : <Scale size={18} />}
             <span>
@@ -216,11 +243,11 @@ export function RoundResultModal({
                     ))}
                   </div>
                   {result.uraDoraIndicators && result.uraDoraIndicators.length > 0 && (
-                    <div className="mj-dora-group">
-                      <span className="mj-dora-group__lbl">Ura-Dora:</span>
+                    <div className="mj-dora-group is-ura-flip">
+                      <span className="mj-dora-group__lbl">✨ Ura-Dora Flip:</span>
                       {result.uraDoraIndicators.map((ind, i) => (
                         <span key={i} className="mj-dora-pair">
-                          <MahjongTile kind={ind} size="xs" showIndex={false} />
+                          <MahjongTile kind={ind} size="xs" showIndex={false} highlighted />
                           <span>→ {formatTileShort(getNextDoraKind(ind))}</span>
                         </span>
                       ))}
@@ -372,7 +399,30 @@ export function RoundResultModal({
               </span>
             </button>
           ) : (
-            <span className="mj-muted-inline">Waiting for players to deal the next hand…</span>
+            <span className="mj-muted-inline">
+              {room.mode === 'cage'
+                ? 'AI Cage Match dealing next hand automatically…'
+                : 'Waiting for players to deal the next hand…'}
+            </span>
+          )}
+          <button
+            type="button"
+            className="mj-btn mj-btn--secondary"
+            onClick={() => setReceiptOpen(true)}
+          >
+            <Receipt size={15} />
+            <span>Share Receipt</span>
+          </button>
+          {seed && onReplaySeed && (
+            <button
+              type="button"
+              className="mj-btn mj-btn--ghost"
+              onClick={() => onReplaySeed(seed, room.rulesetId)}
+              title="Launch a solo table with this exact same shuffled wall!"
+            >
+              <RotateCcw size={15} />
+              <span>Replay Wall</span>
+            </button>
           )}
           {chaosMode && iDealtIn && onFlipTable && (
             <button
@@ -393,5 +443,13 @@ export function RoundResultModal({
         </div>
       </div>
     </div>
+
+    <ShameReceiptModal
+      open={receiptOpen}
+      room={room}
+      onClose={() => setReceiptOpen(false)}
+      onReplaySeed={onReplaySeed}
+    />
+    </>
   );
 }

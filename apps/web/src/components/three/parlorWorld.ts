@@ -1,0 +1,567 @@
+import * as THREE from 'three';
+import type { ChaosSide } from './vrChaosScene';
+
+export interface ParlorWorldState {
+  chaosMode: boolean;
+  blackoutActive: boolean;
+  policeRaidActive: boolean;
+  fanCranked: boolean;
+  /** Which relative sides are currently "Broke" (lowest/negative score -> Red Plastic Kopitiam Stool + BROKE sign!) */
+  brokeSides: ReadonlySet<ChaosSide>;
+  /** Relative score ratios 0..1 per side for physical chip stacks on the rail */
+  chipLevels: Record<ChaosSide | 'bottom', number>;
+  /** Pointer NDC for Blackout Flashlight beam */
+  pointerNdcX: number;
+  pointerNdcY: number;
+}
+
+export interface ParlorWorld {
+  group: THREE.Group;
+  clickablesGroup: THREE.Group;
+  triggerLuckyCat: () => void;
+  triggerDimSumSteam: () => void;
+  triggerRiichiExcalibur: (side: ChaosSide | 'bottom') => void;
+  update: (nowMs: number, dtSec: number, state: ParlorWorldState) => void;
+  dispose: () => void;
+}
+
+function createNeonSignTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#120b10';
+  ctx.fillRect(0, 0, 512, 192);
+
+  // Outer Kowloon neon magenta frame
+  ctx.strokeStyle = '#ff3b7f';
+  ctx.lineWidth = 8;
+  ctx.shadowColor = '#ff2a6d';
+  ctx.shadowBlur = 22;
+  ctx.strokeRect(14, 14, 484, 164);
+
+  // Inner cyan hairline
+  ctx.strokeStyle = '#38f6ff';
+  ctx.lineWidth = 3;
+  ctx.shadowColor = '#00e5ff';
+  ctx.shadowBlur = 14;
+  ctx.strokeRect(26, 26, 460, 140);
+
+  // Cantonese parlor title
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff5d6';
+  ctx.shadowColor = '#ff9f1c';
+  ctx.shadowBlur = 24;
+  ctx.font = '900 66px "Noto Serif TC", Georgia, serif';
+  ctx.fillText('九龍雀館', 256, 78);
+
+  ctx.fillStyle = '#5cf6ff';
+  ctx.shadowColor = '#00e5ff';
+  ctx.shadowBlur = 14;
+  ctx.font = '800 28px "JetBrains Mono", sans-serif';
+  ctx.fillText('MAHJONG NOW · 24H', 256, 138);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createBrokeSignTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#e7c697';
+  ctx.fillRect(0, 0, 256, 96);
+  ctx.strokeStyle = '#6b4226';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, 248, 88);
+  ctx.fillStyle = '#b91c1c';
+  ctx.font = '900 44px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('BROKE 💸', 128, 50);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createFloorTileTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Classic retro Hong Kong Cha Chaan Teng / Mahjong Parlor mosaic checker tiles!
+  const step = 64;
+  for (let y = 0; y < size; y += step) {
+    for (let x = 0; x < size; x += step) {
+      const even = ((x / step) + (y / step)) % 2 === 0;
+      ctx.fillStyle = even ? '#26332c' : '#1b221f';
+      ctx.fillRect(x, y, step, step);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 1, y + 1, step - 2, step - 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(9, 9);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makeChairPair(): {
+  niceChair: THREE.Group;
+  plasticStool: THREE.Group;
+} {
+  const niceChair = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x4a2916, roughness: 0.5 });
+  const cushion = new THREE.MeshStandardMaterial({ color: 0x7c1d24, roughness: 0.65 });
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.28, 2.1), cushion);
+  seat.position.y = -1.65;
+  const back = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.2, 0.24), wood);
+  back.position.set(0, -0.55, -0.95);
+  niceChair.add(seat, back);
+  for (const [lx, lz] of [
+    [-0.95, -0.85],
+    [0.95, -0.85],
+    [-0.95, 0.85],
+    [0.95, 0.85],
+  ] as [number, number][]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 2.4, 8), wood);
+    leg.position.set(lx, -2.85, lz);
+    niceChair.add(leg);
+  }
+
+  // Iconic Red Plastic Kopitiam Stool + Cardboard "BROKE" Sign for last-place/negative player!
+  const plasticStool = new THREE.Group();
+  const redPlastic = new THREE.MeshStandardMaterial({ color: 0xd92626, roughness: 0.36 });
+  const topDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.88, 0.22, 16), redPlastic);
+  topDisc.position.y = -1.75;
+  plasticStool.add(topDisc);
+  for (let i = 0; i < 4; i += 1) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.06, 2.35, 8), redPlastic);
+    leg.position.set(Math.cos(a) * 0.66, -2.88, Math.sin(a) * 0.66);
+    leg.rotation.z = -Math.cos(a) * 0.12;
+    leg.rotation.x = Math.sin(a) * 0.12;
+    plasticStool.add(leg);
+  }
+  const brokeSign = new THREE.Mesh(
+    new THREE.BoxGeometry(1.55, 0.58, 0.06),
+    new THREE.MeshStandardMaterial({ map: createBrokeSignTexture(), roughness: 0.7 }),
+  );
+  brokeSign.position.set(0, -1.2, 0.92);
+  brokeSign.rotation.z = -0.08;
+  plasticStool.add(brokeSign);
+  plasticStool.visible = false;
+
+  return { niceChair, plasticStool };
+}
+
+/**
+ * Low-Poly Hong Kong Mahjong Parlor / Kowloon Neon Room with:
+ * - Retro mosaic floor, wainscot walls, glowing Kowloon neon sign & swaying red lanterns
+ * - Spinning Ceiling Fan (clickable/crankable!) & Wall Light Switch (triggers Blackout!)
+ * - Clickable Rail Toys: Golden Beckoning Lucky Cat (招財貓) & Bamboo Dim Sum Steamer
+ * - Physical table chip stacks + Red Plastic Kopitiam Stool for broke players
+ * - Roaming 5th NPC "Boss Ah Fatt" (Parlor Boss / Loan Shark) carrying a milk-tea tray!
+ */
+export function createParlorWorld(): ParlorWorld {
+  const group = new THREE.Group();
+  const clickablesGroup = new THREE.Group();
+  group.add(clickablesGroup);
+
+  const disposableTextures: THREE.Texture[] = [];
+
+  // 1. Parlor Mosaic Tile Floor & Mahogany Table Pedestal
+  const floorTex = createFloorTileTexture();
+  disposableTextures.push(floorTex);
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(46, 46),
+    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.78, metalness: 0.06 }),
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -4.1;
+  floor.receiveShadow = true;
+  group.add(floor);
+
+  // Heavy teak table pedestal under the mahjong table so it never floats in mid-air!
+  const pedestalMat = new THREE.MeshStandardMaterial({ color: 0x24160e, roughness: 0.6 });
+  const pedestal = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.6, 3.4), pedestalMat);
+  pedestal.position.y = -2.32;
+  group.add(pedestal);
+
+  // 2. Warm Teahouse Walls + Wainscoting
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x221b18, roughness: 0.88 });
+  const wainscotMat = new THREE.MeshStandardMaterial({ color: 0x3a2114, roughness: 0.65 });
+  const wallBack = new THREE.Mesh(new THREE.BoxGeometry(44, 17, 0.6), wallMat);
+  wallBack.position.set(0, 4.3, -15.5);
+  const wallLeft = new THREE.Mesh(new THREE.BoxGeometry(0.6, 17, 36), wallMat);
+  wallLeft.position.set(-18.5, 4.3, 1.5);
+  const wallRight = new THREE.Mesh(new THREE.BoxGeometry(0.6, 17, 36), wallMat);
+  wallRight.position.set(18.5, 4.3, 1.5);
+  const wainscotBack = new THREE.Mesh(new THREE.BoxGeometry(43.8, 5.2, 0.75), wainscotMat);
+  wainscotBack.position.set(0, -1.5, -15.2);
+  group.add(wallBack, wallLeft, wallRight, wainscotBack);
+
+  // 3. Glowing Kowloon Neon Sign ("九龍雀館 · MAHJONG NOW 24H")
+  const neonTex = createNeonSignTexture();
+  disposableTextures.push(neonTex);
+  const neonMat = new THREE.MeshStandardMaterial({
+    map: neonTex,
+    emissive: 0xff6b9d,
+    emissiveMap: neonTex,
+    emissiveIntensity: 1.15,
+    roughness: 0.3,
+  });
+  const neonSign = new THREE.Mesh(new THREE.PlaneGeometry(9.2, 3.45), neonMat);
+  neonSign.position.set(0, 5.8, -15.05);
+  group.add(neonSign);
+
+  const neonGlowLight = new THREE.PointLight(0xff4f8b, 1.35, 22, 1.6);
+  neonGlowLight.position.set(0, 5.6, -12.5);
+  group.add(neonGlowLight);
+
+  // 4. Two Swaying Red Silk Parlor Lanterns
+  const lanterns: THREE.Group[] = [];
+  const lanternRedMat = new THREE.MeshStandardMaterial({
+    color: 0xd92525,
+    emissive: 0x8f140b,
+    emissiveIntensity: 0.85,
+    roughness: 0.5,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xe6bc63, roughness: 0.25, metalness: 0.85 });
+  for (const lx of [-8.8, 8.8]) {
+    const lGroup = new THREE.Group();
+    lGroup.position.set(lx, 9.6, -10.5);
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.2, 6), brassMat);
+    cord.position.y = -1.1;
+    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.95, 14, 12), lanternRedMat);
+    globe.scale.set(1.05, 0.82, 1.05);
+    globe.position.y = -2.5;
+    const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.2, 12), brassMat);
+    capTop.position.y = -1.78;
+    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.85, 8), brassMat);
+    tassel.position.y = -3.65;
+    lGroup.add(cord, globe, capTop, tassel);
+    group.add(lGroup);
+    lanterns.push(lGroup);
+  }
+
+  // 5. Spinning Parlor Ceiling Fan (clickable to crank up!)
+  const fanPivot = new THREE.Group();
+  fanPivot.position.set(0, 10.6, -2.5);
+  const fanHub = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.55, 0.45, 14), brassMat);
+  fanPivot.add(fanHub);
+  const bladeMat = new THREE.MeshStandardMaterial({ color: 0x5c361d, roughness: 0.55 });
+  for (let i = 0; i < 4; i += 1) {
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.08, 0.56), bladeMat);
+    const a = (i / 4) * Math.PI * 2;
+    blade.position.set(Math.cos(a) * 1.95, -0.05, Math.sin(a) * 1.95);
+    blade.rotation.y = -a;
+    blade.userData.parlorAction = 'fan_crank';
+    fanPivot.add(blade);
+  }
+  fanHub.userData.parlorAction = 'fan_crank';
+  clickablesGroup.add(fanPivot);
+
+  // 6. Clickable Wall Light Switch (Right Back Wall -> Triggers Parlor Blackout!)
+  const switchGroup = new THREE.Group();
+  switchGroup.position.set(9.8, 3.3, -14.95);
+  const switchPlate = new THREE.Mesh(
+    new THREE.BoxGeometry(0.95, 1.45, 0.14),
+    new THREE.MeshStandardMaterial({ color: 0xf4ece0, roughness: 0.4 }),
+  );
+  const switchToggle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 0.5, 0.24),
+    new THREE.MeshStandardMaterial({ color: 0xd93829, emissive: 0x520b05, emissiveIntensity: 0.6 }),
+  );
+  switchToggle.position.z = 0.1;
+  switchPlate.userData.parlorAction = 'light_switch';
+  switchToggle.userData.parlorAction = 'light_switch';
+  switchGroup.add(switchPlate, switchToggle);
+  clickablesGroup.add(switchGroup);
+
+  // 7. Clickable Rail Fidget Toy #1: Golden Beckoning Lucky Cat (招財貓) on front-left table corner!
+  const luckyCat = new THREE.Group();
+  luckyCat.position.set(-5.88, 0.34, 4.95);
+  luckyCat.rotation.y = 0.55;
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xf7c948, roughness: 0.28, metalness: 0.62 });
+  const catRed = new THREE.MeshStandardMaterial({ color: 0xd92626, roughness: 0.4 });
+  const catBody = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), goldMat);
+  catBody.scale.set(0.95, 1.15, 0.9);
+  catBody.position.y = 0.34;
+  const catHead = new THREE.Mesh(new THREE.SphereGeometry(0.25, 12, 10), goldMat);
+  catHead.position.y = 0.72;
+  const earL = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.18, 6), goldMat);
+  earL.position.set(-0.14, 0.94, 0);
+  const earR = earL.clone();
+  earR.position.x = 0.14;
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.045, 8, 14), catRed);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = 0.54;
+  const catPaw = new THREE.Group();
+  catPaw.position.set(0.24, 0.58, 0.12);
+  const pawMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.065, 0.18, 6, 8), goldMat);
+  pawMesh.position.y = 0.12;
+  catPaw.add(pawMesh);
+  luckyCat.add(catBody, catHead, earL, earR, collar, catPaw);
+  luckyCat.traverse((obj) => {
+    obj.userData.parlorAction = 'lucky_cat';
+  });
+  clickablesGroup.add(luckyCat);
+
+  // 8. Clickable Rail Fidget Toy #2: Bamboo Dim Sum Steamer Basket on front-right corner!
+  const dimSum = new THREE.Group();
+  dimSum.position.set(5.88, 0.32, 4.95);
+  const bambooMat = new THREE.MeshStandardMaterial({ color: 0xd9a86c, roughness: 0.68 });
+  const bambooDark = new THREE.MeshStandardMaterial({ color: 0x9c6e38, roughness: 0.72 });
+  const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.32, 16), bambooMat);
+  basket.position.y = 0.16;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.04, 8, 16), bambooDark);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.32;
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.43, 0.14, 16), bambooMat);
+  lid.position.y = 0.39;
+  const lidHandle = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.03, 6, 12, Math.PI), bambooDark);
+  lidHandle.position.y = 0.47;
+  dimSum.add(basket, rim, lid, lidHandle);
+  dimSum.traverse((obj) => {
+    obj.userData.parlorAction = 'dim_sum';
+  });
+  clickablesGroup.add(dimSum);
+
+  // 9. Chairs & Visible Poverty Stools behind Top / Left / Right seats + Table Chip Stacks
+  const chairs: Record<ChaosSide, { niceChair: THREE.Group; plasticStool: THREE.Group }> = {
+    top: makeChairPair(),
+    left: makeChairPair(),
+    right: makeChairPair(),
+  };
+  const chairPos: Record<ChaosSide, { x: number; z: number; rotY: number }> = {
+    top: { x: 0, z: -8.35, rotY: 0 },
+    left: { x: -8.35, z: 0, rotY: Math.PI / 2 },
+    right: { x: 8.35, z: 0, rotY: -Math.PI / 2 },
+  };
+  for (const side of ['top', 'left', 'right'] as ChaosSide[]) {
+    const cfg = chairPos[side];
+    chairs[side].niceChair.position.set(cfg.x, 0, cfg.z);
+    chairs[side].niceChair.rotation.y = cfg.rotY;
+    chairs[side].plasticStool.position.set(cfg.x, 0, cfg.z);
+    chairs[side].plasticStool.rotation.y = cfg.rotY;
+    group.add(chairs[side].niceChair, chairs[side].plasticStool);
+  }
+
+  // Physical Poker/Mahjong Chip Stacks on the 4 wood rails (shrink visibly when you're losing!)
+  const chipStacks: Record<ChaosSide | 'bottom', THREE.Mesh> = {} as Record<ChaosSide | 'bottom', THREE.Mesh>;
+  const chipCoords: Record<ChaosSide | 'bottom', [number, number]> = {
+    bottom: [-3.95, 5.9],
+    top: [3.95, -5.9],
+    left: [-5.9, -3.95],
+    right: [5.9, 3.95],
+  };
+  const chipGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.6, 14);
+  const chipMat = new THREE.MeshStandardMaterial({ color: 0xe6b84c, roughness: 0.3, metalness: 0.65 });
+  for (const side of ['bottom', 'top', 'left', 'right'] as const) {
+    const [cx, cz] = chipCoords[side];
+    const stack = new THREE.Mesh(chipGeo, chipMat);
+    stack.position.set(cx, 0.45, cz);
+    group.add(stack);
+    chipStacks[side] = stack;
+  }
+
+  // 10. Roaming 5th NPC: "Boss Ah Fatt" (Parlor Boss / Loan Shark carrying a Hong Kong Milk-Tea Tray!)
+  const bossNpc = new THREE.Group();
+  const bossSuit = new THREE.MeshStandardMaterial({ color: 0x3b1f2b, roughness: 0.55 });
+  const bossSkin = new THREE.MeshStandardMaterial({ color: 0xf4c496, roughness: 0.5 });
+  const bossTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.74, 1.95, 12), bossSuit);
+  bossTorso.position.y = -0.8;
+  const bossHead = new THREE.Mesh(new THREE.SphereGeometry(0.56, 12, 10), bossSkin);
+  bossHead.position.y = 0.68;
+  const bossShades = new THREE.Mesh(
+    new THREE.BoxGeometry(0.86, 0.2, 0.14),
+    new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.2, metalness: 0.6 }),
+  );
+  bossShades.position.set(0, 0.72, 0.52);
+  const bossHat = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.64, 0.72, 0.28, 14),
+    new THREE.MeshStandardMaterial({ color: 0xd9a02b, roughness: 0.35, metalness: 0.5 }),
+  );
+  bossHat.position.y = 1.24;
+  // Milk tea tray!
+  const tray = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.58, 0.52, 0.08, 14),
+    new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.25, metalness: 0.85 }),
+  );
+  tray.position.set(0.65, -0.25, 0.68);
+  const teaCup = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.11, 0.28, 10),
+    new THREE.MeshStandardMaterial({ color: 0xc27b48, roughness: 0.35 }),
+  );
+  teaCup.position.set(0.65, -0.06, 0.68);
+  bossNpc.add(bossTorso, bossHead, bossShades, bossHat, tray, teaCup);
+  bossNpc.position.set(-10.5, -1.65, -10.5);
+  group.add(bossNpc);
+
+  // 11. Police Raid Siren Lights (Red & Blue pulsing strobes) + Blackout Cursor Flashlight!
+  const policeRedLight = new THREE.PointLight(0xff1e2d, 0, 26, 1.4);
+  policeRedLight.position.set(-6.5, 6.5, -6.5);
+  const policeBlueLight = new THREE.PointLight(0x1e6bff, 0, 26, 1.4);
+  policeBlueLight.position.set(6.5, 6.5, -6.5);
+
+  const flashlight = new THREE.SpotLight(0xfff4d6, 0, 28, Math.PI / 6, 0.5, 1.2);
+  flashlight.position.set(0, 9.5, 7.5);
+  const flashlightTarget = new THREE.Object3D();
+  flashlightTarget.position.set(0, 0, 0);
+  flashlight.target = flashlightTarget;
+  group.add(policeRedLight, policeBlueLight, flashlight, flashlightTarget);
+
+  // 12. Riichi Excalibur Aura Ring (dramatic golden burst when someone slams a Riichi stick!)
+  const excaliburMat = new THREE.MeshBasicMaterial({
+    color: 0xffd166,
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+  });
+  const excaliburRing = new THREE.Mesh(new THREE.RingGeometry(0.35, 0.82, 24), excaliburMat);
+  excaliburRing.rotation.x = -Math.PI / 2;
+  excaliburRing.position.y = 0.08;
+  excaliburRing.visible = false;
+  group.add(excaliburRing);
+
+  let luckyCatExcited = 0;
+  let dimSumBounce = 0;
+  let excaliburTimer = 0;
+
+  return {
+    group,
+    clickablesGroup,
+
+    triggerLuckyCat() {
+      luckyCatExcited = 2.4;
+    },
+
+    triggerDimSumSteam() {
+      dimSumBounce = 1.6;
+    },
+
+    triggerRiichiExcalibur(side) {
+      excaliburTimer = 1.15;
+      excaliburRing.visible = true;
+      const posMap: Record<ChaosSide | 'bottom', [number, number]> = {
+        bottom: [0, 1.35],
+        top: [0, -1.35],
+        left: [-1.35, 0],
+        right: [1.35, 0],
+      };
+      const [ex, ez] = posMap[side];
+      excaliburRing.position.set(ex, 0.12, ez);
+    },
+
+    update(nowMs, dtSec, state) {
+      const t = nowMs * 0.001;
+
+      // Sway lanterns gently
+      lanterns.forEach((l, idx) => {
+        l.rotation.z = Math.sin(t * 1.2 + idx * 1.7) * (state.fanCranked ? 0.14 : 0.045);
+      });
+
+      // Spin ceiling fan (fast turbo spin when cranked!)
+      fanPivot.rotation.y += dtSec * (state.fanCranked ? 14.5 : 2.8);
+
+      // Flicker Kowloon neon slightly for lived-in HK parlor charm (dims during Blackout)
+      const neonBase = state.blackoutActive ? 0.12 : 1.05 + Math.sin(t * 7.3) * 0.06;
+      neonMat.emissiveIntensity = neonBase;
+      neonGlowLight.intensity = state.blackoutActive ? 0.15 : 1.25;
+      switchToggle.rotation.x = state.blackoutActive ? 0.55 : -0.45;
+
+      // Beckoning Lucky Cat paw wave!
+      if (luckyCatExcited > 0) {
+        luckyCatExcited = Math.max(0, luckyCatExcited - dtSec);
+      }
+      const catFreq = luckyCatExcited > 0 ? 18 : 3.6;
+      catPaw.rotation.x = -0.35 + Math.sin(t * catFreq) * (luckyCatExcited > 0 ? 0.65 : 0.35);
+      luckyCat.position.y = 0.34 + (luckyCatExcited > 0 ? Math.abs(Math.sin(t * 12)) * 0.18 : 0);
+
+      // Dim Sum steamer lid rattle!
+      if (dimSumBounce > 0) {
+        dimSumBounce = Math.max(0, dimSumBounce - dtSec);
+        lid.position.y = 0.39 + Math.abs(Math.sin(t * 28)) * 0.22 * (dimSumBounce / 1.6);
+        lid.rotation.z = Math.sin(t * 24) * 0.18 * (dimSumBounce / 1.6);
+      } else {
+        lid.position.y = 0.39;
+        lid.rotation.z = 0;
+      }
+
+      // Visible Poverty: swap nice chair -> Red Plastic Kopitiam Stool for broke/last-place opponents!
+      for (const side of ['top', 'left', 'right'] as ChaosSide[]) {
+        const isBroke = state.brokeSides.has(side);
+        chairs[side].niceChair.visible = !isBroke;
+        chairs[side].plasticStool.visible = isBroke;
+      }
+
+      // Scale table chip stacks dynamically by score ratio
+      for (const side of ['bottom', 'top', 'left', 'right'] as const) {
+        const lvl = Math.max(0.14, Math.min(1.8, state.chipLevels[side] ?? 0.8));
+        chipStacks[side].scale.y = lvl;
+        chipStacks[side].position.y = 0.27 + lvl * 0.3;
+      }
+
+      // Roaming 5th NPC "Boss Ah Fatt" smooth patrol around the back/sides of the parlor!
+      const patrolAngle = t * 0.24;
+      const px = Math.sin(patrolAngle) * 11.4;
+      const pz = -10.8 + Math.cos(patrolAngle * 2) * 1.8;
+      bossNpc.position.set(px, -1.65 + Math.abs(Math.sin(t * 4.2)) * 0.14, pz);
+      bossNpc.rotation.y = Math.atan2(-px, -pz);
+
+      // Police Raid strobes!
+      if (state.policeRaidActive) {
+        const flash = Math.sin(t * 18) > 0;
+        policeRedLight.intensity = flash ? 6.5 : 0.4;
+        policeBlueLight.intensity = flash ? 0.4 : 6.5;
+      } else {
+        policeRedLight.intensity = 0;
+        policeBlueLight.intensity = 0;
+      }
+
+      // Blackout cursor-tracking Flashlight!
+      if (state.blackoutActive) {
+        flashlight.intensity = 5.5;
+        flashlightTarget.position.set(state.pointerNdcX * 6.5, 0.2, -state.pointerNdcY * 5.2);
+      } else {
+        flashlight.intensity = 0;
+      }
+
+      // Riichi Excalibur golden aura ring!
+      if (excaliburTimer > 0) {
+        excaliburTimer = Math.max(0, excaliburTimer - dtSec);
+        const p = 1 - excaliburTimer / 1.15;
+        excaliburRing.scale.setScalar(1 + p * 4.2);
+        excaliburMat.opacity = (1 - p) * 0.85;
+        if (excaliburTimer === 0) excaliburRing.visible = false;
+      }
+    },
+
+    dispose() {
+      for (const tex of disposableTextures) {
+        tex.dispose();
+      }
+      group.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.geometry.dispose();
+          const mat = child.material;
+          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+          else mat.dispose();
+        }
+      });
+    },
+  };
+}

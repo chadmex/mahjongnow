@@ -17,6 +17,7 @@ const VALID_HATS = new Set<VrAvatarHat>([
   'dragon_tile',
   'crown',
   'frog',
+  'pot',
 ]);
 const VALID_FACES = new Set<VrAvatarFace>(['shades', 'stache', 'clown', 'googly']);
 const DEFAULT_SHIRTS = ['#e04538', '#1a996e', '#7a4be0', '#d97706', '#2563eb', '#db2777'];

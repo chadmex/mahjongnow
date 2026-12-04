@@ -1,4 +1,40 @@
-export type RulesetId = 'hk-136-v1' | 'hk-new18' | 'riichi' | 'mcr' | 'orama-18';
+export type RulesetId =
+  | 'hk-136-v1'
+  | 'hk-new18'
+  | 'riichi'
+  | 'mcr'
+  | 'orama-18'
+  | 'sg-my'
+  | 'tw-16';
+
+export type AnimalKind = 'cat' | 'mouse' | 'rooster' | 'centipede';
+
+export type BotPersonaId = 'auntie_mei' | 'uncle_seng' | 'crypto_kenji' | 'zen_siu' | 'chef_gordon';
+export type BotSpeedMode = 'chill' | 'snappy' | 'turbo';
+
+export interface PartyModifiers {
+  luckyWild?: boolean;
+  blitzClock?: boolean;
+  bankerBomb?: boolean;
+}
+
+export interface ParlorRaidState {
+  id: string;
+  kind: 'police_raid' | 'blackout' | 'musical_chairs';
+  startedAt: number;
+  endsAt: number;
+  hiddenSeats: SeatIndex[];
+  triggeredBy: string;
+}
+
+export interface LoanSharkOffer {
+  id: string;
+  targetSeat: SeatIndex;
+  amount: number;
+  message: string;
+  expiresAt: number;
+  accepted: boolean;
+}
 
 export interface RulesetMeta {
   id: RulesetId;
@@ -6,13 +42,16 @@ export interface RulesetMeta {
   name: string;
   chinese: string;
   tagline: string;
-  unitLabel: 'Fan' | 'Han' | 'Pts';
+  unitLabel: 'Fan' | 'Han' | 'Pts' | 'Tai';
   startingScore: number;
   minScoreToWin: number;
   supportsRiichi: boolean;
   supportsSpecialHands: boolean;
   deadWallSize: number;
   roundTargetHands: number | null;
+  startingHandSize: 13 | 16;
+  requiredMelds: 4 | 5;
+  hasAnimals?: boolean;
 }
 
 export type Suit = 'm' | 'p' | 's'; // m = Characters (Wan), p = Dots (Tong), s = Bamboos (Tiao)
@@ -68,6 +107,10 @@ export interface PlayerHandState {
   ippatsuEligible: boolean;
   tempFuriten: boolean;
   riichiFuriten: boolean;
+  /** SG/MY Animal bonus tiles revealed by this seat during the hand */
+  bonusTiles?: AnimalKind[];
+  /** Instant animal-bite bonus points accrued during this hand */
+  instantBonusPoints?: number;
 }
 
 export type HandPhase = 'discard' | 'claim' | 'finished';
@@ -128,7 +171,7 @@ export interface WinningMeldGroup {
 export interface WinResult {
   type: 'win';
   rulesetId: RulesetId;
-  unitLabel: 'Fan' | 'Han' | 'Pts';
+  unitLabel: 'Fan' | 'Han' | 'Pts' | 'Tai';
   tierLabel?: string;
   winner: SeatIndex;
   winMethod: 'tsumo' | 'ron' | 'robbing_kong';
@@ -183,6 +226,7 @@ export interface HistoryEntry {
 export interface HandState {
   rulesetId: RulesetId;
   handNumber: number;
+  handSeed?: string;
   prevalentWind: WindCode;
   /** Dealer seat index (always 0 = East in seat-wind coordinates) */
   dealerSeat: SeatIndex;
@@ -191,6 +235,8 @@ export interface HandState {
   turnNumber: number;
   wall: TileInstance[];
   wallInitialCount: number;
+  /** Remaining SG/MY Animal bonus triggers attached to future wall draws */
+  pendingAnimals?: AnimalKind[];
   /** Riichi dead wall (14 tiles in Riichi mode; empty in other modes) */
   deadWall: TileInstance[];
   doraIndicators: TileInstance[];
@@ -219,6 +265,8 @@ export interface ClientPlayerHandView {
   discards: DiscardEntry[];
   isRiichi: boolean;
   isFuriten: boolean;
+  bonusTiles?: AnimalKind[];
+  instantBonusPoints?: number;
 }
 
 export interface ClientPendingClaimView {
@@ -235,6 +283,7 @@ export interface ClientPendingClaimView {
 export interface ClientHandState {
   rulesetId: RulesetId;
   handNumber: number;
+  handSeed?: string;
   prevalentWind: WindCode;
   dealerSeat: SeatIndex;
   phase: HandPhase;
@@ -254,7 +303,7 @@ export interface ClientHandState {
   version: number;
 }
 
-export type VrAvatarHat = 'propeller' | 'straw' | 'cone' | 'dragon_tile' | 'crown' | 'frog';
+export type VrAvatarHat = 'propeller' | 'straw' | 'cone' | 'dragon_tile' | 'crown' | 'frog' | 'pot';
 export type VrAvatarFace = 'shades' | 'stache' | 'clown' | 'googly';
 
 export interface VrAvatarStyle {
@@ -294,9 +343,12 @@ export interface SeatParticipant {
   isHost: boolean;
   score: number;
   avatarStyle?: VrAvatarStyle;
+  personaId?: BotPersonaId;
+  grudgeLevel?: number;
+  hasMetalPot?: boolean;
 }
 
-export type RoomMode = 'solo' | 'private';
+export type RoomMode = 'solo' | 'private' | 'cage';
 export type RoomStatus = 'lobby' | 'playing' | 'hand_over';
 
 export type MusicSource =
@@ -380,4 +432,10 @@ export interface ClientRoomState {
   invitePath: string;
   canJoin: boolean;
   joinBlockedReason: 'full' | 'started' | null;
+  spectatorCount?: number;
+  canTakeOverBotSeats?: SeatIndex[];
+  botSpeed?: BotSpeedMode;
+  partyModifiers?: PartyModifiers;
+  activeRaid?: ParlorRaidState | null;
+  loanSharkOffer?: LoanSharkOffer | null;
 }

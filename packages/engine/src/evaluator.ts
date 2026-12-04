@@ -18,6 +18,7 @@ import {
   makeSuitKind,
 } from './tiles.js';
 import type {
+  AnimalKind,
   FanItem,
   Meld,
   RulesetId,
@@ -31,7 +32,7 @@ import type {
 
 export interface WinEvaluation {
   rulesetId: RulesetId;
-  unitLabel: 'Fan' | 'Han' | 'Pts';
+  unitLabel: 'Fan' | 'Han' | 'Pts' | 'Tai';
   tierLabel?: string;
   melds: WinningMeldGroup[];
   fans: FanItem[];
@@ -52,6 +53,8 @@ export interface EvaluateWinInput {
   winMethod: 'tsumo' | 'ron' | 'robbing_kong';
   isReplacementDraw: boolean;
   isLastTile: boolean;
+  /** SG/MY Animal bonus tiles collected by this seat */
+  bonusTiles?: readonly AnimalKind[];
   /** Riichi-specific context */
   isRiichi?: boolean;
   isDoubleRiichi?: boolean;
@@ -133,8 +136,9 @@ function findConcealedMelds(
 export function findStandardDecompositions(
   concealedKinds: readonly TileKind[],
   exposedMeldCount: number,
+  requiredMelds: number = 4,
 ): ConcealedDecomp[] {
-  const neededMelds = 4 - exposedMeldCount;
+  const neededMelds = requiredMelds - exposedMeldCount;
   if (neededMelds < 0) return [];
   if (concealedKinds.length !== neededMelds * 3 + 2) return [];
 
@@ -162,8 +166,9 @@ export function findStandardDecompositions(
 export function isStandardWinningHand(
   concealedKinds: readonly TileKind[],
   exposedMeldCount: number,
+  requiredMelds: number = 4,
 ): boolean {
-  return findStandardDecompositions(concealedKinds, exposedMeldCount).length > 0;
+  return findStandardDecompositions(concealedKinds, exposedMeldCount, requiredMelds).length > 0;
 }
 
 export function isSevenPairsHand(
@@ -268,10 +273,13 @@ export function isStructuralWinningHand(
   exposedMeldCount: number,
   rulesetId: RulesetId = 'hk-136-v1',
 ): boolean {
-  if (isStandardWinningHand(concealedKinds, exposedMeldCount)) return true;
+  if (rulesetId === 'tw-16') {
+    return isStandardWinningHand(concealedKinds, exposedMeldCount, 5);
+  }
+  if (isStandardWinningHand(concealedKinds, exposedMeldCount, 4)) return true;
+  if (isThirteenOrphansHand(concealedKinds, exposedMeldCount)) return true;
   if (rulesetId === 'hk-136-v1') return false;
   if (isSevenPairsHand(concealedKinds, exposedMeldCount, rulesetId === 'riichi')) return true;
-  if (isThirteenOrphansHand(concealedKinds, exposedMeldCount)) return true;
   if (rulesetId === 'mcr' && checkMcrKnittedHand(concealedKinds, exposedMeldCount) !== 'none') {
     return true;
   }
@@ -280,19 +288,32 @@ export function isStructuralWinningHand(
 
 /**
  * Computes all tile kinds that would complete a structurally valid winning hand (Tenpai / 叫糊 / 聴牌).
- * Operates strictly on a player's own concealed tiles and melds.
+ * Operates strictly on a player's own concealed tiles and melds, and rejects impossible 5th-copy waits.
  */
 export function getWaitingTiles(
   concealed: readonly TileInstance[],
   exposedMeldCount: number,
   rulesetId: RulesetId = 'hk-136-v1',
+  existingMelds?: readonly Meld[],
 ): TileKind[] {
-  const expectedCount = (4 - exposedMeldCount) * 3 + 1;
+  const requiredMelds = rulesetId === 'tw-16' ? 5 : 4;
+  const expectedCount = (requiredMelds - exposedMeldCount) * 3 + 1;
   if (concealed.length !== expectedCount) return [];
 
   const baseKinds = concealed.map((t) => t.kind);
+  const ownCounts = buildCounts(baseKinds);
+  if (existingMelds) {
+    for (const m of existingMelds) {
+      for (const t of m.tiles) {
+        ownCounts[TILE_KIND_INDEX[t.kind]]! += 1;
+      }
+    }
+  }
+
   const waits: TileKind[] = [];
   for (const candidate of ALL_TILE_KINDS) {
+    // You cannot legally wait on a 5th copy of a tile you already hold all 4 copies of!
+    if (ownCounts[TILE_KIND_INDEX[candidate]]! >= 4) continue;
     if (isStructuralWinningHand([...baseKinds, candidate], exposedMeldCount, rulesetId)) {
       waits.push(candidate);
     }
@@ -668,9 +689,9 @@ function computeRiichiFu(
     else if (m.type === 'kong_concealed') fu += termOrHon ? 32 : 16;
   }
 
-  // Wait bonus (edge / closed / single pair wait -> +2)
+  // Wait bonus (edge / closed / single pair wait -> +2 on non-Pinfu hands)
   const wait = analyzeWaitFlags(decomp, input.winningTile.kind);
-  if (!wait.canRyanmen && (wait.canEdge || wait.canClosed || wait.canSingle)) {
+  if (wait.canEdge || wait.canClosed || wait.canSingle) {
     fu += 2;
   }
 
@@ -798,7 +819,37 @@ export function calculateScoreDeltas(
     return deltas;
   }
 
-  // 4. Hong Kong Classic & Hong Kong New 18
+  // 4. Singapore / Malaysia (SG/MY · 1-5 Tai · Shooter Pays 包牌)
+  if (rulesetId === 'sg-my') {
+    if (winMethod === 'tsumo') {
+      for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+        deltas[s] = s === winner ? basePoints * 3 : -basePoints;
+      }
+    } else if (fromSeat !== null) {
+      // Shooter Pays (包牌): discarder pays full 2x table payout directly
+      const payment = basePoints * 2;
+      deltas[winner] = payment;
+      deltas[fromSeat] = -payment;
+    }
+    return deltas;
+  }
+
+  // 5. Taiwanese 16-Tile (台灣16張 · Base 30 + Tai × 10)
+  if (rulesetId === 'tw-16') {
+    const tai = Math.max(0, options?.totalFan ?? 0);
+    const unitPay = 30 + tai * 10;
+    if (winMethod === 'tsumo') {
+      for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+        deltas[s] = s === winner ? unitPay * 3 : -unitPay;
+      }
+    } else if (fromSeat !== null) {
+      deltas[winner] = unitPay;
+      deltas[fromSeat] = -unitPay;
+    }
+    return deltas;
+  }
+
+  // 6. Hong Kong Classic & Hong Kong New 18
   if (winMethod === 'tsumo') {
     for (const s of [0, 1, 2, 3] as SeatIndex[]) {
       deltas[s] = s === winner ? basePoints * 3 : -basePoints;
@@ -1277,7 +1328,7 @@ function evaluateHKNew18(
     // Outside Hand (混帶么 / 清帶么)
     if (allGroups.every((g) => g.kinds.some((k) => isTerminalTile(k))) && !hasHonors && !allKinds.every(isTerminalTile)) {
       fans.push({ code: 'pure_outside', name: 'Pure Outside Hand', chinese: '清帶么', fan: 5, description: 'Every meld and pair contains a 1 or 9, no honors.' });
-    } else if (allGroups.every((g) => g.kinds.some((k) => isTerminalOrHonor(k))) && suits.size > 0 && !allKinds.every(isTerminalTile)) {
+    } else if (allGroups.every((g) => g.kinds.some((k) => isTerminalOrHonor(k))) && suits.size > 0 && !allKinds.every(isTerminalOrHonor)) {
       fans.push({ code: 'mixed_outside', name: 'Outside Hand', chinese: '混帶么', fan: 3, description: 'Every meld and pair contains a terminal or honor.' });
     }
 
@@ -1426,9 +1477,21 @@ function evaluateRiichi(
 
   // Special A: Kokushi Musou (Thirteen Orphans Yakuman)
   if (isThirteenOrphansHand(concealedKinds, exposedCount)) {
-    const fans: FanItem[] = [
-      { code: 'kokushi', name: 'Thirteen Orphans (Yakuman)', chinese: '国士無双', fan: 13, description: 'All 13 terminal & honor tiles + 1 pair.' },
-    ];
+    const fans: FanItem[] = [];
+    if (input.isFirstUninterruptedDraw && input.winMethod === 'tsumo') {
+      fans.push(
+        input.seatWind === 'E'
+          ? { code: 'tenhou', name: 'Blessing of Heaven', chinese: '天和', fan: 13, description: 'Dealer won on initial 14-tile deal.' }
+          : { code: 'chiihou', name: 'Blessing of Earth', chinese: '地和', fan: 13, description: 'Non-dealer won on first uninterrupted draw.' },
+      );
+    }
+    fans.push({
+      code: 'kokushi',
+      name: 'Thirteen Orphans (Yakuman)',
+      chinese: '国士無双',
+      fan: 13,
+      description: 'All 13 terminal & honor tiles + 1 pair.',
+    });
     appendDoraAndBuild(
       [{ type: 'special', kinds: [...concealedKinds], exposed: false }],
       [...concealedKinds],
@@ -1439,29 +1502,41 @@ function evaluateRiichi(
 
   // Special B: Chiitoitsu (Seven Distinct Pairs)
   if (isSevenPairsHand(concealedKinds, exposedCount, true)) {
-    const fans: FanItem[] = [
-      { code: 'chiitoitsu', name: 'Seven Pairs', chinese: '七対子', fan: 2, description: 'Seven distinct pairs in a closed hand.' },
-    ];
-    addCommonRiichiSituational(fans);
-    const { suits, hasHonors } = getSuitStats(concealedKinds);
-    if (concealedKinds.every(isSimpleTile)) {
-      fans.push({ code: 'tanyao', name: 'All Simples', chinese: '断么九', fan: 1, description: 'Only tiles numbered 2 through 8.' });
-    } else if (concealedKinds.every(isTerminalOrHonor)) {
-      if (suits.size === 0) {
-        fans.length = 0;
-        fans.push({ code: 'tsuuiisou', name: 'All Honors (Yakuman)', chinese: '字一色', fan: 13, description: 'Exclusively Wind & Dragon tiles.' });
-        appendDoraAndBuild(buildSevenPairsGroups(concealedKinds), [...concealedKinds], fans, true);
-      } else {
-        fans.push({ code: 'honroutou', name: 'All Terminals & Honors', chinese: '混老頭', fan: 2, description: 'Only 1s, 9s, and Honors.' });
+    if (input.isFirstUninterruptedDraw && input.winMethod === 'tsumo') {
+      const yakumanFans: FanItem[] = [
+        input.seatWind === 'E'
+          ? { code: 'tenhou', name: 'Blessing of Heaven', chinese: '天和', fan: 13, description: 'Dealer won on initial 14-tile deal.' }
+          : { code: 'chiihou', name: 'Blessing of Earth', chinese: '地和', fan: 13, description: 'Non-dealer won on first uninterrupted draw.' },
+      ];
+      if (concealedKinds.every(isHonorTile)) {
+        yakumanFans.push({ code: 'tsuuiisou', name: 'All Honors (Yakuman)', chinese: '字一色', fan: 13, description: 'Exclusively Wind & Dragon tiles.' });
       }
-    }
-    if (suits.size === 1 && !hasHonors) {
-      fans.push({ code: 'chinitsu', name: 'Full Flush', chinese: '清一色', fan: 6, description: 'All tiles in a single suit.' });
-    } else if (suits.size === 1 && hasHonors) {
-      fans.push({ code: 'honitsu', name: 'Half Flush', chinese: '混一色', fan: 3, description: 'Single suit plus Honors.' });
-    }
-    if (fans.every((f) => f.fan < 13)) {
-      appendDoraAndBuild(buildSevenPairsGroups(concealedKinds), [...concealedKinds], fans, false, 25);
+      appendDoraAndBuild(buildSevenPairsGroups(concealedKinds), [...concealedKinds], yakumanFans, true);
+    } else {
+      const fans: FanItem[] = [
+        { code: 'chiitoitsu', name: 'Seven Pairs', chinese: '七対子', fan: 2, description: 'Seven distinct pairs in a closed hand.' },
+      ];
+      addCommonRiichiSituational(fans);
+      const { suits, hasHonors } = getSuitStats(concealedKinds);
+      if (concealedKinds.every(isSimpleTile)) {
+        fans.push({ code: 'tanyao', name: 'All Simples', chinese: '断么九', fan: 1, description: 'Only tiles numbered 2 through 8.' });
+      } else if (concealedKinds.every(isTerminalOrHonor)) {
+        if (suits.size === 0) {
+          fans.length = 0;
+          fans.push({ code: 'tsuuiisou', name: 'All Honors (Yakuman)', chinese: '字一色', fan: 13, description: 'Exclusively Wind & Dragon tiles.' });
+          appendDoraAndBuild(buildSevenPairsGroups(concealedKinds), [...concealedKinds], fans, true);
+        } else {
+          fans.push({ code: 'honroutou', name: 'All Terminals & Honors', chinese: '混老頭', fan: 2, description: 'Only 1s, 9s, and Honors.' });
+        }
+      }
+      if (suits.size === 1 && !hasHonors) {
+        fans.push({ code: 'chinitsu', name: 'Full Flush', chinese: '清一色', fan: 6, description: 'All tiles in a single suit.' });
+      } else if (suits.size === 1 && hasHonors) {
+        fans.push({ code: 'honitsu', name: 'Half Flush', chinese: '混一色', fan: 3, description: 'Single suit plus Honors.' });
+      }
+      if (fans.every((f) => f.fan < 13)) {
+        appendDoraAndBuild(buildSevenPairsGroups(concealedKinds), [...concealedKinds], fans, false, 25);
+      }
     }
   }
 
@@ -1740,6 +1815,8 @@ function evaluateMCR(
     let excludesConcealed = false;
     let excludesSelfDrawn = false;
     let excludesSingleWait = false;
+    let excludesAllSimples = false;
+    let excludesShortAndTwoTerm = false;
 
     // 88-Fan Patterns
     if (windPongs.length === 4) {
@@ -1761,6 +1838,7 @@ function evaluateMCR(
     if (totalKongs === 4) {
       fans.push({ code: 'mcr_four_kongs', name: 'Four Kongs', chinese: '四槓', fan: 88, description: 'Four Kongs in one hand.' });
       excludesAllPongs = true;
+      excludesSingleWait = true;
     }
 
     // 64-Fan Patterns
@@ -1793,6 +1871,7 @@ function evaluateMCR(
     const maxShiftedChows = hasPureShiftedChows(chows);
     if (maxShiftedChows >= 4) {
       fans.push({ code: 'mcr_four_shifted_chows', name: 'Four Pure Shifted Chows', chinese: '一色四步高', fan: 32, description: 'Four shifted sequences in one suit.' });
+      excludesShortAndTwoTerm = true;
     }
     if (totalKongs === 3) {
       fans.push({ code: 'mcr_three_kongs', name: 'Three Kongs', chinese: '三槓', fan: 32, description: 'Three Kongs.' });
@@ -1818,6 +1897,7 @@ function evaluateMCR(
     } else if (!hasHonors && allKinds.every((k) => { const r = getTileRank(k) ?? 0; return r >= 4 && r <= 6; })) {
       fans.push({ code: 'mcr_middle_tiles', name: 'Middle Tiles (4-5-6)', chinese: '全中', fan: 24, description: 'Only 4, 5, and 6 tiles.' });
       excludesNoHonors = true;
+      excludesAllSimples = true;
     } else if (!hasHonors && allKinds.every((k) => (getTileRank(k) ?? 9) <= 3)) {
       fans.push({ code: 'mcr_lower_tiles', name: 'Lower Tiles (1-2-3)', chinese: '全小', fan: 24, description: 'Only 1, 2, and 3 tiles.' });
       excludesNoHonors = true;
@@ -1833,6 +1913,7 @@ function evaluateMCR(
     if (allGroups.every((g) => g.kinds.some((k) => getTileRank(k) === 5))) {
       fans.push({ code: 'mcr_all_fives', name: 'All Fives', chinese: '全帶五', fan: 16, description: 'Every set and pair contains a 5.' });
       excludesNoHonors = true;
+      excludesAllSimples = true;
     }
     if (hasTriplePong(pongs)) {
       fans.push({ code: 'mcr_triple_pung', name: 'Triple Pung', chinese: '三同刻', fan: 16, description: 'Same number triplet across all 3 suits.' });
@@ -1958,7 +2039,7 @@ function evaluateMCR(
     if (concealedKongs === 1 && totalKongs === 1) {
       fans.push({ code: 'mcr_concealed_kong', name: 'Concealed Kong', chinese: '暗槓', fan: 2, description: 'One concealed Kong.' });
     }
-    if (allKinds.every(isSimpleTile)) {
+    if (allKinds.every(isSimpleTile) && !excludesAllSimples) {
       fans.push({ code: 'mcr_all_simples', name: 'All Simples', chinese: '斷么', fan: 2, description: 'No 1s, 9s, or Honors.' });
       excludesNoHonors = true;
     }
@@ -1979,8 +2060,8 @@ function evaluateMCR(
         fans.push({ code: 'mcr_mixed_double_chow', name: 'Mixed Double Chow', chinese: '喜相逢', fan: mixedPairs, description: 'Same sequence in two different suits.' });
       }
     }
-    // Short Straight (6 consecutive tiles in one suit, if not Pure Straight)
-    if (!hasPureStraight(chows)) {
+    // Short Straight (6 consecutive tiles in one suit, if not Pure Straight or Four Shifted Chows)
+    if (!hasPureStraight(chows) && !excludesShortAndTwoTerm) {
       const hasShort = (['m', 'p', 's'] as Suit[]).some((s) =>
         chows.some((c1) => c1.suit === s && chows.some((c2) => c2.suit === s && c2.startRank === c1.startRank + 3)),
       );
@@ -2016,15 +2097,19 @@ function evaluateMCR(
       fans.push({ code: 'mcr_no_honors', name: 'No Honors', chinese: '無字', fan: 1, description: 'No Wind or Dragon tiles.' });
     }
 
-    // Wait fans (Edge / Closed / Single)
+    // Wait fans (Edge / Closed / Single) — MCR strictly requires a TRUE unique single-tile wait!
+    const waitingBase = input.winningTileInConcealed
+      ? input.concealed.filter((t) => t.id !== input.winningTile.id)
+      : [...input.concealed];
+    const trueWaits = getWaitingTiles(waitingBase, exposedCount, 'mcr', input.melds);
     const wait = analyzeWaitFlags(decomp, input.winningTile.kind);
-    if (!wait.canRyanmen) {
+    if (trueWaits.length === 1 && !wait.canRyanmen) {
       if (wait.canEdge) {
-        fans.push({ code: 'mcr_edge_wait', name: 'Edge Wait', chinese: '邊張', fan: 1, description: 'Won on 3 of 1-2-3 or 7 of 7-8-9.' });
+        fans.push({ code: 'mcr_edge_wait', name: 'Edge Wait', chinese: '邊張', fan: 1, description: 'Won on unique 3 of 1-2-3 or 7 of 7-8-9.' });
       } else if (wait.canClosed) {
-        fans.push({ code: 'mcr_closed_wait', name: 'Closed Wait', chinese: '嵌張', fan: 1, description: 'Won on middle tile of a sequence.' });
+        fans.push({ code: 'mcr_closed_wait', name: 'Closed Wait', chinese: '嵌張', fan: 1, description: 'Won on unique middle tile of a sequence.' });
       } else if (wait.canSingle && !excludesSingleWait) {
-        fans.push({ code: 'mcr_single_wait', name: 'Single Wait', chinese: '單釣將', fan: 1, description: 'Won by completing the pair.' });
+        fans.push({ code: 'mcr_single_wait', name: 'Single Wait', chinese: '單釣將', fan: 1, description: 'Won by completing a unique pair wait.' });
       }
     }
 
@@ -2122,6 +2207,15 @@ function evaluateOrama(
       fans.push({ code: 'orama_big_four_winds', name: 'Big 4 Winds', chinese: '大四喜', fan: 40, description: 'All four Wind triplets.' });
     } else if (windPongs.length === 3 && isWindTile(decomp.pair)) {
       fans.push({ code: 'orama_little_four_winds', name: 'Small 4 Winds', chinese: '小四喜', fan: 15, description: 'Three Wind triplets + Wind pair.' });
+    } else {
+      for (const wp of windPongs) {
+        if (wp.kind === input.seatWind) {
+          fans.push({ code: 'orama_seat_wind', name: `Seat Wind (${WIND_LABELS[input.seatWind].en})`, chinese: '門風', fan: 1, description: 'Seat wind triplet.' });
+        }
+        if (wp.kind === input.prevalentWind) {
+          fans.push({ code: 'orama_round_wind', name: `Round Wind (${WIND_LABELS[input.prevalentWind].en})`, chinese: '圈風', fan: 1, description: 'Round wind triplet.' });
+        }
+      }
     }
 
     if (dragonPongs.length === 3) {
@@ -2132,17 +2226,6 @@ function evaluateOrama(
       for (const dp of dragonPongs) {
         const label = dp.kind === 'C' ? 'Red Dragon' : dp.kind === 'F' ? 'Green Dragon' : 'White Dragon';
         fans.push({ code: `orama_dragon_${dp.kind}`, name: `${label} Triplet`, chinese: '箭刻', fan: 1, description: `${label} triplet.` });
-      }
-    }
-
-    if (windPongs.length < 3) {
-      for (const wp of windPongs) {
-        if (wp.kind === input.seatWind) {
-          fans.push({ code: 'orama_seat_wind', name: `Seat Wind (${WIND_LABELS[input.seatWind].en})`, chinese: '門風', fan: 1, description: 'Seat wind triplet.' });
-        }
-        if (wp.kind === input.prevalentWind) {
-          fans.push({ code: 'orama_round_wind', name: `Round Wind (${WIND_LABELS[input.prevalentWind].en})`, chinese: '圈風', fan: 1, description: 'Round wind triplet.' });
-        }
       }
     }
 
@@ -2184,6 +2267,319 @@ function evaluateOrama(
 }
 
 // ============================================================================
+// 6. Singapore & Malaysia Mahjong (sg-my · 星馬麻將 · 1–5 Tai + Animals · Shooter Pays)
+// ============================================================================
+
+function getSgMyBasePoints(cappedTai: number): number {
+  if (cappedTai <= 1) return 20;
+  if (cappedTai === 2) return 40;
+  if (cappedTai === 3) return 80;
+  if (cappedTai === 4) return 160;
+  return 320; // 5-Tai Max Limit (滿台)
+}
+
+function evaluateSGMY(
+  concealedKinds: readonly TileKind[],
+  input: EvaluateWinInput,
+): WinEvaluation | null {
+  const candidates: WinEvaluation[] = [];
+  const exposedCount = input.melds.length;
+  const isClosed = !input.melds.some((m) => m.type !== 'kong_concealed');
+  const animals = input.bonusTiles ?? [];
+
+  const appendAnimalsAndSituational = (fans: FanItem[]) => {
+    if (animals.length === 4) {
+      fans.push({
+        code: 'sg_all_animals',
+        name: 'All 4 Animals (Full Zoo)',
+        chinese: '四獸齊全',
+        fan: 5,
+        description: 'Collected Cat, Mouse, Rooster & Centipede — Instant Max Tai!',
+      });
+    } else if (animals.length > 0) {
+      fans.push({
+        code: 'sg_animals',
+        name: `Animal Bonus ×${animals.length}`,
+        chinese: '動物台',
+        fan: animals.length,
+        description: 'Each SG/MY Animal tile (Cat, Mouse, Rooster, Centipede) awards +1 Tai.',
+      });
+      const hasCatMouse = animals.includes('cat') && animals.includes('mouse');
+      const hasRoosterCenti = animals.includes('rooster') && animals.includes('centipede');
+      if (hasCatMouse) {
+        fans.push({
+          code: 'sg_cat_mouse',
+          name: 'Cat Eats Mouse Bite',
+          chinese: '貓咬鼠',
+          fan: 1,
+          description: 'Matched Cat + Mouse animal pair (+1 extra Tai).',
+        });
+      }
+      if (hasRoosterCenti) {
+        fans.push({
+          code: 'sg_rooster_centipede',
+          name: 'Rooster Eats Centipede Bite',
+          chinese: '雞咬蜈蚣',
+          fan: 1,
+          description: 'Matched Rooster + Centipede animal pair (+1 extra Tai).',
+        });
+      }
+    }
+
+    if (isClosed && input.winMethod === 'tsumo') {
+      fans.push({
+        code: 'sg_concealed_tsumo',
+        name: 'Concealed Self-Draw',
+        chinese: '門清自摸',
+        fan: 1,
+        description: 'Self-drew winning tile with no exposed calls.',
+      });
+    }
+    if (input.winMethod === 'tsumo' && input.isReplacementDraw) {
+      fans.push({
+        code: 'sg_kong_bloom',
+        name: 'Win on Kong / Animal Replacement',
+        chinese: '槓上開花',
+        fan: 1,
+        description: 'Won on a replacement tile draw.',
+      });
+    }
+    if (input.winMethod === 'robbing_kong') {
+      fans.push({
+        code: 'sg_rob_kong',
+        name: 'Robbing the Kong',
+        chinese: '搶槓',
+        fan: 1,
+        description: 'Won by robbing an Added Kong.',
+      });
+    }
+    if (input.isLastTile) {
+      fans.push({
+        code: 'sg_last_tile',
+        name: 'Last Tile of Wall',
+        chinese: '海底撈月',
+        fan: 1,
+        description: 'Won on the final wall tile.',
+      });
+    }
+  };
+
+  const pushCandidate = (groups: WinningMeldGroup[], fans: FanItem[]) => {
+    const totalTai = fans.reduce((s, f) => s + f.fan, 0);
+    if (totalTai < 1) return; // SG/MY requires >= 1 Tai
+    const cappedTai = Math.min(5, totalTai);
+    candidates.push({
+      rulesetId: 'sg-my',
+      unitLabel: 'Tai',
+      tierLabel: cappedTai >= 5 ? '5-Tai Limit · 滿台' : `${cappedTai} Tai`,
+      melds: groups,
+      fans,
+      totalFan: totalTai,
+      cappedFan: cappedTai,
+      basePoints: getSgMyBasePoints(cappedTai),
+    });
+  };
+
+  if (isThirteenOrphansHand(concealedKinds, exposedCount)) {
+    pushCandidate(
+      [{ type: 'special', kinds: [...concealedKinds], exposed: false }],
+      [{ code: 'sg_13_orphans', name: 'Thirteen Orphans', chinese: '十三么', fan: 5, description: 'Instant 5-Tai Limit Hand.' }],
+    );
+  }
+
+  if (isSevenPairsHand(concealedKinds, exposedCount, false)) {
+    const fans: FanItem[] = [
+      { code: 'sg_seven_pairs', name: 'Seven Pairs', chinese: '七對子', fan: 5, description: 'Closed Seven Pairs (5-Tai Limit).' },
+    ];
+    pushCandidate(buildSevenPairsGroups(concealedKinds), fans);
+  }
+
+  const decomps = findStandardDecompositions(concealedKinds, exposedCount, 4);
+  for (const decomp of decomps) {
+    const allGroups = getAllGroups(decomp, input.melds);
+    const fourMelds = allGroups.filter((g) => g.type !== 'pair');
+    const allKinds = allGroups.flatMap((g) => g.kinds);
+    const { chows, pongs } = analyzeFourMelds(fourMelds);
+    const { suits, hasHonors } = getSuitStats(allKinds);
+    const fans: FanItem[] = [];
+
+    const dragonPongs = pongs.filter((p) => isDragonTile(p.kind));
+    const windPongs = pongs.filter((p) => isWindTile(p.kind));
+
+    if (windPongs.length === 4) {
+      fans.push({ code: 'sg_big_4_winds', name: 'Big Four Winds', chinese: '大四喜', fan: 5, description: 'All four Wind triplets.' });
+    } else if (windPongs.length === 3 && isWindTile(decomp.pair)) {
+      fans.push({ code: 'sg_small_4_winds', name: 'Small Four Winds', chinese: '小四喜', fan: 4, description: 'Three Wind triplets + Wind pair.' });
+    } else {
+      for (const wp of windPongs) {
+        if (wp.kind === input.seatWind) {
+          fans.push({ code: 'sg_seat_wind', name: `Seat Wind (${WIND_LABELS[input.seatWind].en})`, chinese: '門風', fan: 1, description: 'Seat wind triplet.' });
+        }
+        if (wp.kind === input.prevalentWind) {
+          fans.push({ code: 'sg_round_wind', name: `Round Wind (${WIND_LABELS[input.prevalentWind].en})`, chinese: '圈風', fan: 1, description: 'Round wind triplet.' });
+        }
+      }
+    }
+
+    if (dragonPongs.length === 3) {
+      fans.push({ code: 'sg_big_3_dragons', name: 'Big Three Dragons', chinese: '大三元', fan: 5, description: 'All three Dragon triplets.' });
+    } else if (dragonPongs.length === 2 && isDragonTile(decomp.pair)) {
+      fans.push({ code: 'sg_small_3_dragons', name: 'Small Three Dragons', chinese: '小三元', fan: 3, description: 'Two Dragon triplets + Dragon pair.' });
+    } else {
+      for (const dp of dragonPongs) {
+        const label = dp.kind === 'C' ? 'Red Dragon' : dp.kind === 'F' ? 'Green Dragon' : 'White Dragon';
+        fans.push({ code: `sg_dragon_${dp.kind}`, name: `${label} Triplet`, chinese: '箭刻', fan: 1, description: `${label} triplet.` });
+      }
+    }
+
+    if (suits.size === 0 && hasHonors) {
+      fans.push({ code: 'sg_all_honors', name: 'All Honors', chinese: '字一色', fan: 5, description: 'Only Winds & Dragons.' });
+    } else if (suits.size === 1 && !hasHonors) {
+      fans.push({ code: 'sg_full_flush', name: 'Full Flush', chinese: '清一色', fan: 4, description: 'Single numbered suit only.' });
+    } else if (suits.size === 1 && hasHonors) {
+      fans.push({ code: 'sg_half_flush', name: 'Half Flush', chinese: '混一色', fan: 2, description: 'Single numbered suit plus Honors.' });
+    }
+
+    if (chows.length === 4 && !hasHonors) {
+      if (animals.length === 0) {
+        fans.push({ code: 'sg_pure_ping_hu', name: 'Pure Ping Hu (No Animals)', chinese: '大平胡', fan: 4, description: 'All sequences, no honors & no animals (4 Tai!).' });
+      } else {
+        fans.push({ code: 'sg_ping_hu', name: 'Ping Hu (All Chows)', chinese: '平胡', fan: 1, description: 'All four melds are sequences with no honors.' });
+      }
+    } else if (pongs.length === 4) {
+      fans.push({ code: 'sg_pong_pong_hu', name: 'Pong Pong Hu (All Triplets)', chinese: '碰碰胡', fan: 2, description: 'All four melds are triplets or Kongs.' });
+    }
+
+    appendAnimalsAndSituational(fans);
+    pushCandidate(allGroups, fans);
+  }
+
+  return candidates.sort((a, b) => b.cappedFan - a.cappedFan || b.totalFan - a.totalFan)[0] ?? null;
+}
+
+// ============================================================================
+// 7. Taiwanese 16-Tile Mahjong (tw-16 · 台灣16張 · 5 Melds + 1 Pair)
+// ============================================================================
+
+function evaluateTW16(
+  concealedKinds: readonly TileKind[],
+  input: EvaluateWinInput,
+): WinEvaluation | null {
+  const candidates: WinEvaluation[] = [];
+  const exposedCount = input.melds.length;
+  const isClosed = !input.melds.some((m) => m.type !== 'kong_concealed');
+
+  const decomps = findStandardDecompositions(concealedKinds, exposedCount, 5);
+  for (const decomp of decomps) {
+    const allGroups = getAllGroups(decomp, input.melds);
+    const fiveMelds = allGroups.filter((g) => g.type !== 'pair');
+    const allKinds = allGroups.flatMap((g) => g.kinds);
+    const { chows, pongs } = analyzeFourMelds(fiveMelds);
+    const { suits, hasHonors } = getSuitStats(allKinds);
+    const fans: FanItem[] = [];
+
+    if (input.seatWind === 'E') {
+      fans.push({ code: 'tw_dealer', name: 'Dealer (Banker)', chinese: '莊家', fan: 1, description: 'East Dealer bonus (+1 Tai).' });
+    }
+
+    if (isClosed && input.winMethod === 'tsumo') {
+      fans.push({ code: 'tw_menqing_yimosan', name: 'Concealed Self-Draw (1-Draw-3)', chinese: '門清一摸三', fan: 3, description: 'Closed hand + Self-Draw bonus (+3 Tai).' });
+    } else {
+      if (isClosed) {
+        fans.push({ code: 'tw_concealed', name: 'Concealed Hand', chinese: '門清', fan: 1, description: 'No exposed melds.' });
+      }
+      if (input.winMethod === 'tsumo') {
+        fans.push({ code: 'tw_tsumo', name: 'Self-Draw', chinese: '自摸', fan: 1, description: 'Won by self-draw.' });
+      }
+    }
+
+    const dragonPongs = pongs.filter((p) => isDragonTile(p.kind));
+    const windPongs = pongs.filter((p) => isWindTile(p.kind));
+    const concealedPongs = countConcealedPongs(decomp, input.melds, input.winMethod, input.winningTile.kind);
+
+    if (windPongs.length === 4) {
+      fans.push({ code: 'tw_big_4_winds', name: 'Big Four Winds', chinese: '大四喜', fan: 16, description: 'All four Wind triplets.' });
+    } else if (windPongs.length === 3 && isWindTile(decomp.pair)) {
+      fans.push({ code: 'tw_small_4_winds', name: 'Small Four Winds', chinese: '小四喜', fan: 8, description: 'Three Wind triplets + Wind pair.' });
+    } else {
+      for (const wp of windPongs) {
+        if (wp.kind === input.seatWind) {
+          fans.push({ code: 'tw_seat_wind', name: `Seat Wind (${WIND_LABELS[input.seatWind].en})`, chinese: '門風', fan: 1, description: 'Seat wind triplet.' });
+        }
+        if (wp.kind === input.prevalentWind) {
+          fans.push({ code: 'tw_round_wind', name: `Round Wind (${WIND_LABELS[input.prevalentWind].en})`, chinese: '圈風', fan: 1, description: 'Round wind triplet.' });
+        }
+      }
+    }
+
+    if (dragonPongs.length === 3) {
+      fans.push({ code: 'tw_big_3_dragons', name: 'Big Three Dragons', chinese: '大三元', fan: 8, description: 'All three Dragon triplets.' });
+    } else if (dragonPongs.length === 2 && isDragonTile(decomp.pair)) {
+      fans.push({ code: 'tw_small_3_dragons', name: 'Small Three Dragons', chinese: '小三元', fan: 4, description: 'Two Dragon triplets + Dragon pair.' });
+    } else {
+      for (const dp of dragonPongs) {
+        const label = dp.kind === 'C' ? 'Red Dragon' : dp.kind === 'F' ? 'Green Dragon' : 'White Dragon';
+        fans.push({ code: `tw_dragon_${dp.kind}`, name: `${label} Triplet`, chinese: '三元牌', fan: 1, description: `${label} triplet.` });
+      }
+    }
+
+    if (suits.size === 0 && hasHonors) {
+      fans.push({ code: 'tw_all_honors', name: 'All Honors', chinese: '字一色', fan: 16, description: 'Only Wind & Dragon tiles.' });
+    } else if (suits.size === 1 && !hasHonors) {
+      fans.push({ code: 'tw_full_flush', name: 'Full Flush', chinese: '清一色', fan: 8, description: 'All 17 tiles in a single suit.' });
+    } else if (suits.size === 1 && hasHonors) {
+      fans.push({ code: 'tw_half_flush', name: 'Half Flush', chinese: '湊一色', fan: 4, description: 'Single numbered suit plus Honors.' });
+    }
+
+    if (chows.length === 5 && !hasHonors && input.winMethod !== 'tsumo') {
+      fans.push({ code: 'tw_ping_hu', name: 'All Chows (Ping Hu)', chinese: '平胡', fan: 2, description: 'All five melds are sequences with no honors.' });
+    } else if (pongs.length === 5) {
+      fans.push({ code: 'tw_all_pongs', name: 'All Triplets', chinese: '碰碰胡', fan: 4, description: 'All five melds are triplets or Kongs.' });
+    }
+
+    if (concealedPongs === 5) {
+      fans.push({ code: 'tw_five_concealed', name: 'Five Concealed Triplets', chinese: '五暗刻', fan: 8, description: 'Five concealed triplets.' });
+    } else if (concealedPongs === 4) {
+      fans.push({ code: 'tw_four_concealed', name: 'Four Concealed Triplets', chinese: '四暗刻', fan: 5, description: 'Four concealed triplets.' });
+    } else if (concealedPongs === 3) {
+      fans.push({ code: 'tw_three_concealed', name: 'Three Concealed Triplets', chinese: '三暗刻', fan: 2, description: 'Three concealed triplets.' });
+    }
+
+    if (input.melds.filter((m) => m.type !== 'kong_concealed').length === 5 && input.winMethod !== 'tsumo') {
+      fans.push({ code: 'tw_all_exposed', name: 'All Melded Hand', chinese: '全求人', fan: 2, description: 'All five melds exposed and won on discard.' });
+    }
+
+    if (input.winMethod === 'tsumo' && input.isReplacementDraw) {
+      fans.push({ code: 'tw_kong_bloom', name: 'Kong Bloom', chinese: '槓上開花', fan: 1, description: 'Won on Kong replacement draw.' });
+    }
+    if (input.winMethod === 'robbing_kong') {
+      fans.push({ code: 'tw_rob_kong', name: 'Robbing the Kong', chinese: '搶槓', fan: 1, description: 'Won by robbing an Added Kong.' });
+    }
+    if (input.isLastTile) {
+      fans.push({ code: 'tw_last_tile', name: 'Last Tile Win', chinese: '海底撈月', fan: 1, description: 'Won on the final tile of the wall.' });
+    }
+
+    if (fans.length === 0) {
+      fans.push({ code: 'tw_base_win', name: 'Base Win (Di)', chinese: '底胡', fan: 0, description: 'Standard 16-tile completion (base 30 pts).' });
+    }
+
+    const totalTai = fans.reduce((s, f) => s + f.fan, 0);
+    candidates.push({
+      rulesetId: 'tw-16',
+      unitLabel: 'Tai',
+      tierLabel: totalTai >= 8 ? 'Big Taiwan Limit' : `${totalTai} Tai + Base`,
+      melds: allGroups,
+      fans,
+      totalFan: totalTai,
+      cappedFan: totalTai,
+      basePoints: 30 + totalTai * 10,
+    });
+  }
+
+  return candidates.sort((a, b) => b.totalFan - a.totalFan)[0] ?? null;
+}
+
+// ============================================================================
 // Main Dispatcher
 // ============================================================================
 
@@ -2196,6 +2592,12 @@ export function evaluateWinningHand(input: EvaluateWinInput): WinEvaluation | nu
 
   if (rulesetId === 'hk-new18') {
     return evaluateHKNew18(concealedKinds, input);
+  }
+  if (rulesetId === 'sg-my') {
+    return evaluateSGMY(concealedKinds, input);
+  }
+  if (rulesetId === 'tw-16') {
+    return evaluateTW16(concealedKinds, input);
   }
   if (rulesetId === 'riichi') {
     return evaluateRiichi(concealedKinds, input);

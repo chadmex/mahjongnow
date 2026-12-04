@@ -7,12 +7,21 @@ import websocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { isValidRulesetId } from '@mahjongnow/engine';
-import type { AmbientPresetId, PlayerAction, RulesetId, SeatIndex, TileKind } from '@mahjongnow/engine';
+import type {
+  AmbientPresetId,
+  BotSpeedMode,
+  PartyModifiers,
+  PlayerAction,
+  RoomMode,
+  RulesetId,
+  SeatIndex,
+  TileKind,
+  VrAvatarStyle,
+} from '@mahjongnow/engine';
 import { RoomManager } from './rooms.js';
 import type { RoomManagerOptions, ServerChaosKind } from './rooms.js';
 import { SessionStore } from './sessions.js';
 import type { GuestSession } from './sessions.js';
-import type { VrAvatarStyle } from '@mahjongnow/engine';
 
 export const SESSION_COOKIE_NAME = 'mahjongnow_sid';
 export const SESSION_HEADER_NAME = 'x-mahjongnow-session';
@@ -110,12 +119,17 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       typeof request.headers[SESSION_HEADER_NAME] === 'string'
         ? request.headers[SESSION_HEADER_NAME]
         : undefined;
-    const rawToken = cookieToken ?? headerToken;
-    const { session, isNew } = sessions.getOrCreate(rawToken);
-    if (isNew || !cookieToken) {
+    // Always prefer whichever token resolves to a LIVE session so a stale cookie NEVER overrides a valid header token!
+    const existing =
+      (headerToken ? sessions.getByToken(headerToken) : null) ??
+      (cookieToken ? sessions.getByToken(cookieToken) : null);
+    const { session, isNew } = existing
+      ? { session: existing, isNew: false }
+      : sessions.getOrCreate(headerToken ?? cookieToken);
+    if (isNew || cookieToken !== session.token) {
       setSessionCookie(request, reply, session.token);
     }
-    // Expose opaque token header for browsers that block cross-site cookies in private windows
+    // Expose opaque token header for browsers that block cross-site cookies (iOS Safari ITP / private tabs)
     reply.header(SESSION_HEADER_NAME, session.token);
     return session;
   }
@@ -195,20 +209,71 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     };
   });
 
-  // Create room (solo or private) with selectable ruleset
-  app.post<{ Body: { mode?: 'solo' | 'private'; name?: string; rulesetId?: RulesetId } }>(
-    '/api/rooms',
+  // Create room (solo, private, or zero-player AI Chaos Cage Match) with selectable ruleset & optional wall seed
+  app.post<{
+    Body: {
+      mode?: RoomMode;
+      name?: string;
+      rulesetId?: RulesetId;
+      seed?: string;
+      botSpeed?: BotSpeedMode;
+      partyModifiers?: PartyModifiers;
+    };
+  }>('/api/rooms', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    if (typeof request.body?.name === 'string' && request.body.name.trim().length > 0) {
+      sessions.updateName(session.token, request.body.name);
+    }
+    const mode: RoomMode =
+      request.body?.mode === 'private'
+        ? 'private'
+        : request.body?.mode === 'cage'
+          ? 'cage'
+          : 'solo';
+    const rulesetId: RulesetId = isValidRulesetId(request.body?.rulesetId)
+      ? request.body.rulesetId
+      : 'hk-136-v1';
+    const state = rooms.createRoom(session, mode, rulesetId, {
+      seed: typeof request.body?.seed === 'string' ? request.body.seed : undefined,
+      botSpeed: request.body?.botSpeed,
+      partyModifiers: request.body?.partyModifiers,
+    });
+    return reply.code(201).send(state);
+  });
+
+  // 5th-Friend Spectator Bot Hot-Swap: take over any bot seat mid-match!
+  app.post<{ Params: { code: string }; Body: { seat?: SeatIndex; name?: string } }>(
+    '/api/rooms/:code/take-seat',
     async (request, reply) => {
       const session = resolveSession(request, reply);
       if (typeof request.body?.name === 'string' && request.body.name.trim().length > 0) {
         sessions.updateName(session.token, request.body.name);
       }
-      const mode = request.body?.mode === 'private' ? 'private' : 'solo';
-      const rulesetId: RulesetId = isValidRulesetId(request.body?.rulesetId)
-        ? request.body.rulesetId
-        : 'hk-136-v1';
-      const state = rooms.createRoom(session, mode, rulesetId);
-      return reply.code(201).send(state);
+      const preferredSeat =
+        request.body?.seat !== undefined && [0, 1, 2, 3].includes(request.body.seat)
+          ? request.body.seat
+          : undefined;
+      const result = rooms.takeOverBotSeat(request.params.code, session, preferredSeat);
+      if (!result.ok) {
+        return reply.code(409).send({ error: result.error });
+      }
+      return result.state;
+    },
+  );
+
+  // Update Solo Bot Speed / Party Modifiers
+  app.patch<{ Params: { code: string }; Body: { botSpeed?: BotSpeedMode; partyModifiers?: PartyModifiers } }>(
+    '/api/rooms/:code/settings',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      const res = rooms.updateRoomSettings(request.params.code, session, {
+        botSpeed: request.body?.botSpeed,
+        partyModifiers: request.body?.partyModifiers,
+      });
+      if (!res.ok) {
+        return reply.code(400).send({ error: res.error });
+      }
+      return res.state;
     },
   );
 
@@ -316,9 +381,15 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       if (!text) {
         return reply.code(400).send({ error: 'Message cannot be empty.' });
       }
-      const ok = rooms.addChatMessage(request.params.code, session, text);
-      if (!ok) {
-        return reply.code(404).send({ error: 'Table not found.' });
+      const chatRes = rooms.addChatMessage(request.params.code, session, text);
+      if (!chatRes.ok) {
+        if (chatRes.reason === 'not_found') {
+          return reply.code(404).send({ error: 'Table not found.' });
+        }
+        if (chatRes.reason === 'forbidden') {
+          return reply.code(403).send({ error: 'Connect to the table first to chat.' });
+        }
+        return reply.code(400).send({ error: 'Message cannot be empty.' });
       }
       const state = rooms.getRoomState(request.params.code, session);
       return state ?? { ok: true };
@@ -349,9 +420,12 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     { websocket: true },
     (socket, request) => {
       const roomCode = request.query?.room?.trim().toUpperCase();
-      const rawToken =
-        request.cookies[SESSION_COOKIE_NAME] ?? request.query?.wsToken?.trim();
-      const session = sessions.getByToken(rawToken);
+      const queryToken = request.query?.wsToken?.trim();
+      const cookieToken = request.cookies[SESSION_COOKIE_NAME];
+      // Prefer whichever token resolves to a LIVE session so a stale cookie NEVER breaks WS auth!
+      const session =
+        (queryToken ? sessions.getByToken(queryToken) : null) ??
+        (cookieToken ? sessions.getByToken(cookieToken) : null);
 
       if (!roomCode) {
         socket.send(JSON.stringify({ type: 'error', error: 'Missing room code.' }));
@@ -413,6 +487,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             stingerId?: string;
             comboCount?: number;
             avatarStyle?: VrAvatarStyle;
+            raidKind?: 'police_raid' | 'blackout' | 'musical_chairs';
+            botSpeed?: BotSpeedMode;
           };
 
           if (parsed.type === 'ping') {
@@ -421,7 +497,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
           }
 
           if (parsed.type === 'voice_audio') {
-            if (!checkRate('voice_audio', 28)) return;
+            if (!checkRate('voice_audio', 40)) return;
             if (typeof parsed.data === 'string') {
               rooms.relayVoiceAudio(roomCode, session, parsed.data, parsed.sr);
             }
@@ -433,8 +509,27 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             parsed.type === 'watch_signal' ||
             parsed.type === 'music_signal'
           ) {
-            if (!checkRate('rtc_signal', 45)) return;
-          } else if (!checkRate('general', 16)) {
+            if (!checkRate('rtc_signal', 120)) return;
+          } else if (
+            parsed.type === 'action' ||
+            parsed.type === 'voice_join' ||
+            parsed.type === 'voice_leave' ||
+            parsed.type === 'voice_mute' ||
+            parsed.type === 'chat_send'
+          ) {
+            if (!checkRate('critical', 32)) {
+              if (parsed.type === 'action') {
+                socket.send(
+                  JSON.stringify({
+                    type: 'action_error',
+                    error: 'Slow down a moment — rate limit reached.',
+                    actionId: parsed.actionId,
+                  }),
+                );
+              }
+              return;
+            }
+          } else if (!checkRate('general', 22)) {
             return;
           }
 
@@ -511,7 +606,44 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
           }
 
           if (parsed.type === 'chat_send' && typeof parsed.text === 'string') {
-            rooms.addChatMessage(roomCode, session, parsed.text);
+            const chatRes = rooms.addChatMessage(roomCode, session, parsed.text);
+            if (!chatRes.ok) {
+              socket.send(
+                JSON.stringify({
+                  type: 'chat_error',
+                  error:
+                    chatRes.reason === 'forbidden'
+                      ? 'Could not post chat — reconnect to this table first.'
+                      : 'Chat message could not be sent.',
+                }),
+              );
+            }
+            return;
+          }
+
+          if (parsed.type === 'raid_trigger' && parsed.raidKind) {
+            if (
+              parsed.raidKind === 'police_raid' ||
+              parsed.raidKind === 'blackout' ||
+              parsed.raidKind === 'musical_chairs'
+            ) {
+              rooms.triggerParlorRaid(roomCode, session, parsed.raidKind);
+            }
+            return;
+          }
+
+          if (parsed.type === 'raid_hide') {
+            rooms.submitRaidHide(roomCode, session);
+            return;
+          }
+
+          if (parsed.type === 'loan_shark_accept') {
+            rooms.acceptLoanSharkOffer(roomCode, session);
+            return;
+          }
+
+          if (parsed.type === 'bot_speed_set' && parsed.botSpeed) {
+            rooms.updateRoomSettings(roomCode, session, { botSpeed: parsed.botSpeed });
             return;
           }
 
@@ -563,7 +695,15 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
           }
 
           if (parsed.type === 'voice_join') {
-            rooms.joinVoice(roomCode, session, Boolean(parsed.muted));
+            const ok = rooms.joinVoice(roomCode, session, Boolean(parsed.muted));
+            if (!ok) {
+              socket.send(
+                JSON.stringify({
+                  type: 'voice_error',
+                  error: 'Could not join voice channel — refresh or reconnect to this table.',
+                }),
+              );
+            }
             return;
           }
 

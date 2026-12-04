@@ -5,6 +5,7 @@ import { getIceServers, getIceServersSync } from './iceServers';
 import { base64ToUlaw, decodeUlawToFloat, encodeFloatToUlaw, ulawToBase64 } from './ulawCodec';
 
 export type VoicePeerState = 'connecting' | 'connected' | 'relay' | 'retrying';
+export type VoiceFilterEffect = 'normal' | 'helium' | 'demon';
 
 export interface UseVoiceChatOptions {
   roomCode: string | null;
@@ -27,6 +28,10 @@ interface PeerEntry {
   createdAt: number;
   makingOffer: boolean;
   hasRemoteTrack: boolean;
+  retryCount: number;
+  lastRetryAt: number;
+  lastBytesReceived: number;
+  p2pAudioConfirmed: boolean;
 }
 
 function getOrCreateAudioRack(): HTMLElement | null {
@@ -68,6 +73,11 @@ export function useVoiceChat({
   const [speakingGuestIds, setSpeakingGuestIds] = useState<Set<string>>(() => new Set());
   const [mutedPeerIds, setMutedPeerIds] = useState<Set<string>>(() => new Set());
   const [peerStates, setPeerStates] = useState<Record<string, VoicePeerState>>({});
+  const [forceRelay, setForceRelay] = useState(false);
+  const [txPackets, setTxPackets] = useState(0);
+  const [rxPackets, setRxPackets] = useState(0);
+  const [loopbackTesting, setLoopbackTesting] = useState(false);
+  const [voiceEffect, setVoiceEffect] = useState<VoiceFilterEffect>('normal');
 
   const localStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -82,6 +92,10 @@ export function useVoiceChat({
   const joinSeqRef = useRef<number>(0);
   const unmountedRef = useRef<boolean>(false);
   const lastLocalSpeechAtRef = useRef<number>(0);
+  const loopbackBufferRef = useRef<Float32Array[] | null>(null);
+  const voiceEffectRef = useRef<VoiceFilterEffect>('normal');
+  const voiceEffectTimerRef = useRef<number | null>(null);
+  const forceRelayRef = useRef(false);
   const peersRef = useRef<Map<string, PeerEntry>>(new Map());
   const iceServersRef = useRef<RTCIceServer[]>(getIceServersSync());
   const inVoiceRef = useRef(false);
@@ -95,6 +109,8 @@ export function useVoiceChat({
   localGuestIdRef.current = localGuestId;
   mutedPeerIdsRef.current = mutedPeerIds;
   voiceParticipantsRef.current = voiceParticipants;
+  forceRelayRef.current = forceRelay;
+  voiceEffectRef.current = voiceEffect;
 
   // Preload TURN/STUN servers from /api/ice-servers on mount
   useEffect(() => {
@@ -105,15 +121,32 @@ export function useVoiceChat({
 
   const ensureAudioCtx = useCallback((): AudioContext | null => {
     if (typeof window === 'undefined') return null;
-    if (!audioCtxRef.current) {
+    if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
-      audioCtxRef.current = new AudioCtx();
+      const ctx = new AudioCtx();
+      ctx.onstatechange = () => {
+        if (ctx.state === 'running') {
+          setAudioBlocked(false);
+        } else if (inVoiceRef.current) {
+          setAudioBlocked(true);
+        }
+      };
+      audioCtxRef.current = ctx;
     }
-    if (audioCtxRef.current.state === 'suspended') {
-      void audioCtxRef.current.resume().catch(() => {});
+    if (audioCtxRef.current.state !== 'running') {
+      void audioCtxRef.current
+        .resume()
+        .then(() => {
+          if (audioCtxRef.current?.state === 'running') {
+            setAudioBlocked(false);
+          }
+        })
+        .catch(() => {
+          if (inVoiceRef.current) setAudioBlocked(true);
+        });
     }
     return audioCtxRef.current;
   }, []);
@@ -152,12 +185,20 @@ export function useVoiceChat({
   }, []);
 
   const unlockAudio = useCallback(() => {
-    ensureAudioCtx();
+    const ctx = ensureAudioCtx();
+    if (ctx && ctx.state !== 'running') {
+      void ctx
+        .resume()
+        .then(() => {
+          if (ctx.state === 'running') setAudioBlocked(false);
+        })
+        .catch(() => setAudioBlocked(true));
+    }
     let anyStillPaused = false;
     for (const [peerId, entry] of peersRef.current.entries()) {
-      entry.audioEl.muted = mutedPeerIdsRef.current.has(peerId);
+      entry.audioEl.muted = forceRelayRef.current || mutedPeerIdsRef.current.has(peerId);
       entry.audioEl.volume = 1.0;
-      if (entry.hasRemoteTrack) {
+      if (entry.hasRemoteTrack && !entry.audioEl.muted) {
         const p = entry.audioEl.play();
         if (p && typeof p.catch === 'function') {
           p.catch(() => {
@@ -167,24 +208,36 @@ export function useVoiceChat({
         }
       }
     }
-    if (!anyStillPaused) {
+    if (!anyStillPaused && (!ctx || ctx.state === 'running')) {
       setAudioBlocked(false);
     }
   }, [ensureAudioCtx]);
 
-  // Auto-unlock remote <audio> on the user's very next tap anywhere if browser blocked autoplay!
+  // ALWAYS attach a lightweight gesture auto-resume while inVoice so iOS Safari's AudioContext
+  // wakes up on the VERY FIRST tap after the OS microphone permission dialog (never stuck silent)!
   useEffect(() => {
-    if (!audioBlocked) return;
-    const onGesture = () => unlockAudio();
+    if (!inVoice && !audioBlocked) return;
+    const onGesture = () => {
+      const ctx = audioCtxRef.current;
+      const needsCtxWake = Boolean(ctx && ctx.state !== 'running');
+      const needsElWake = Array.from(peersRef.current.values()).some(
+        (e) => e.hasRemoteTrack && e.audioEl.paused && !e.audioEl.muted,
+      );
+      if (needsCtxWake || needsElWake || audioBlocked) {
+        unlockAudio();
+      }
+    };
     window.addEventListener('pointerdown', onGesture, { passive: true });
     window.addEventListener('touchstart', onGesture, { passive: true });
+    window.addEventListener('click', onGesture, { passive: true });
     window.addEventListener('keydown', onGesture, { passive: true });
     return () => {
       window.removeEventListener('pointerdown', onGesture);
       window.removeEventListener('touchstart', onGesture);
+      window.removeEventListener('click', onGesture);
       window.removeEventListener('keydown', onGesture);
     };
-  }, [audioBlocked, unlockAudio]);
+  }, [inVoice, audioBlocked, unlockAudio]);
 
   const closePeer = useCallback(
     (remoteGuestId: string, keepRelay = false) => {
@@ -252,12 +305,19 @@ export function useVoiceChat({
         createdAt: Date.now(),
         makingOffer: false,
         hasRemoteTrack: false,
+        retryCount: 0,
+        lastRetryAt: 0,
+        lastBytesReceived: 0,
+        p2pAudioConfirmed: false,
       };
       peersRef.current.set(remoteGuestId, entry);
       if (!peerFirstSeenAtRef.current.has(remoteGuestId)) {
         peerFirstSeenAtRef.current.set(remoteGuestId, Date.now());
       }
-      setPeerState(remoteGuestId, 'connecting');
+      // Preserve live 'relay' indicator if server WS relay is already streaming cleanly!
+      if (!relayGainsRef.current.has(remoteGuestId)) {
+        setPeerState(remoteGuestId, 'connecting');
+      }
 
       // Attach local mic tracks
       if (localStreamRef.current) {
@@ -291,26 +351,33 @@ export function useVoiceChat({
           audioEl.srcObject = assembledStream;
         }
         entry.hasRemoteTrack = true;
-        audioEl.muted = mutedPeerIdsRef.current.has(remoteGuestId);
+        audioEl.muted = forceRelayRef.current || mutedPeerIdsRef.current.has(remoteGuestId);
         audioEl.volume = 1.0;
-        tryPlayAudio(audioEl);
+        if (!audioEl.muted) {
+          tryPlayAudio(audioEl);
+        }
       };
 
       const updateConnStatus = () => {
         if (peersRef.current.get(remoteGuestId) !== entry) return;
         const ice = pc.iceConnectionState;
         const conn = pc.connectionState;
+        const hasRelay = relayGainsRef.current.has(remoteGuestId);
         if (conn === 'connected' || ice === 'connected' || ice === 'completed') {
-          setPeerState(remoteGuestId, 'connected');
+          if (!forceRelayRef.current) {
+            setPeerState(remoteGuestId, 'connected');
+          }
           if (entry.hasRemoteTrack && audioEl.paused && !audioEl.muted) {
             tryPlayAudio(audioEl);
           }
         } else if (conn === 'failed' || ice === 'failed') {
-          setPeerState(remoteGuestId, 'retrying');
+          entry.p2pAudioConfirmed = false;
+          if (!hasRelay) setPeerState(remoteGuestId, 'retrying');
         } else if (conn === 'closed') {
-          closePeer(remoteGuestId);
+          closePeer(remoteGuestId, hasRelay);
         } else if (conn === 'disconnected' || ice === 'disconnected') {
-          setPeerState(remoteGuestId, 'retrying');
+          entry.p2pAudioConfirmed = false;
+          if (!hasRelay) setPeerState(remoteGuestId, 'retrying');
         }
       };
 
@@ -348,6 +415,9 @@ export function useVoiceChat({
   // Register incoming WebRTC signaling & automatic WebSocket voice relay audio handlers!
   useEffect(() => {
     setMediaHandlers({
+      onVoiceError: (err) => {
+        setVoiceError(err);
+      },
       onVoicePeerLeft: (guestId) => {
         closePeer(guestId);
       },
@@ -357,24 +427,30 @@ export function useVoiceChat({
         if (!myId || fromGuestId === myId) return;
         if (mutedPeerIdsRef.current.has(fromGuestId)) return;
 
-        // If direct WebRTC P2P is already live for this peer, skip WS relay packet to prevent double audio!
+        // Only skip WS relay packet when direct WebRTC P2P is CONFIRMED receiving audio bytes & unpaused (prevents silent one-way P2P!)
         const peer = peersRef.current.get(fromGuestId);
-        if (peer) {
+        if (!forceRelayRef.current && peer) {
           const isP2pLive =
-            peer.pc.connectionState === 'connected' ||
-            peer.pc.iceConnectionState === 'connected' ||
-            peer.pc.iceConnectionState === 'completed';
+            (peer.pc.connectionState === 'connected' ||
+              peer.pc.iceConnectionState === 'connected' ||
+              peer.pc.iceConnectionState === 'completed') &&
+            peer.p2pAudioConfirmed &&
+            peer.hasRemoteTrack &&
+            !peer.audioEl.paused;
           if (isP2pLive) return;
         }
 
         const ctx = ensureAudioCtx();
         if (!ctx) return;
-        if (ctx.state === 'suspended') {
-          void ctx.resume().catch(() => setAudioBlocked(true));
-          if (ctx.state === 'suspended') {
-            setAudioBlocked(true);
-            return;
-          }
+        if (ctx.state !== 'running') {
+          setAudioBlocked(true);
+          void ctx
+            .resume()
+            .then(() => {
+              if (ctx.state === 'running') setAudioBlocked(false);
+            })
+            .catch(() => {});
+          return;
         }
 
         try {
@@ -383,32 +459,44 @@ export function useVoiceChat({
           if (samples.length === 0) return;
 
           setPeerState(fromGuestId, 'relay');
-          if (rms > 0.014) {
-            relaySpeakingUntilRef.current.set(fromGuestId, Date.now() + 300);
+          setRxPackets((n) => n + 1);
+          if (rms > 0.008) {
+            relaySpeakingUntilRef.current.set(fromGuestId, Date.now() + 360);
           }
 
           let slot = relayGainsRef.current.get(fromGuestId);
           if (!slot) {
             const gain = ctx.createGain();
-            gain.gain.value = mutedPeerIdsRef.current.has(fromGuestId) ? 0 : 1.0;
+            gain.gain.value = mutedPeerIdsRef.current.has(fromGuestId) ? 0 : 1.15;
             gain.connect(ctx.destination);
             slot = { gain, nextPlayAt: 0 };
             relayGainsRef.current.set(fromGuestId, slot);
+          }
+
+          const now = ctx.currentTime;
+          // Drop stale burst frames on 4G jitter spikes instead of rewinding on top of playing audio!
+          if (slot.nextPlayAt > now + 0.55) {
+            return;
+          }
+          if (slot.nextPlayAt < now + 0.008) {
+            slot.nextPlayAt = now + 0.045;
           }
 
           const buffer = ctx.createBuffer(1, samples.length, sr || 16000);
           buffer.getChannelData(0).set(samples);
           const src = ctx.createBufferSource();
           src.buffer = buffer;
+          // Fun VR Chaos voice filters: Helium (rubber chicken/duck hit!) or Demon (Tenpai/Riichi!)
+          const fx = voiceEffectRef.current;
+          if (fx === 'helium') {
+            src.playbackRate.value = 1.38;
+          } else if (fx === 'demon') {
+            src.playbackRate.value = 0.78;
+          }
           src.connect(slot.gain);
 
-          const now = ctx.currentTime;
-          // 60ms jitter buffer snaps cleanly if stream just started or drifted > 450ms
-          if (slot.nextPlayAt < now + 0.01 || slot.nextPlayAt > now + 0.45) {
-            slot.nextPlayAt = now + 0.06;
-          }
           src.start(slot.nextPlayAt);
-          slot.nextPlayAt += buffer.duration;
+          slot.nextPlayAt += buffer.duration / src.playbackRate.value;
         } catch {
           // ignore malformed audio frame
         }
@@ -441,8 +529,8 @@ export function useVoiceChat({
               try {
                 await pc.setLocalDescription({ type: 'rollback' });
               } catch {
-                // fallback to clean peer reset
-                closePeer(fromGuestId);
+                // fallback to clean peer reset (keeping live WS relay uninterrupted!)
+                closePeer(fromGuestId, true);
                 const fresh = createPeerConnection(fromGuestId);
                 await fresh.pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
                 const answer = await fresh.pc.createAnswer();
@@ -500,14 +588,17 @@ export function useVoiceChat({
     setPeerState,
   ]);
 
-  // Automatically re-join server voice list if WS reconnected after a 4G drop!
+  // Automatically re-join server voice list if WS reconnected after a 4G drop (and clear zombie peers)!
   useEffect(() => {
     if (!inVoice || !localGuestId || connectionState !== 'connected') return;
     const serverKnowsUs = voiceParticipants.some((p) => p.guestId === localGuestId);
     if (!serverKnowsUs) {
+      for (const peerId of Array.from(peersRef.current.keys())) {
+        closePeer(peerId, true);
+      }
       sendVoiceJoin(isMutedRef.current);
     }
-  }, [connectionState, inVoice, localGuestId, sendVoiceJoin, voiceParticipants]);
+  }, [closePeer, connectionState, inVoice, localGuestId, sendVoiceJoin, voiceParticipants]);
 
   // Synchronize peer connections once server confirms our presence in voiceParticipants!
   useEffect(() => {
@@ -589,16 +680,21 @@ export function useVoiceChat({
         const stalled = ageMs > 8500;
 
         if (isFailed || politeWaitingNoOffer || stalled) {
-          // If server relay is already delivering audio smoothly, keep relay live while retrying P2P gently!
+          // Exponential backoff (10s -> 30s -> 60s) so 4G relay stays silky smooth without spamming ICE retries!
           const hasActiveRelay = relayGainsRef.current.has(remoteId);
+          const backoffMs = entry.retryCount === 0 ? 10000 : entry.retryCount === 1 ? 30000 : 60000;
+          if (entry.lastRetryAt > 0 && now - entry.lastRetryAt < backoffMs) continue;
+          entry.retryCount += 1;
+          entry.lastRetryAt = now;
+
           if (!hasActiveRelay) {
             setPeerState(remoteId, 'retrying');
           }
           if (localGuestId < remoteId) {
-            if (!hasActiveRelay || ageMs > 20000) {
+            if (!hasActiveRelay || ageMs > backoffMs) {
               void sendFreshOffer(remoteId, true);
             }
-          } else if (!hasActiveRelay || ageMs > 20000) {
+          } else if (!hasActiveRelay || ageMs > backoffMs) {
             closePeer(remoteId, true);
             createPeerConnection(remoteId);
             sendVoiceSignal(remoteId, { kind: 'nudge' });
@@ -665,6 +761,7 @@ export function useVoiceChat({
             try {
               const stats = await pc.getStats();
               let peerAudioLevel = 0;
+              let inboundBytes = 0;
               let activePairRemoteCandId: string | null = null;
               let activePairLocalCandId: string | null = null;
               const candTypes = new Map<string, string>();
@@ -676,6 +773,11 @@ export function useVoiceChat({
                       ? (report as { audioLevel: number }).audioLevel
                       : 0;
                   if (lvl > peerAudioLevel) peerAudioLevel = lvl;
+                  const bytes =
+                    typeof (report as { bytesReceived?: unknown }).bytesReceived === 'number'
+                      ? (report as { bytesReceived: number }).bytesReceived
+                      : 0;
+                  if (bytes > inboundBytes) inboundBytes = bytes;
                 } else if (
                   report.type === 'candidate-pair' &&
                   (report as { state?: string }).state === 'succeeded' &&
@@ -695,8 +797,13 @@ export function useVoiceChat({
                 }
               });
 
+              if (inboundBytes > entry.lastBytesReceived) {
+                entry.lastBytesReceived = inboundBytes;
+                entry.p2pAudioConfirmed = true;
+              }
               if (activePairLocalCandId || activePairRemoteCandId) {
                 const isRelay =
+                  forceRelayRef.current ||
                   (activePairLocalCandId && candTypes.get(activePairLocalCandId) === 'relay') ||
                   (activePairRemoteCandId && candTypes.get(activePairRemoteCandId) === 'relay');
                 setPeerState(peerId, isRelay ? 'relay' : 'connected');
@@ -776,6 +883,8 @@ export function useVoiceChat({
     setIsMuted(false);
     setAudioBlocked(false);
     setLocalMicLevel(0);
+    setTxPackets(0);
+    setRxPackets(0);
     setSpeakingGuestIds(new Set());
     setPeerStates({});
     sendVoiceLeave();
@@ -841,12 +950,20 @@ export function useVoiceChat({
       }
 
       // Setup local speaking analyser + automatic µ-law WebSocket Voice Relay fallback
-      // (zero local speaker echo via zeroGain; activates automatically if P2P ICE is blocked by 4G CGNAT!)
+      // (zero local speaker echo via zeroGain; activates automatically if P2P ICE is blocked or one-way on 4G!)
       const ctx = gestureCtx ?? ensureAudioCtx();
       joinedVoiceAtRef.current = Date.now();
+      let ctxStillBlocked = false;
       if (ctx) {
-        if (ctx.state === 'suspended') {
-          void ctx.resume().catch(() => {});
+        if (ctx.state !== 'running') {
+          try {
+            await ctx.resume();
+          } catch {
+            // iOS Safari may block async resume after OS mic prompt -> surface Tap to Enable Audio!
+          }
+          if ((ctx.state as AudioContextState) !== 'running') {
+            ctxStillBlocked = true;
+          }
         }
         try {
           const src = ctx.createMediaStreamSource(stream);
@@ -862,12 +979,22 @@ export function useVoiceChat({
 
           // Respect hardware sample rate (e.g. 8kHz Bluetooth HFP) so we NEVER upsample/chipmunk audio!
           const relayTargetSr = Math.min(16000, Math.max(8000, Math.round(ctx.sampleRate)));
-          // Buffer ~85ms chunks
+          // Buffer ~75ms chunks for snappy conversation feel
           let pcmChunks: Float32Array[] = [];
           let totalSamples = 0;
-          const targetChunkSamples = Math.max(1024, Math.round(ctx.sampleRate * 0.085));
+          const targetChunkSamples = Math.max(1024, Math.round(ctx.sampleRate * 0.075));
+          let sentInitialHello = false;
 
           processor.onaudioprocess = (ev) => {
+            const chan = ev.inputBuffer.getChannelData(0);
+
+            // Capture loopback self-test samples if user tapped "Test Mic Loopback"
+            if (loopbackBufferRef.current) {
+              const copyLb = new Float32Array(chan.length);
+              copyLb.set(chan);
+              loopbackBufferRef.current.push(copyLb);
+            }
+
             if (!inVoiceRef.current || isMutedRef.current) {
               pcmChunks = [];
               totalSamples = 0;
@@ -878,19 +1005,22 @@ export function useVoiceChat({
             const remotes = voiceParticipantsRef.current.filter((p) => p.guestId !== myId);
             if (remotes.length === 0) return;
 
-            // Give direct P2P WebRTC 2.5s on first sight; NEVER reset clock when watchdog retries P2P!
+            // Give direct P2P WebRTC 1.5s to confirm ACTUAL incoming audio bytes; otherwise stream seamlessly over 4G WS Relay!
             const now = Date.now();
-            const anyPeerNeedsRelay = remotes.some((vp) => {
-              const entry = peersRef.current.get(vp.guestId);
-              const firstSeen = peerFirstSeenAtRef.current.get(vp.guestId) ?? joinedVoiceAtRef.current;
-              if (!entry) return now - firstSeen > 2500;
-              const p2pLive =
-                entry.pc.connectionState === 'connected' ||
-                entry.pc.iceConnectionState === 'connected' ||
-                entry.pc.iceConnectionState === 'completed';
-              if (p2pLive) return false;
-              return now - firstSeen > 2500;
-            });
+            const anyPeerNeedsRelay =
+              forceRelayRef.current ||
+              remotes.some((vp) => {
+                const entry = peersRef.current.get(vp.guestId);
+                const firstSeen = peerFirstSeenAtRef.current.get(vp.guestId) ?? joinedVoiceAtRef.current;
+                if (!entry) return now - firstSeen > 1500;
+                const p2pLiveAndAudible =
+                  (entry.pc.connectionState === 'connected' ||
+                    entry.pc.iceConnectionState === 'connected' ||
+                    entry.pc.iceConnectionState === 'completed') &&
+                  entry.p2pAudioConfirmed;
+                if (p2pLiveAndAudible) return false;
+                return now - firstSeen > 1500;
+              });
 
             if (!anyPeerNeedsRelay) {
               pcmChunks = [];
@@ -898,7 +1028,6 @@ export function useVoiceChat({
               return;
             }
 
-            const chan = ev.inputBuffer.getChannelData(0);
             const copy = new Float32Array(chan.length);
             copy.set(chan);
             pcmChunks.push(copy);
@@ -916,12 +1045,15 @@ export function useVoiceChat({
             totalSamples = 0;
 
             const { bytes, rms } = encodeFloatToUlaw(merged, ctx.sampleRate, relayTargetSr);
-            if (rms > 0.0065) {
+            if (rms > 0.002) {
               lastLocalSpeechAtRef.current = now;
             }
-            // Transmit only while speaking (plus 450ms natural hangover so words never clip!)
-            if (now - lastLocalSpeechAtRef.current <= 450) {
-              sendVoiceAudio(ulawToBase64(bytes), relayTargetSr);
+            // Transmit while speaking (plus 700ms natural hangover so quiet endings NEVER clip!) + 1 initial probe
+            if (!sentInitialHello || now - lastLocalSpeechAtRef.current <= 700) {
+              sentInitialHello = true;
+              if (sendVoiceAudio(ulawToBase64(bytes), relayTargetSr)) {
+                setTxPackets((n) => n + 1);
+              }
             }
           };
 
@@ -940,7 +1072,7 @@ export function useVoiceChat({
       isMutedRef.current = false;
       setInVoice(true);
       setIsMuted(false);
-      setAudioBlocked(false);
+      setAudioBlocked(ctxStillBlocked);
       sendVoiceJoin(false);
     } catch (err: unknown) {
       if (unmountedRef.current || myJoinSeq !== joinSeqRef.current) return;
@@ -1016,7 +1148,7 @@ export function useVoiceChat({
     }
   }, [ensureAudioCtx, unlockAudio]);
 
-  /** Resets and renegotiates every active voice peer connection on demand */
+  /** Resets and renegotiates every active voice peer connection on demand (keeping live relay!) */
   const reconnectVoicePeers = useCallback(() => {
     if (!inVoiceRef.current || !localGuestIdRef.current) return;
     unlockAudio();
@@ -1024,11 +1156,13 @@ export function useVoiceChat({
     sendVoiceJoin(isMutedRef.current);
     for (const vp of voiceParticipantsRef.current) {
       if (vp.guestId === myId) continue;
-      setPeerState(vp.guestId, 'retrying');
+      if (!relayGainsRef.current.has(vp.guestId)) {
+        setPeerState(vp.guestId, 'retrying');
+      }
       if (myId < vp.guestId) {
         void sendFreshOffer(vp.guestId, true);
       } else {
-        closePeer(vp.guestId);
+        closePeer(vp.guestId, true);
         createPeerConnection(vp.guestId);
         sendVoiceSignal(vp.guestId, { kind: 'nudge' });
       }
@@ -1043,6 +1177,75 @@ export function useVoiceChat({
     unlockAudio,
   ]);
 
+  /** Toggle 4G Server Relay Mode directly (bypasses flaky mobile P2P NATs immediately!) */
+  const toggleForceRelay = useCallback(() => {
+    setForceRelay((prev) => {
+      const next = !prev;
+      forceRelayRef.current = next;
+      for (const [peerId, entry] of peersRef.current.entries()) {
+        entry.audioEl.muted = next || mutedPeerIdsRef.current.has(peerId);
+      }
+      return next;
+    });
+    unlockAudio();
+  }, [unlockAudio]);
+
+  /** 1.4-second Mic + µ-law Codec + Speaker Loopback Self-Test so players can verify their audio end-to-end! */
+  const testMicLoopback = useCallback(() => {
+    if (!inVoiceRef.current || loopbackTesting) return;
+    const ctx = ensureAudioCtx();
+    if (!ctx) return;
+    unlockAudio();
+    setLoopbackTesting(true);
+    loopbackBufferRef.current = [];
+    window.setTimeout(() => {
+      const chunks = loopbackBufferRef.current;
+      loopbackBufferRef.current = null;
+      setLoopbackTesting(false);
+      if (!chunks || chunks.length === 0) return;
+      const total = chunks.reduce((s, c) => s + c.length, 0);
+      const merged = new Float32Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        merged.set(c, off);
+        off += c.length;
+      }
+      try {
+        const targetSr = Math.min(16000, Math.max(8000, Math.round(ctx.sampleRate)));
+        const { bytes } = encodeFloatToUlaw(merged, ctx.sampleRate, targetSr);
+        const { samples } = decodeUlawToFloat(base64ToUlaw(ulawToBase64(bytes)));
+        const buf = ctx.createBuffer(1, samples.length, targetSr);
+        buf.getChannelData(0).set(samples);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const gain = ctx.createGain();
+        gain.gain.value = 1.15;
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.start();
+      } catch {
+        // ignore
+      }
+    }, 1400);
+  }, [ensureAudioCtx, loopbackTesting, unlockAudio]);
+
+  /** Trigger a temporary VR Chaos voice filter effect (e.g. Helium on Duck/Chicken hit, Demon on Tenpai!) */
+  const triggerVoiceEffect = useCallback((effect: VoiceFilterEffect, durationMs = 8000) => {
+    if (voiceEffectTimerRef.current) {
+      window.clearTimeout(voiceEffectTimerRef.current);
+      voiceEffectTimerRef.current = null;
+    }
+    setVoiceEffect(effect);
+    voiceEffectRef.current = effect;
+    if (effect !== 'normal' && durationMs > 0) {
+      voiceEffectTimerRef.current = window.setTimeout(() => {
+        setVoiceEffect('normal');
+        voiceEffectRef.current = 'normal';
+        voiceEffectTimerRef.current = null;
+      }, durationMs);
+    }
+  }, []);
+
   const clearVoiceError = useCallback(() => setVoiceError(null), []);
 
   return {
@@ -1053,6 +1256,11 @@ export function useVoiceChat({
     audioBlocked,
     localMicLevel,
     peerStates,
+    txPackets,
+    rxPackets,
+    forceRelay,
+    loopbackTesting,
+    voiceEffect,
     clearVoiceError,
     speakingGuestIds,
     mutedPeerIds,
@@ -1060,8 +1268,11 @@ export function useVoiceChat({
     leaveVoice,
     toggleMute,
     togglePeerLocalMute,
+    toggleForceRelay,
     unlockAudio,
     testSpeakers,
+    testMicLoopback,
+    triggerVoiceEffect,
     reconnectVoicePeers,
   };
 }

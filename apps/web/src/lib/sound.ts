@@ -5,7 +5,10 @@
 
 class MahjongSoundEngine {
   private ctx: AudioContext | null = null;
+  private masterLimiter: DynamicsCompressorNode | null = null;
+  private recordDest: MediaStreamAudioDestinationNode | null = null;
   private enabled = true;
+  private voiceCalloutsEnabled = false;
 
   setEnabled(value: boolean): void {
     this.enabled = value;
@@ -13,6 +16,37 @@ class MahjongSoundEngine {
 
   isEnabled(): boolean {
     return this.enabled;
+  }
+
+  setVoiceCalloutsEnabled(value: boolean): void {
+    this.voiceCalloutsEnabled = value;
+  }
+
+  isVoiceCalloutsEnabled(): boolean {
+    return this.voiceCalloutsEnabled;
+  }
+
+  /** Optional Cantonese/English dramatic callouts ("PENG!", "CHI!", "RIICHI!", "HU!") */
+  speakCallout(call: 'pong' | 'chow' | 'kong' | 'riichi' | 'win'): void {
+    if (!this.enabled || !this.voiceCalloutsEnabled || typeof window === 'undefined') return;
+    if (!('speechSynthesis' in window)) return;
+    try {
+      const phrases: Record<typeof call, string> = {
+        pong: 'Pong!',
+        chow: 'Chi!',
+        kong: 'Kong!',
+        riichi: 'Riichi!',
+        win: 'Mahjong! Hu!',
+      };
+      const utter = new SpeechSynthesisUtterance(phrases[call]);
+      utter.rate = 1.18;
+      utter.pitch = call === 'win' ? 1.15 : 1.02;
+      utter.volume = 0.72;
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // ignore unsupported synthesis
+    }
   }
 
   /** Subtle mobile haptic pulse where supported */
@@ -27,7 +61,32 @@ class MahjongSoundEngine {
     }
   }
 
-  private getContext(): AudioContext | null {
+  /** Returns a live MediaStream of all synthesized game audio for the 9:16 15s Clip Recorder! */
+  getCaptureAudioStream(): MediaStream | null {
+    const ctx = this.getContext(true);
+    if (!ctx || !this.masterLimiter) return null;
+    if (!this.recordDest && typeof ctx.createMediaStreamDestination === 'function') {
+      this.recordDest = ctx.createMediaStreamDestination();
+      this.masterLimiter.connect(this.recordDest);
+    }
+    return this.recordDest?.stream ?? null;
+  }
+
+  private getOutputNode(ctx: AudioContext): AudioNode {
+    if (!this.masterLimiter) {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.setValueAtTime(-12, ctx.currentTime);
+      comp.knee.setValueAtTime(16, ctx.currentTime);
+      comp.ratio.setValueAtTime(6, ctx.currentTime);
+      comp.attack.setValueAtTime(0.003, ctx.currentTime);
+      comp.release.setValueAtTime(0.14, ctx.currentTime);
+      comp.connect(ctx.destination);
+      this.masterLimiter = comp;
+    }
+    return this.masterLimiter;
+  }
+
+  private getContext(allowSuspended = false): AudioContext | null {
     if (!this.enabled || typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AudioCtx =
@@ -38,6 +97,10 @@ class MahjongSoundEngine {
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {});
+      // Prevent piling up dozens of delayed audio nodes while browser autoplay lock is still active!
+      if (!allowSuspended && (this.ctx.state as AudioContextState) !== 'running') {
+        return null;
+      }
     }
     return this.ctx;
   }
@@ -58,23 +121,25 @@ class MahjongSoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.038);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.042);
   }
 
-  /** Authentic sharp Mahjong tile clack landing on baize felt */
-  playDiscard(): void {
-    this.haptic(10);
+  /** Authentic sharp pitch-shifted ceramic Mahjong tile clack landing on baize felt */
+  playDiscard(skipHaptic = false): void {
+    if (!skipHaptic) this.haptic(10);
     const ctx = this.getContext();
     if (!ctx) return;
+    const out = this.getOutputNode(ctx);
     const now = ctx.currentTime;
+    const pitchJitter = 0.93 + Math.random() * 0.14;
 
-    const bufferSize = Math.floor(ctx.sampleRate * 0.045);
+    const bufferSize = Math.floor(ctx.sampleRate * 0.042);
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i += 1) {
-      const env = Math.pow(1 - i / bufferSize, 3.2);
+      const env = Math.pow(1 - i / bufferSize, 3.6);
       data[i] = (Math.random() * 2 - 1) * env;
     }
 
@@ -83,31 +148,31 @@ class MahjongSoundEngine {
 
     const bandpass = ctx.createBiquadFilter();
     bandpass.type = 'bandpass';
-    bandpass.frequency.setValueAtTime(2400 + Math.random() * 350, now);
-    bandpass.Q.setValueAtTime(3.6, now);
+    bandpass.frequency.setValueAtTime(2550 * pitchJitter, now);
+    bandpass.Q.setValueAtTime(4.0, now);
 
     const noiseGain = ctx.createGain();
-    noiseGain.gain.setValueAtTime(0.32, now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    noiseGain.gain.setValueAtTime(0.36, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
 
     noise.connect(bandpass);
     bandpass.connect(noiseGain);
-    noiseGain.connect(ctx.destination);
+    noiseGain.connect(out);
     noise.start(now);
 
     const bodyOsc = ctx.createOscillator();
     const bodyGain = ctx.createGain();
     bodyOsc.type = 'sine';
-    bodyOsc.frequency.setValueAtTime(240, now);
-    bodyOsc.frequency.exponentialRampToValueAtTime(88, now + 0.055);
+    bodyOsc.frequency.setValueAtTime(255 * pitchJitter, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(92 * pitchJitter, now + 0.05);
 
-    bodyGain.gain.setValueAtTime(0.16, now);
-    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    bodyGain.gain.setValueAtTime(0.17, now);
+    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
 
     bodyOsc.connect(bodyGain);
-    bodyGain.connect(ctx.destination);
+    bodyGain.connect(out);
     bodyOsc.start(now);
-    bodyOsc.stop(now + 0.065);
+    bodyOsc.stop(now + 0.06);
   }
 
   /** Subtle brushed draw sound */
@@ -138,39 +203,40 @@ class MahjongSoundEngine {
 
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     noise.start(now);
   }
 
   /** Crisp triple tile clatter for Chow / Pong / Kong calls */
   playClaim(): void {
     this.haptic([12, 30, 12]);
-    this.playDiscard();
-    window.setTimeout(() => this.playDiscard(), 65);
+    this.playDiscard(true);
+    window.setTimeout(() => this.playDiscard(true), 65);
     window.setTimeout(() => this.playSelect(), 125);
   }
 
-  /** Dramatic Riichi stick drop + bright tension chime */
+  /** Dramatic Riichi Excalibur stick drop + bright tension chime */
   playRiichi(): void {
     this.haptic([18, 24, 18]);
-    this.playDiscard();
+    this.playDiscard(true);
     const ctx = this.getContext();
     if (!ctx) return;
+    const out = this.getOutputNode(ctx);
     const now = ctx.currentTime;
-    const notes = [440, 659.25, 880];
+    const notes = [440, 659.25, 880, 1318.5];
     notes.forEach((freq, i) => {
-      const t = now + 0.04 + i * 0.055;
+      const t = now + 0.04 + i * 0.05;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(freq, t);
       gain.gain.setValueAtTime(0.001, t);
-      gain.gain.linearRampToValueAtTime(0.12, t + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.36);
+      gain.gain.linearRampToValueAtTime(0.14, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.42);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(out);
       osc.start(t);
-      osc.stop(t + 0.38);
+      osc.stop(t + 0.44);
     });
   }
 
@@ -194,7 +260,7 @@ class MahjongSoundEngine {
       gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.55);
 
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(t);
       osc.stop(t + 0.58);
     });
@@ -232,7 +298,7 @@ class MahjongSoundEngine {
 
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     noise.start(now);
 
     // Punchy low palm thump
@@ -244,7 +310,7 @@ class MahjongSoundEngine {
     oscGain.gain.setValueAtTime(0.28, now);
     oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
     osc.connect(oscGain);
-    oscGain.connect(ctx.destination);
+    oscGain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.095);
   }
@@ -268,7 +334,7 @@ class MahjongSoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.17);
   }
@@ -297,7 +363,7 @@ class MahjongSoundEngine {
 
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.17);
   }
@@ -315,7 +381,7 @@ class MahjongSoundEngine {
     gain.gain.setValueAtTime(0.12, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.14);
   }
@@ -351,7 +417,7 @@ class MahjongSoundEngine {
 
     noise.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     noise.start(now);
 
     const squelch = ctx.createOscillator();
@@ -362,7 +428,7 @@ class MahjongSoundEngine {
     sGain.gain.setValueAtTime(0.16, now);
     sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
     squelch.connect(sGain);
-    sGain.connect(ctx.destination);
+    sGain.connect(this.getOutputNode(ctx));
     squelch.start(now);
     squelch.stop(now + 0.15);
   }
@@ -393,7 +459,7 @@ class MahjongSoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
     noise.connect(hp);
     hp.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     noise.start(now);
 
     // Rubber recoil twang
@@ -405,7 +471,7 @@ class MahjongSoundEngine {
     oGain.gain.setValueAtTime(0.32, now);
     oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
     osc.connect(oGain);
-    oGain.connect(ctx.destination);
+    oGain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.14);
   }
@@ -425,7 +491,7 @@ class MahjongSoundEngine {
     gain.gain.setValueAtTime(0.45, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.25);
 
@@ -450,7 +516,7 @@ class MahjongSoundEngine {
     gain.gain.setValueAtTime(0.55, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.19);
 
@@ -472,7 +538,7 @@ class MahjongSoundEngine {
     nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
     noise.connect(bp);
     bp.connect(nGain);
-    nGain.connect(ctx.destination);
+    nGain.connect(this.getOutputNode(ctx));
     noise.start(now);
 
     // Comic KO bell ping
@@ -483,7 +549,7 @@ class MahjongSoundEngine {
     bGain.gain.setValueAtTime(0.14, now + 0.03);
     bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
     bell.connect(bGain);
-    bGain.connect(ctx.destination);
+    bGain.connect(this.getOutputNode(ctx));
     bell.start(now + 0.03);
     bell.stop(now + 0.3);
   }
@@ -504,7 +570,7 @@ class MahjongSoundEngine {
     pGain.gain.setValueAtTime(mega ? 0.5 : 0.38, now);
     pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
     pop.connect(pGain);
-    pGain.connect(ctx.destination);
+    pGain.connect(this.getOutputNode(ctx));
     pop.start(now);
     pop.stop(now + 0.17);
 
@@ -520,12 +586,12 @@ class MahjongSoundEngine {
     wGain.gain.setValueAtTime(0.18, now + 0.95);
     wGain.gain.exponentialRampToValueAtTime(0.001, now + 1.18);
     whistle.connect(wGain);
-    wGain.connect(ctx.destination);
+    wGain.connect(this.getOutputNode(ctx));
     whistle.start(now + 0.03);
     whistle.stop(now + 1.2);
 
-    // Crash landing THUD when they smash back into their chair!
-    const landAt = now + 1.18;
+    // Crash landing THUD synced tightly with both normal (1.18s) and mega (1.48s) launch arcs!
+    const landAt = now + (mega ? 1.48 : 1.18);
     const thud = ctx.createOscillator();
     const tGain = ctx.createGain();
     thud.type = 'sine';
@@ -534,7 +600,7 @@ class MahjongSoundEngine {
     tGain.gain.setValueAtTime(0.45, landAt);
     tGain.gain.exponentialRampToValueAtTime(0.001, landAt + 0.24);
     thud.connect(tGain);
-    tGain.connect(ctx.destination);
+    tGain.connect(this.getOutputNode(ctx));
     thud.start(landAt);
     thud.stop(landAt + 0.26);
   }
@@ -561,7 +627,7 @@ class MahjongSoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
     noise.connect(hp);
     hp.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     noise.start(now);
   }
 
@@ -582,7 +648,7 @@ class MahjongSoundEngine {
       gain.gain.setValueAtTime(0.18, now + delay);
       gain.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.06);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(now + delay);
       osc.stop(now + delay + 0.065);
     });
@@ -603,7 +669,7 @@ class MahjongSoundEngine {
     gain.gain.setValueAtTime(0.36, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.19);
   }
@@ -629,7 +695,7 @@ class MahjongSoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
     osc.connect(bp);
     bp.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.46);
   }
@@ -649,7 +715,7 @@ class MahjongSoundEngine {
       gain.gain.setValueAtTime(0.22, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(t);
       osc.stop(t + 0.36);
     });
@@ -670,13 +736,102 @@ class MahjongSoundEngine {
     bGain.gain.setValueAtTime(0.45, now);
     bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
     boom.connect(bGain);
-    bGain.connect(ctx.destination);
+    bGain.connect(this.getOutputNode(ctx));
     boom.start(now);
     boom.stop(now + 0.4);
 
-    // Cascading Mahjong tiles raining back onto the felt!
+    // Cascading Mahjong tiles raining back onto the felt (preserving haptic pattern!)
     [70, 120, 175, 240, 310, 390, 480].forEach((ms) => {
-      window.setTimeout(() => this.playDiscard(), ms);
+      window.setTimeout(() => this.playDiscard(true), ms);
+    });
+  }
+
+  /** Clickable 3D Ivory Dice tumble clatter */
+  playDiceRoll(): void {
+    this.haptic([10, 22, 10]);
+    [0, 55, 115, 190, 275].forEach((ms) => {
+      window.setTimeout(() => this.playSelect(), ms);
+    });
+  }
+
+  /** Firecracker string rapid pops! */
+  playFirecracker(): void {
+    this.haptic([25, 15, 25, 15, 25]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    for (let p = 0; p < 9; p += 1) {
+      const t = now + p * 0.055 + Math.random() * 0.02;
+      const bufSize = Math.floor(ctx.sampleRate * 0.032);
+      const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < bufSize; i += 1) {
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufSize, 3.0);
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1800 + Math.random() * 1400, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.42, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.032);
+      noise.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      noise.start(t);
+    }
+  }
+
+  /** Dramatic VHS tape rewind zwooop SFX for 1× Zero-G Table Flip reset! */
+  playVhsRewind(): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(260, now);
+    osc.frequency.exponentialRampToValueAtTime(1950, now + 0.45);
+    osc.frequency.exponentialRampToValueAtTime(380, now + 0.65);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1100, now);
+    bp.Q.setValueAtTime(2.0, now);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+    osc.connect(bp);
+    bp.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.7);
+  }
+
+  /** Wall light switch crisp mechanical snap + power hum */
+  playLightSwitch(): void {
+    this.haptic(14);
+    this.playSelect();
+  }
+
+  /** Lucky Cat golden bell chime */
+  playLuckyCatBell(): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    [1567.98, 2093].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+      g.gain.setValueAtTime(0.16, now + idx * 0.08);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.35);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now + idx * 0.08);
+      osc.stop(now + idx * 0.08 + 0.38);
     });
   }
 
@@ -695,7 +850,7 @@ class MahjongSoundEngine {
       gain.gain.setValueAtTime(0.24, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(t);
       osc.stop(t + 0.24);
     });
@@ -720,7 +875,7 @@ class MahjongSoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
     osc.connect(lp);
     lp.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.getOutputNode(ctx));
     osc.start(now);
     osc.stop(now + 0.77);
   }
@@ -746,7 +901,7 @@ class MahjongSoundEngine {
           gain.gain.setValueAtTime(0.11, now + start);
           gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
           osc.connect(gain);
-          gain.connect(ctx.destination);
+          gain.connect(this.getOutputNode(ctx));
           osc.start(now + start);
           osc.stop(now + start + dur + 0.02);
         });
@@ -776,7 +931,7 @@ class MahjongSoundEngine {
         gain.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
         osc.connect(lp);
         lp.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(this.getOutputNode(ctx));
         osc.start(now + offset);
         osc.stop(now + offset + dur + 0.03);
       });
@@ -794,7 +949,7 @@ class MahjongSoundEngine {
           gain.gain.setValueAtTime(0.09, t);
           gain.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
           osc.connect(gain);
-          gain.connect(ctx.destination);
+          gain.connect(this.getOutputNode(ctx));
           osc.start(t);
           osc.stop(t + 0.04);
         }
@@ -812,7 +967,7 @@ class MahjongSoundEngine {
       gain.gain.setValueAtTime(idx === 0 ? 0.28 : 0.11, now);
       gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.3);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.getOutputNode(ctx));
       osc.start(now);
       osc.stop(now + 1.35);
     });

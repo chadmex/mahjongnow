@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AmbientPresetId,
+  BotSpeedMode,
   ClientRoomState,
   PlayerAction,
   SeatIndex,
@@ -59,6 +60,14 @@ export type ChaosEventKind =
   | 'plunger'
   | 'cash'
   | 'chicken'
+  | 'firecracker'
+  | 'incense'
+  | 'ricochet_duck'
+  | 'chair_spin'
+  | 'peek_caught'
+  | 'dice_roll'
+  | 'light_switch'
+  | 'fan_crank'
   | 'table_slam'
   | 'table_flip'
   | 'parry'
@@ -87,8 +96,11 @@ export interface RoomMediaHandlers {
   onVoiceSignal?: (msg: IncomingVoiceSignal) => void;
   onVoiceAudio?: (msg: IncomingVoiceAudio) => void;
   onVoicePeerLeft?: (guestId: string) => void;
+  onVoiceError?: (error: string) => void;
   onMusicSignal?: (msg: IncomingMusicSignal) => void;
+  onMusicError?: (error: string) => void;
   onWatchSignal?: (msg: IncomingMusicSignal) => void;
+  onWatchError?: (error: string) => void;
   onTableReaction?: (reaction: IncomingTableReaction) => void;
   onChaosEvent?: (event: IncomingChaosEvent) => void;
 }
@@ -252,8 +264,14 @@ export function useRoomConnection(roomCode: string | null) {
             if (msg.error) setActionError(msg.error);
           } else if (msg.type === 'music_error' && msg.error) {
             setMusicError(msg.error);
+            mediaHandlersRef.current.onMusicError?.(msg.error);
           } else if (msg.type === 'watch_error' && msg.error) {
             setWatchError(msg.error);
+            mediaHandlersRef.current.onWatchError?.(msg.error);
+          } else if (msg.type === 'voice_error' && msg.error) {
+            mediaHandlersRef.current.onVoiceError?.(msg.error);
+          } else if (msg.type === 'chat_error' && msg.error) {
+            setActionError(msg.error);
           } else if (msg.type === 'voice_signal' && msg.fromGuestId && msg.signal) {
             mediaHandlersRef.current.onVoiceSignal?.({
               fromGuestId: msg.fromGuestId,
@@ -332,16 +350,17 @@ export function useRoomConnection(roomCode: string | null) {
         attempt += 1;
         const delay = Math.min(3500, 400 * Math.pow(1.6, attempt));
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+        const closeSeq = ++connectSeq;
         retryTimerRef.current = setTimeout(() => {
           void fetchRoom(roomCode)
             .then((fresh) => {
-              if (!cancelled) {
+              if (!cancelled && closeSeq === connectSeq) {
                 setRoomState(fresh);
                 connectSocket();
               }
             })
             .catch((err: unknown) => {
-              if (cancelled) return;
+              if (cancelled || closeSeq !== connectSeq) return;
               if (err instanceof ApiError && err.status === 404) {
                 setLoadError({
                   message:
@@ -607,6 +626,24 @@ export function useRoomConnection(roomCode: string | null) {
     [sendRaw],
   );
 
+  const sendRaidTrigger = useCallback(
+    (raidKind: 'police_raid' | 'blackout' | 'musical_chairs') =>
+      sendRaw({ type: 'raid_trigger', raidKind }),
+    [sendRaw],
+  );
+
+  const sendRaidHide = useCallback(() => sendRaw({ type: 'raid_hide' }), [sendRaw]);
+
+  const sendLoanSharkAccept = useCallback(
+    () => sendRaw({ type: 'loan_shark_accept' }),
+    [sendRaw],
+  );
+
+  const sendBotSpeed = useCallback(
+    (botSpeed: BotSpeedMode) => sendRaw({ type: 'bot_speed_set', botSpeed }),
+    [sendRaw],
+  );
+
   const setMediaHandlers = useCallback((handlers: Partial<RoomMediaHandlers>) => {
     mediaHandlersRef.current = { ...mediaHandlersRef.current, ...handlers };
   }, []);
@@ -644,6 +681,10 @@ export function useRoomConnection(roomCode: string | null) {
     sendVoiceMute,
     sendVoiceSignal,
     sendVoiceAudio,
+    sendRaidTrigger,
+    sendRaidHide,
+    sendLoanSharkAccept,
+    sendBotSpeed,
     setMediaHandlers,
   };
 }

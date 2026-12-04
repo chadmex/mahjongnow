@@ -12,6 +12,10 @@ import {
   Music2,
   Tv,
   Hand,
+  Sparkles,
+  Bot,
+  RotateCcw,
+  X,
 } from 'lucide-react';
 import { RULESET_LIST, getRulesetMeta } from '@mahjongnow/engine';
 import type { RulesetId, TileKind } from '@mahjongnow/engine';
@@ -28,10 +32,15 @@ interface LandingViewProps {
   onUpdateGuestName: (name: string) => Promise<void>;
   onPlaySolo: () => Promise<void>;
   onCreatePrivate: () => Promise<void>;
+  onStartCageMatch?: () => Promise<void>;
+  onReplaySeed?: (seed: string, rulesetId?: RulesetId) => Promise<void>;
+  initialSeed?: string | null;
+  onClearInitialSeed?: () => void;
   onJoinRoomCode: (code: string) => void;
+  onOpenDailyPuzzle?: () => void;
   onOpenLearn: () => void;
   onOpenSettings: () => void;
-  busyMode: 'solo' | 'private' | null;
+  busyMode: 'solo' | 'private' | 'cage' | null;
   error: string | null;
 }
 
@@ -49,9 +58,9 @@ const SHOWCASE_TILES: ReadonlyArray<{ kind: TileKind; zh: string; en: string }> 
 const PARLOR_FEATURES = [
   {
     icon: Layers,
-    title: '5 Rulesets · Normal or VR Chaos',
-    zh: '五種賽制',
-    body: 'HK Classic, HK New 18, Riichi, MCR & Indonesia ORAMA 18 — in calm steady 3D or slapstick VR Chaos.',
+    title: '7 Rulesets · Normal or VR Chaos',
+    zh: '七種賽制',
+    body: 'HK Classic, HK New 18, Riichi, MCR, ORAMA 18, Singapore/MY Animals & Taiwan 16-Tile — in calm 3D or slapstick VR Chaos.',
   },
   {
     icon: Mic,
@@ -90,7 +99,12 @@ export function LandingView({
   onUpdateGuestName,
   onPlaySolo,
   onCreatePrivate,
+  onStartCageMatch,
+  onReplaySeed,
+  initialSeed = null,
+  onClearInitialSeed,
   onJoinRoomCode,
+  onOpenDailyPuzzle,
   onOpenLearn,
   onOpenSettings,
   busyMode,
@@ -178,9 +192,39 @@ export function LandingView({
           <div className="mj-hero__seal-row">
             <span className="mj-stamp" aria-hidden="true">{activeRulesetMeta.chinese}</span>
             <span className="mj-hero__ruleset">
-              HK · New 18 · Riichi · MCR · ORAMA 18 · Free Play
+              HK · New 18 · Riichi · MCR · ORAMA · SG/MY · TW 16 · Free Play
             </span>
           </div>
+
+          {initialSeed && onReplaySeed && (
+            <div className="mj-seed-challenge-banner">
+              <div className="mj-seed-challenge-banner__text">
+                <strong>🔁 Challenge Wall #{initialSeed}</strong>
+                <span>Play this exact shuffled wall ({activeRulesetMeta.shortName}) and see if you beat your friend’s line!</span>
+              </div>
+              <div className="mj-seed-challenge-banner__actions">
+                <button
+                  type="button"
+                  className="mj-btn mj-btn--primary mj-btn--sm"
+                  disabled={busyMode !== null}
+                  onClick={() => void onReplaySeed(initialSeed, selectedRuleset)}
+                >
+                  <RotateCcw size={13} />
+                  <span>Play Exact Wall</span>
+                </button>
+                {onClearInitialSeed && (
+                  <button
+                    type="button"
+                    className="mj-icon-btn"
+                    onClick={onClearInitialSeed}
+                    aria-label="Dismiss seed banner"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           <h1 className="mj-hero__title">
             Pull up a chair.<br />Deal in seconds.
@@ -276,6 +320,42 @@ export function LandingView({
               <Users size={16} />
               <span>{busyMode === 'private' ? 'Opening Table…' : 'Create Private Table'}</span>
             </button>
+          </div>
+
+          {/* Instant Viral / Discovery Modes: 60s Daily Nanikiru Puzzle & AI Chaos Cage Match */}
+          <div className="mj-hero-extras">
+            {onOpenDailyPuzzle && (
+              <button
+                type="button"
+                className="mj-extra-pill is-daily"
+                onClick={() => {
+                  soundEngine.playSelect();
+                  onOpenDailyPuzzle();
+                }}
+              >
+                <Sparkles size={14} />
+                <span>🧩 Daily 何切る (60s Puzzle)</span>
+              </button>
+            )}
+            {onStartCageMatch && (
+              <button
+                type="button"
+                className="mj-extra-pill is-cage"
+                disabled={busyMode !== null}
+                onClick={() => {
+                  setThemeId('vr-chaos');
+                  soundEngine.playSlap();
+                  void onStartCageMatch();
+                }}
+              >
+                <Bot size={14} />
+                <span>
+                  {busyMode === 'cage'
+                    ? 'Launching Cage Match…'
+                    : '🤖 Watch AI Chaos Cage Match'}
+                </span>
+              </button>
+            )}
           </div>
 
           {/* Quiet utility row: Seat Name + Join by Room Code */}

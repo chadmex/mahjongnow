@@ -1,4 +1,13 @@
-import type { ClientRoomState, PlayerAction, RulesetId, SeatIndex, VrAvatarStyle } from '@mahjongnow/engine';
+import type {
+  BotSpeedMode,
+  ClientRoomState,
+  PartyModifiers,
+  PlayerAction,
+  RoomMode,
+  RulesetId,
+  SeatIndex,
+  VrAvatarStyle,
+} from '@mahjongnow/engine';
 
 export interface GuestProfile {
   guestId: string;
@@ -27,7 +36,6 @@ export function isCrossOriginApi(): boolean {
 }
 
 export function getCrossOriginSessionToken(): string | null {
-  if (!isCrossOriginApi()) return null;
   try {
     return window.localStorage.getItem(FALLBACK_TOKEN_KEY);
   } catch {
@@ -36,7 +44,7 @@ export function getCrossOriginSessionToken(): string | null {
 }
 
 function storeCrossOriginSessionToken(token: string | null): void {
-  if (!token || !isCrossOriginApi()) return;
+  if (!token) return;
   try {
     window.localStorage.setItem(FALLBACK_TOKEN_KEY, token);
   } catch {
@@ -104,7 +112,23 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const text = await res.text();
-  const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  let data: Record<string, unknown> = {};
+  if (text) {
+    try {
+      data = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      throw new ApiError(
+        res.status >= 500
+          ? 'Game server is waking up or temporarily unavailable. Please retry in a few seconds.'
+          : `Unexpected server response (${res.status}).`,
+        res.status,
+      );
+    }
+  }
+
+  if (typeof data.wsToken === 'string' && data.wsToken.length > 0) {
+    storeCrossOriginSessionToken(data.wsToken);
+  }
 
   if (!res.ok) {
     throw new ApiError(
@@ -161,16 +185,44 @@ export function updateSessionAvatar(avatarStyle: VrAvatarStyle): Promise<GuestPr
 }
 
 export function createRoom(
-  mode: 'solo' | 'private',
+  mode: RoomMode,
   name?: string,
   rulesetId?: RulesetId,
+  extra?: { seed?: string; botSpeed?: BotSpeedMode; partyModifiers?: PartyModifiers },
 ): Promise<ClientRoomState> {
   return ensureSession().then(() =>
     requestJson<ClientRoomState>('/api/rooms', {
       method: 'POST',
-      body: JSON.stringify({ mode, name, rulesetId }),
+      body: JSON.stringify({
+        mode,
+        name,
+        rulesetId,
+        seed: extra?.seed,
+        botSpeed: extra?.botSpeed,
+        partyModifiers: extra?.partyModifiers,
+      }),
     }),
   );
+}
+
+export function takeOverBotSeat(
+  code: string,
+  options?: { seat?: SeatIndex; name?: string },
+): Promise<ClientRoomState> {
+  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/take-seat`, {
+    method: 'POST',
+    body: JSON.stringify(options ?? {}),
+  });
+}
+
+export function updateRoomSettings(
+  code: string,
+  input: { botSpeed?: BotSpeedMode; partyModifiers?: PartyModifiers },
+): Promise<ClientRoomState> {
+  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/settings`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
 }
 
 export function updateRoomRuleset(

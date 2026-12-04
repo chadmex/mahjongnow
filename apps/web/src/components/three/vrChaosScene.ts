@@ -13,7 +13,10 @@ export type VrChaosPropKind =
   | 'boba'
   | 'plunger'
   | 'cash'
-  | 'chicken';
+  | 'chicken'
+  | 'firecracker'
+  | 'incense'
+  | 'ricochet_duck';
 export type VrHitStyle = 'slap' | 'boxing_punch' | VrChaosPropKind;
 
 export interface VrAvatarRig {
@@ -47,6 +50,7 @@ export interface VrAvatarRig {
   plungerSplat: THREE.Group;
   slapMark: THREE.Mesh;
   hitTime: number;
+  hitDuration: number;
   hitDir: number;
   uppercutTime: number;
   launchTime: number;
@@ -55,6 +59,9 @@ export interface VrAvatarRig {
   launchSpinDir: number;
   victoryTime: number;
   jumpTime: number;
+  jumpDuration: number;
+  chairSpinTime: number;
+  hatFireTime: number;
   pieSplatTime: number;
   tomatoSplatTime: number;
   coffeeSplatTime: number;
@@ -113,7 +120,11 @@ export interface VrChaosSystem {
   triggerVictoryConfetti: (side: ChaosSide | 'bottom') => void;
   triggerDealInMeltdown: (side: ChaosSide | 'bottom') => void;
   triggerTableSlam: () => void;
-  triggerTableFlip: () => void;
+  triggerTableFlip: (slowMoZeroG?: boolean) => void;
+  triggerChairSpin: (side: ChaosSide) => void;
+  triggerHatFire: (side: ChaosSide) => void;
+  clearActiveChaos: () => void;
+  setPointerAim: (ndcX: number, ndcY: number) => void;
   launchSlap: (
     fromSide: ChaosSide | 'bottom',
     targetSide: ChaosSide | 'bottom',
@@ -134,7 +145,12 @@ export interface VrChaosSystem {
   parryIncomingProjectile: (
     nowMs: number,
     onCounterImpact?: (targetSide: ChaosSide, kind: 'slap' | VrChaosPropKind) => void,
-  ) => { ok: boolean; fromSide: ChaosSide | null; kind: 'slap' | VrChaosPropKind | null };
+  ) => {
+    ok: boolean;
+    fromSide: ChaosSide | null;
+    kind: 'slap' | VrChaosPropKind | null;
+    hasMoreIncoming: boolean;
+  };
   update: (
     nowMs: number,
     dtSec: number,
@@ -478,7 +494,8 @@ function makePlunger(): THREE.Group {
     new THREE.SphereGeometry(0.48, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
     rubber,
   );
-  cup.rotation.x = Math.PI / 2;
+  // Open suction rim faces forward (+Z) toward target's forehead!
+  cup.rotation.x = -Math.PI / 2;
   cup.position.z = 0.25;
   g.add(cup);
 
@@ -537,6 +554,54 @@ function makeRubberChicken(): THREE.Group {
   g.add(comb);
 
   g.scale.setScalar(1.05);
+  return g;
+}
+
+/** String of Red Lunar New Year Firecrackers (爆竹) — bursts into billowing smoke! */
+function makeFirecracker(): THREE.Group {
+  const g = new THREE.Group();
+  const red = new THREE.MeshStandardMaterial({ color: 0xd91818, roughness: 0.42 });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3, metalness: 0.5 });
+  const spark = new THREE.MeshStandardMaterial({
+    color: 0xffae00,
+    emissive: 0xff6a00,
+    emissiveIntensity: 1.4,
+  });
+  for (let i = 0; i < 6; i += 1) {
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.46, 8), red);
+    cyl.position.set(i % 2 === 0 ? -0.14 : 0.14, 0.38 - i * 0.15, 0);
+    cyl.rotation.z = i % 2 === 0 ? 0.55 : -0.55;
+    g.add(cyl);
+  }
+  const topCap = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.16), gold);
+  topCap.position.y = 0.58;
+  const fuse = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), spark);
+  fuse.position.y = -0.55;
+  g.add(topCap, fuse);
+  g.scale.setScalar(1.1);
+  return g;
+}
+
+/** Smoking Joss Incense Sticks (拜神香) — fake luck aura + chance to ignite hat! */
+function makeIncenseBundle(): THREE.Group {
+  const g = new THREE.Group();
+  const stickMat = new THREE.MeshStandardMaterial({ color: 0xc99c5b, roughness: 0.7 });
+  const redBase = new THREE.MeshStandardMaterial({ color: 0xc02626, roughness: 0.5 });
+  const emberMat = new THREE.MeshStandardMaterial({
+    color: 0xff5a1f,
+    emissive: 0xff3b00,
+    emissiveIntensity: 1.8,
+  });
+  for (const dx of [-0.1, 0, 0.1]) {
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.15, 6), stickMat);
+    stick.position.set(dx, 0.1, 0);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.3, 6), redBase);
+    base.position.set(dx, -0.45, 0);
+    const ember = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), emberMat);
+    ember.position.set(dx, 0.7, 0);
+    g.add(stick, base, ember);
+  }
+  g.scale.setScalar(1.1);
   return g;
 }
 
@@ -773,6 +838,26 @@ function applyStyleToRig(rig: VrAvatarRig, style: VrAvatarStyle): void {
     const frontGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), gemMat);
     frontGem.position.set(0, 0.2, 0.86);
     rig.hatGroup.add(frontGem);
+  } else if (style.hat === 'pot') {
+    // Loan Shark Shiny Metal Cooking Pot of Shame!
+    const steel = new THREE.MeshStandardMaterial({
+      color: 0xd1d5db,
+      roughness: 0.22,
+      metalness: 0.88,
+    });
+    const darkHandle = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.55 });
+    const potBody = new THREE.Mesh(new THREE.CylinderGeometry(1.04, 0.96, 1.05, 18), steel);
+    potBody.position.y = 0.28;
+    const potRim = new THREE.Mesh(new THREE.TorusGeometry(1.04, 0.07, 8, 18), steel);
+    potRim.rotation.x = Math.PI / 2;
+    potRim.position.y = -0.22;
+    const handleL = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.055, 6, 12), darkHandle);
+    handleL.position.set(-1.12, 0.35, 0);
+    const handleR = handleL.clone();
+    handleR.position.x = 1.12;
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), darkHandle);
+    knob.position.y = 0.88;
+    rig.hatGroup.add(potBody, potRim, handleL, handleR, knob);
   } else {
     // Cute derpy Frog Hat with twin bulging green eyes!
     const green = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.48 });
@@ -1034,6 +1119,7 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     plungerSplat,
     slapMark,
     hitTime: 0,
+    hitDuration: 2.45,
     hitDir: 1,
     uppercutTime: 0,
     launchTime: 0,
@@ -1042,6 +1128,9 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     launchSpinDir: 1,
     victoryTime: 0,
     jumpTime: 0,
+    jumpDuration: 0.76,
+    chairSpinTime: 0,
+    hatFireTime: 0,
     pieSplatTime: 0,
     tomatoSplatTime: 0,
     coffeeSplatTime: 0,
@@ -1111,28 +1200,45 @@ export function createVrChaosSystem(): VrChaosSystem {
 
   let nextProjId = 1;
   let povThrowTimer = 0;
+  let povThrowDuration = 0.34;
   let povThrowAimX = 0;
   let povSlamTimer = 0;
   let povFlipTimer = 0;
+  let povFlipDuration = 1.15;
+  let povFlipZeroG = false;
   let povLaunchTimer = 0;
   let povLaunchDuration = 1.35;
   let povLaunchPower = 1;
   let tableHopTimer = 0;
+  let tableHopDuration = 0.32;
+  let pointerAimX = 0;
+  let pointerAimY = 0;
+  const MAX_PARTICLES = 140;
   const tmpColor = new THREE.Color();
   const tmpLocal = new THREE.Vector3();
   const tmpDir = new THREE.Vector3();
   const tmpPerp = new THREE.Vector3();
 
+  const pushParticleCapped = (pt: ChaosParticle) => {
+    if (particles.length >= MAX_PARTICLES) {
+      const oldest = particles.shift()!;
+      particlesGroup.remove(oldest.mesh);
+      (oldest.mesh.material as THREE.Material).dispose();
+    }
+    particles.push(pt);
+  };
+
   const spawnBurst = (pos: THREE.Vector3, style: VrHitStyle) => {
     const configs: Record<
       VrHitStyle,
-      { colors: number[]; shape: 'drop' | 'star' | 'bill'; count: number; scale: number }
+      { colors: number[]; shape: 'drop' | 'star' | 'bill'; count: number; scale: number; smoke?: boolean }
     > = {
       pie: { colors: [0xfffef9, 0xfff7e6, 0xe61c2c], shape: 'drop', count: 14, scale: 1.35 },
       tomato: { colors: [0xe61919, 0xb80f0f, 0xffd166], shape: 'drop', count: 14, scale: 1.1 },
       coffee: { colors: [0x3b1d0c, 0x6b3a1e, 0xe6c8a3], shape: 'drop', count: 15, scale: 1.12 },
       boba: { colors: [0xdba063, 0x1c110c, 0x26160f], shape: 'drop', count: 13, scale: 1.0 },
       duck: { colors: [0xffdc2e, 0xf97316, 0xfff59d], shape: 'star', count: 11, scale: 1.0 },
+      ricochet_duck: { colors: [0xffdc2e, 0x38bdf8, 0xf97316], shape: 'star', count: 12, scale: 1.05 },
       chicken: { colors: [0xffe02b, 0xef4444, 0xf97316], shape: 'star', count: 13, scale: 1.1 },
       plunger: { colors: [0xcc2936, 0xfef08a, 0xffffff], shape: 'star', count: 11, scale: 1.05 },
       cash: { colors: [0x22c55e, 0x16a34a, 0xfacc15], shape: 'bill', count: 18, scale: 1.55 },
@@ -1140,6 +1246,8 @@ export function createVrChaosSystem(): VrChaosSystem {
       slap: { colors: [0xffdf36, 0xff6b35, 0xffffff], shape: 'star', count: 12, scale: 1.1 },
       boxing_punch: { colors: [0xffdf36, 0xef233c, 0xffffff], shape: 'star', count: 18, scale: 1.35 },
       tile_bonk: { colors: [0xffdf36, 0x22c55e, 0xfaf5e8], shape: 'star', count: 12, scale: 1.05 },
+      firecracker: { colors: [0xef4444, 0xff9f1c, 0xd4d4d8, 0xa1a1aa], shape: 'drop', count: 22, scale: 2.2, smoke: true },
+      incense: { colors: [0xfef08a, 0xd4d4d8, 0xf97316], shape: 'drop', count: 14, scale: 1.5, smoke: true },
     };
     const cfg = configs[style];
     const geo =
@@ -1153,7 +1261,9 @@ export function createVrChaosSystem(): VrChaosSystem {
       const color = cfg.colors[i % cfg.colors.length]!;
       const mat = new THREE.MeshStandardMaterial({
         color,
-        roughness: 0.35,
+        roughness: cfg.smoke ? 0.92 : 0.35,
+        transparent: Boolean(cfg.smoke),
+        opacity: cfg.smoke ? 0.85 : 1,
         emissive: cfg.shape === 'star' ? color : 0x000000,
         emissiveIntensity: cfg.shape === 'star' ? 0.35 : 0,
       });
@@ -1164,23 +1274,24 @@ export function createVrChaosSystem(): VrChaosSystem {
       particlesGroup.add(mesh);
 
       const angle = (i / cfg.count) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
-      const speed = (cfg.shape === 'bill' ? 1.8 : 2.6) + Math.random() * 3.8;
-      particles.push({
+      const speed = (cfg.smoke ? 1.4 : cfg.shape === 'bill' ? 1.8 : 2.6) + Math.random() * (cfg.smoke ? 2.1 : 3.8);
+      pushParticleCapped({
         mesh,
         vel: new THREE.Vector3(
           Math.cos(angle) * speed,
-          (cfg.shape === 'bill' ? 3.2 : 2.1) + Math.random() * 3.2,
+          (cfg.smoke ? 1.6 : cfg.shape === 'bill' ? 3.2 : 2.1) + Math.random() * (cfg.smoke ? 1.8 : 3.2),
           Math.sin(angle) * speed,
         ),
-        gravity: cfg.shape === 'bill' ? 3.6 : 11.5,
+        gravity: cfg.smoke ? -0.45 : cfg.shape === 'bill' ? 3.6 : 11.5,
         spin: new THREE.Vector3(
           (Math.random() - 0.5) * 14,
           (Math.random() - 0.5) * 14,
           (Math.random() - 0.5) * 14,
         ),
         age: 0,
-        life: cfg.shape === 'bill' ? 1.35 + Math.random() * 0.5 : 0.52 + Math.random() * 0.35,
+        life: cfg.smoke ? 2.4 + Math.random() * 1.4 : cfg.shape === 'bill' ? 1.35 + Math.random() * 0.5 : 0.52 + Math.random() * 0.35,
         baseScale: scale,
+        grow: Boolean(cfg.smoke),
         flutter: cfg.shape === 'bill',
       });
     }
@@ -1204,7 +1315,7 @@ export function createVrChaosSystem(): VrChaosSystem {
 
       const angle = Math.random() * Math.PI * 2;
       const spd = 1.4 + Math.random() * 4.5;
-      particles.push({
+      pushParticleCapped({
         mesh,
         vel: new THREE.Vector3(Math.cos(angle) * spd, 4.8 + Math.random() * 4.5, Math.sin(angle) * spd),
         gravity: 5.2,
@@ -1221,33 +1332,42 @@ export function createVrChaosSystem(): VrChaosSystem {
     }
   };
 
-  const spawnRageSteam = (rig: VrAvatarRig) => {
-    const worldEarL = new THREE.Vector3(-1.15, 2.55, 0).applyMatrix4(rig.root.matrixWorld);
-    const worldEarR = new THREE.Vector3(1.15, 2.55, 0).applyMatrix4(rig.root.matrixWorld);
-    for (const [idx, pos] of [worldEarL, worldEarR].entries()) {
+  const spawnRageSteam = (rig: VrAvatarRig, isFire = false) => {
+    rig.headPivot.updateWorldMatrix(true, false);
+    const points = isFire
+      ? [new THREE.Vector3(0, 1.95, 0).applyMatrix4(rig.headPivot.matrixWorld)]
+      : [
+          new THREE.Vector3(-1.12, 0.9, 0).applyMatrix4(rig.headPivot.matrixWorld),
+          new THREE.Vector3(1.12, 0.9, 0).applyMatrix4(rig.headPivot.matrixWorld),
+        ];
+    for (const [idx, pos] of points.entries()) {
       const mat = new THREE.MeshStandardMaterial({
-        color: 0xf4f4f6,
+        color: isFire ? (Math.random() < 0.5 ? 0xff5a1f : 0xffd166) : 0xf4f4f6,
+        emissive: isFire ? 0xff4500 : 0x000000,
+        emissiveIntensity: isFire ? 1.1 : 0,
         roughness: 0.9,
         transparent: true,
-        opacity: 0.8,
+        opacity: 0.85,
       });
       const mesh = new THREE.Mesh(sharedDropGeo, mat);
       mesh.position.copy(pos);
-      mesh.scale.setScalar(0.8);
+      mesh.scale.setScalar(isFire ? 1.15 : 0.8);
       particlesGroup.add(mesh);
 
-      const outDir = new THREE.Vector3(idx === 0 ? -1.4 : 1.4, 2.3, 0).applyAxisAngle(
-        new THREE.Vector3(0, 1, 0),
-        rig.baseRotY,
-      );
-      particles.push({
+      const outDir = isFire
+        ? new THREE.Vector3((Math.random() - 0.5) * 0.8, 3.1, (Math.random() - 0.5) * 0.8)
+        : new THREE.Vector3(idx === 0 ? -1.4 : 1.4, 2.3, 0).applyAxisAngle(
+            new THREE.Vector3(0, 1, 0),
+            rig.baseRotY,
+          );
+      pushParticleCapped({
         mesh,
         vel: outDir,
-        gravity: -1.8, // steam floats UP!
+        gravity: -1.8, // steam & flames float UP!
         spin: new THREE.Vector3(0, 0, 0),
         age: 0,
-        life: 0.65,
-        baseScale: 0.95,
+        life: isFire ? 0.55 : 0.65,
+        baseScale: isFire ? 1.25 : 0.95,
         grow: true,
       });
     }
@@ -1270,6 +1390,7 @@ export function createVrChaosSystem(): VrChaosSystem {
     triggerHit(side: ChaosSide, dir = 1, style: VrHitStyle = 'slap') {
       const rig = avatars[side];
       rig.hitTime = 2.45;
+      rig.hitDuration = 2.45;
       rig.hitDir = dir >= 0 ? 1 : -1;
       rig.starsGroup.visible = true;
       rig.shockMouth.visible = true;
@@ -1277,7 +1398,10 @@ export function createVrChaosSystem(): VrChaosSystem {
 
       if (style === 'boxing_punch') {
         rig.uppercutTime = 1.15;
+        rig.jumpDuration = 0.72;
         rig.jumpTime = Math.max(rig.jumpTime, 0.72);
+      } else if (style === 'incense' && Math.random() < 0.55) {
+        rig.hatFireTime = 5.5;
       }
 
       // Escalate cartoon rage meter!
@@ -1317,6 +1441,7 @@ export function createVrChaosSystem(): VrChaosSystem {
       rig.launchTime = rig.launchDuration;
       rig.launchPower = power;
       rig.launchSpinDir = Math.random() < 0.5 ? 1 : -1;
+      rig.hitDuration = 2.55;
       rig.hitTime = Math.max(rig.hitTime, 2.55);
       rig.rageLevel = Math.min(4, rig.rageLevel + 2);
       rig.rageTimer = 9.0;
@@ -1370,26 +1495,35 @@ export function createVrChaosSystem(): VrChaosSystem {
       system.cameraShakeTime = 0.42;
       system.cameraShakePower = 0.3;
       povSlamTimer = 0.36;
+      tableHopDuration = 0.32;
       tableHopTimer = 0.32;
       for (const side of ['top', 'left', 'right'] as ChaosSide[]) {
+        avatars[side].jumpDuration = 0.76;
         avatars[side].jumpTime = 0.76;
       }
     },
 
-    /** Hold-to-FLIP THE TABLE (掀桌!!): visual explosion of flying Mahjong tiles & shocked avatars that cleanly settles back! */
-    triggerTableFlip() {
-      system.cameraShakeTime = 0.78;
+    /** Hold-to-FLIP THE TABLE (掀桌!!): supports dramatic 1× Zero-G Slow-Mo floating tiles + VHS rewind! */
+    triggerTableFlip(slowMoZeroG = false) {
+      system.cameraShakeTime = slowMoZeroG ? 1.05 : 0.78;
       system.cameraShakePower = 0.42;
-      povFlipTimer = 1.15;
-      tableHopTimer = 0.85;
+      povFlipDuration = slowMoZeroG ? 2.15 : 1.15;
+      povFlipTimer = povFlipDuration;
+      povFlipZeroG = slowMoZeroG;
+      tableHopDuration = slowMoZeroG ? 1.95 : 0.85;
+      tableHopTimer = tableHopDuration;
       for (const side of ['top', 'left', 'right'] as ChaosSide[]) {
-        avatars[side].jumpTime = 1.15;
+        avatars[side].jumpDuration = slowMoZeroG ? 1.85 : 1.15;
+        avatars[side].jumpTime = avatars[side].jumpDuration;
+        avatars[side].hitDuration = 1.9;
         avatars[side].hitTime = Math.max(avatars[side].hitTime, 1.9);
+        avatars[side].shockMouth.visible = true;
+        avatars[side].normalMouth.visible = false;
         avatars[side].rageLevel = Math.min(4, avatars[side].rageLevel + 1);
         avatars[side].rageTimer = 7.0;
       }
 
-      // Burst 26 temporary flying 3D mini Mahjong tiles & dice into the air!
+      // Burst 26 temporary flying 3D mini Mahjong tiles & dice into the air (Zero-G float on first flip!)
       for (let i = 0; i < 26; i += 1) {
         const isIvory = i % 3 !== 0;
         const mat = new THREE.MeshStandardMaterial({
@@ -1406,28 +1540,60 @@ export function createVrChaosSystem(): VrChaosSystem {
         mesh.scale.setScalar(scale);
         particlesGroup.add(mesh);
 
-        particles.push({
+        pushParticleCapped({
           mesh,
           vel: new THREE.Vector3(
-            (Math.random() - 0.5) * 5.2,
-            6.5 + Math.random() * 5.0,
-            -2.0 + (Math.random() - 0.5) * 4.5,
+            (Math.random() - 0.5) * (slowMoZeroG ? 2.8 : 5.2),
+            slowMoZeroG ? 2.8 + Math.random() * 2.2 : 6.5 + Math.random() * 5.0,
+            (slowMoZeroG ? -1.0 : -2.0) + (Math.random() - 0.5) * 4.5,
           ),
-          gravity: 13.5,
+          gravity: slowMoZeroG ? 1.6 : 13.5,
           spin: new THREE.Vector3(
-            (Math.random() - 0.5) * 18,
-            (Math.random() - 0.5) * 18,
-            (Math.random() - 0.5) * 18,
+            (Math.random() - 0.5) * (slowMoZeroG ? 5 : 18),
+            (Math.random() - 0.5) * (slowMoZeroG ? 5 : 18),
+            (Math.random() - 0.5) * (slowMoZeroG ? 5 : 18),
           ),
           age: 0,
-          life: 1.15 + Math.random() * 0.45,
+          life: slowMoZeroG ? 2.15 + Math.random() * 0.3 : 1.15 + Math.random() * 0.45,
           baseScale: scale,
         });
       }
     },
 
+    triggerChairSpin(side) {
+      avatars[side].chairSpinTime = 2.4;
+      avatars[side].rageLevel = Math.min(4, avatars[side].rageLevel + 1);
+      avatars[side].rageTimer = 6.0;
+    },
+
+    triggerHatFire(side) {
+      avatars[side].hatFireTime = 5.5;
+    },
+
+    setPointerAim(ndcX, ndcY) {
+      pointerAimX = THREE.MathUtils.clamp(ndcX, -1, 1);
+      pointerAimY = THREE.MathUtils.clamp(ndcY, -1, 1);
+    },
+
+    clearActiveChaos() {
+      for (let i = system.projectiles.length - 1; i >= 0; i -= 1) {
+        const proj = system.projectiles[i]!;
+        projectilesGroup.remove(proj.mesh);
+        proj.mesh.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.geometry.dispose();
+            const mat = child.material;
+            if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+            else mat.dispose();
+          }
+        });
+      }
+      system.projectiles.length = 0;
+    },
+
     launchSlap(fromSide, targetSide, onImpact) {
       if (fromSide === 'bottom') {
+        povThrowDuration = 0.34;
         povThrowTimer = 0.34;
         povThrowAimX = targetSide === 'left' ? -2.8 : targetSide === 'right' ? 1.2 : -0.9;
       }
@@ -1437,6 +1603,7 @@ export function createVrChaosSystem(): VrChaosSystem {
       hand.position.copy(startPos);
       projectilesGroup.add(hand);
 
+      // Incoming slap uses 920ms flight (~506ms pre-impact!) so Mid-Air SWAT BACK parry feels fair & crisp!
       system.projectiles.push({
         id: nextProjId++,
         mesh: hand,
@@ -1446,7 +1613,7 @@ export function createVrChaosSystem(): VrChaosSystem {
         targetSide,
         kind: 'slap',
         startTime: performance.now(),
-        duration: targetSide === 'bottom' ? 520 : 360,
+        duration: targetSide === 'bottom' ? 920 : 360,
         arcHeight: 1.1,
         impactFired: false,
         onImpact,
@@ -1456,6 +1623,7 @@ export function createVrChaosSystem(): VrChaosSystem {
     /** CHI / CHOW Giant 3D Red Boxing Glove Uppercut!! */
     launchBoxingPunch(fromSide, targetSide, onImpact) {
       if (fromSide === 'bottom') {
+        povThrowDuration = 0.38;
         povThrowTimer = 0.38;
         povThrowAimX = targetSide === 'left' ? -2.8 : targetSide === 'right' ? 1.2 : -0.9;
       }
@@ -1475,7 +1643,7 @@ export function createVrChaosSystem(): VrChaosSystem {
         targetSide,
         kind: 'boxing_punch',
         startTime: performance.now(),
-        duration: 330,
+        duration: 340,
         arcHeight: 0.75,
         impactFired: false,
         onImpact,
@@ -1484,6 +1652,7 @@ export function createVrChaosSystem(): VrChaosSystem {
 
     launchProp(kind, fromSide, targetSide, tileKind, onImpact) {
       if (fromSide === 'bottom') {
+        povThrowDuration = 0.34;
         povThrowTimer = 0.34;
         povThrowAimX = targetSide === 'left' ? -2.8 : targetSide === 'right' ? 1.2 : -0.9;
       }
@@ -1496,7 +1665,7 @@ export function createVrChaosSystem(): VrChaosSystem {
               ? makeTomato()
               : kind === 'coffee'
                 ? makeCoffeeCup()
-                : kind === 'duck'
+                : kind === 'duck' || kind === 'ricochet_duck'
                   ? makeRubberDuck()
                   : kind === 'boba'
                     ? makeBobaCup()
@@ -1506,16 +1675,20 @@ export function createVrChaosSystem(): VrChaosSystem {
                         ? makeCashBundle()
                         : kind === 'chicken'
                           ? makeRubberChicken()
-                          : makeFlyingTileProp(tileKind);
+                          : kind === 'firecracker'
+                            ? makeFirecracker()
+                            : kind === 'incense'
+                              ? makeIncenseBundle()
+                              : makeFlyingTileProp(tileKind);
       const startPos = getSideOriginPos(fromSide);
       const targetPos = getTargetFacePos(targetSide);
       mesh.position.copy(startPos);
       projectilesGroup.add(mesh);
 
-      // Incoming attacks give a fun ~560ms window so players can press SWAT BACK to parry!
+      // Incoming props use 780ms (~560ms before 0.72 impact) for snappy, genuinely reactable Parry Tennis!
       const baseDur =
         kind === 'tile_bonk' ? 320 : kind === 'slipper' ? 350 : kind === 'tomato' ? 340 : 410;
-      const duration = targetSide === 'bottom' ? Math.max(540, baseDur + 180) : baseDur;
+      const duration = targetSide === 'bottom' ? 780 : baseDur;
       const arcHeight =
         kind === 'tile_bonk' ? 1.55 : kind === 'slipper' ? 1.35 : kind === 'pie' ? 1.9 : 2.3;
 
@@ -1535,7 +1708,7 @@ export function createVrChaosSystem(): VrChaosSystem {
       });
     },
 
-    /** Mid-Air SWAT BACK Parry! Deflects an incoming attack right back at the thrower at 1.65× speed! */
+    /** Mid-Air SWAT BACK Parry! Deflects an incoming attack right back at the thrower & checks remaining threats! */
     parryIncomingProjectile(nowMs, onCounterImpact) {
       const idx = system.projectiles.findIndex(
         (p) =>
@@ -1546,7 +1719,7 @@ export function createVrChaosSystem(): VrChaosSystem {
           !p.parried,
       );
       if (idx === -1) {
-        return { ok: false, fromSide: null, kind: null };
+        return { ok: false, fromSide: null, kind: null, hasMoreIncoming: false };
       }
       const proj = system.projectiles[idx]!;
       const attackerSide = proj.fromSide as ChaosSide;
@@ -1567,20 +1740,29 @@ export function createVrChaosSystem(): VrChaosSystem {
         onCounterImpact?.(attackerSide, originalKind);
       };
 
+      povThrowDuration = 0.34;
       povThrowTimer = 0.34;
       povThrowAimX = attackerSide === 'left' ? -2.8 : attackerSide === 'right' ? 1.2 : -0.9;
       spawnBurst(proj.startPos, 'boxing_punch');
-      return { ok: true, fromSide: attackerSide, kind: originalKind };
+      const hasMoreIncoming = system.projectiles.some(
+        (p) =>
+          p.targetSide === 'bottom' &&
+          p.fromSide !== 'bottom' &&
+          p.kind !== 'boxing_punch' &&
+          !p.impactFired &&
+          !p.parried,
+      );
+      return { ok: true, fromSide: attackerSide, kind: originalKind, hasMoreIncoming };
     },
 
     update(nowMs, dtSec, activeSide, speakingSides) {
       const t = nowMs * 0.001;
 
-      // Animate YOUR floating POV mittens (idle bob + aimed throw lunge + table slam + TABLE FLIP!)
+      // Animate YOUR floating POV mittens (cursor-tracking aim + throw lunge + table slam + Zero-G TABLE FLIP!)
       if (povFlipTimer > 0) {
         povFlipTimer = Math.max(0, povFlipTimer - dtSec);
-        const p = 1 - povFlipTimer / 1.15;
-        const lift = Math.sin(Math.min(1, p * 1.45) * Math.PI) * 2.6;
+        const p = 1 - povFlipTimer / Math.max(0.1, povFlipDuration);
+        const lift = Math.sin(Math.min(1, p * (povFlipZeroG ? 1.1 : 1.45)) * Math.PI) * 2.6;
         povLeft.position.set(-3.6, 1.05 + lift, 4.9 - lift * 0.35);
         povRight.position.set(3.6, 1.05 + lift, 4.9 - lift * 0.35);
         povLeft.rotation.x = -0.25 - lift * 0.45;
@@ -1597,11 +1779,13 @@ export function createVrChaosSystem(): VrChaosSystem {
         povLeft.rotation.x = -0.25;
         povRight.rotation.x = -0.25;
       } else {
-        povLeft.position.set(-4.35, 1.05 + Math.sin(t * 2.1) * 0.09, 5.45);
-        povLeft.rotation.x = -0.25;
+        const aimShiftX = pointerAimX * 0.45;
+        const aimShiftY = pointerAimY * 0.22;
+        povLeft.position.set(-4.35 + aimShiftX * 0.4, 1.05 + aimShiftY * 0.4 + Math.sin(t * 2.1) * 0.09, 5.45);
+        povLeft.rotation.x = -0.25 + aimShiftY * 0.2;
         if (povThrowTimer > 0) {
           povThrowTimer = Math.max(0, povThrowTimer - dtSec);
-          const tp = Math.sin((1 - povThrowTimer / 0.34) * Math.PI);
+          const tp = Math.sin((1 - povThrowTimer / Math.max(0.1, povThrowDuration)) * Math.PI);
           povRight.position.set(
             4.35 + tp * povThrowAimX,
             1.05 + tp * 0.92,
@@ -1609,8 +1793,8 @@ export function createVrChaosSystem(): VrChaosSystem {
           );
           povRight.rotation.x = -0.25 - tp * 0.9;
         } else {
-          povRight.position.set(4.35, 1.05 + Math.cos(t * 2.1) * 0.09, 5.45);
-          povRight.rotation.x = -0.25;
+          povRight.position.set(4.35 + aimShiftX, 1.05 + aimShiftY + Math.cos(t * 2.1) * 0.09, 5.45);
+          povRight.rotation.x = -0.25 + aimShiftY * 0.35;
         }
       }
 
@@ -1659,12 +1843,29 @@ export function createVrChaosSystem(): VrChaosSystem {
         tmpColor.copy(rig.baseSkinColor).lerp(ANGRY_RED, rageFactor);
         rig.skinMat.color.copy(tmpColor);
 
-        if (rig.rageLevel >= 2 && rig.rageTimer > 0) {
+        if (rig.hatFireTime > 0) {
+          rig.hatFireTime = Math.max(0, rig.hatFireTime - dtSec);
+          rig.steamCooldown -= dtSec;
+          if (rig.steamCooldown <= 0) {
+            rig.steamCooldown = 0.16;
+            spawnRageSteam(rig, true);
+          }
+        } else if (rig.rageLevel >= 2 && rig.rageTimer > 0) {
           rig.steamCooldown -= dtSec;
           if (rig.steamCooldown <= 0) {
             rig.steamCooldown = rig.rageLevel >= 3 ? 0.24 : 0.42;
-            spawnRageSteam(rig);
+            spawnRageSteam(rig, false);
           }
+        }
+
+        // Uncle Ah Seng 180° superstitious bad-luck chair spin!
+        if (rig.chairSpinTime > 0) {
+          rig.chairSpinTime = Math.max(0, rig.chairSpinTime - dtSec);
+          const sp = 1 - rig.chairSpinTime / 2.4;
+          const spinRot = sp < 0.25 ? (sp / 0.25) * Math.PI : sp < 0.75 ? Math.PI : ((1 - sp) / 0.25) * Math.PI;
+          rig.root.rotation.y = rig.baseRotY + spinRot;
+        } else {
+          rig.root.rotation.y = rig.baseRotY;
         }
 
         if (rig.propeller) {
@@ -1701,8 +1902,8 @@ export function createVrChaosSystem(): VrChaosSystem {
         let jumpOffset = 0;
         if (rig.jumpTime > 0) {
           rig.jumpTime = Math.max(0, rig.jumpTime - dtSec);
-          const jp = 1 - rig.jumpTime / 0.76;
-          jumpOffset = Math.sin(Math.min(1, jp) * Math.PI) * 1.15;
+          const jp = 1 - rig.jumpTime / Math.max(0.1, rig.jumpDuration);
+          jumpOffset = Math.max(0, Math.sin(Math.min(1, jp) * Math.PI) * 1.15);
         }
         if (rig.victoryTime > 0) {
           rig.victoryTime = Math.max(0, rig.victoryTime - dtSec);
@@ -1732,6 +1933,8 @@ export function createVrChaosSystem(): VrChaosSystem {
           rig.starsGroup.rotation.y = t * 9.5;
           if (rig.launchTime === 0) {
             rig.bodyGroup.rotation.set(0, 0, 0);
+            rig.hatGroup.position.y = 1.64;
+            rig.hatGroup.rotation.set(0, 0, 0);
             system.cameraShakeTime = Math.max(system.cameraShakeTime, 0.25);
             system.cameraShakePower = Math.max(system.cameraShakePower, 0.18);
             spawnBurst(getTargetFacePos(side), 'tile_bonk');
@@ -1748,7 +1951,7 @@ export function createVrChaosSystem(): VrChaosSystem {
 
         if (rig.hitTime > 0) {
           rig.hitTime = Math.max(0, rig.hitTime - dtSec);
-          const elapsed = 2.45 - rig.hitTime;
+          const elapsed = Math.max(0, rig.hitDuration - rig.hitTime);
 
           const decay = Math.exp(-elapsed * 3.5);
           const wobble = Math.sin(elapsed * 26) * decay;
@@ -1882,8 +2085,9 @@ export function createVrChaosSystem(): VrChaosSystem {
             proj.mesh.scale.setScalar(Math.max(0.05, 1.25 * (1 - fp)));
           }
         } else {
-          if (rawT < 0.72) {
-            const p = rawT / 0.72;
+          const clamped = Math.max(0, rawT);
+          if (clamped < 0.72) {
+            const p = clamped / 0.72;
             proj.mesh.position.lerpVectors(proj.startPos, proj.targetPos, p);
             proj.mesh.position.y += Math.sin(p * Math.PI) * proj.arcHeight;
             if (proj.kind === 'slipper') {
@@ -1908,7 +2112,7 @@ export function createVrChaosSystem(): VrChaosSystem {
               system.cameraShakePower = Math.max(system.cameraShakePower, 0.16);
               proj.onImpact?.();
             }
-            const bp = (rawT - 0.72) / 0.28;
+            const bp = (clamped - 0.72) / 0.28;
             if (proj.kind === 'pie' || proj.kind === 'tomato' || proj.kind === 'plunger') {
               proj.mesh.scale.set(
                 1 + bp * 0.6,
@@ -1994,14 +2198,15 @@ export function createVrChaosSystem(): VrChaosSystem {
       let tableHopY = 0;
       if (tableHopTimer > 0) {
         tableHopTimer = Math.max(0, tableHopTimer - dtSec);
-        const hp = 1 - tableHopTimer / 0.32;
-        tableHopY = Math.max(0, Math.sin(Math.min(1, hp) * Math.PI) * 0.24);
+        const hp = 1 - tableHopTimer / Math.max(0.1, tableHopDuration);
+        tableHopY = Math.max(0, Math.sin(Math.min(1, hp) * Math.PI) * (povFlipZeroG ? 0.36 : 0.24));
       }
 
       return { shakeX, shakeY, povLaunchY, povRollZ, tableHopY };
     },
 
     dispose() {
+      system.clearActiveChaos();
       for (const pt of particles) {
         particlesGroup.remove(pt.mesh);
         (pt.mesh.material as THREE.Material).dispose();

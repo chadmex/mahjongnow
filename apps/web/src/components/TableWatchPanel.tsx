@@ -121,7 +121,7 @@ export function TableWatchPanel({
       el.srcObject = null;
       setNeedsVideoTap(false);
     }
-  }, [activeStream, screenShare.isHostingScreen]);
+  }, [activeStream, screenShare.isHostingScreen, watch.source]);
 
   // Separate effect for toggling local mute without reloading <video> or fighting AbortError!
   useEffect(() => {
@@ -137,7 +137,7 @@ export function TableWatchPanel({
         }
       });
     }
-  }, [muted, screenShare.isHostingScreen, activeStream]);
+  }, [muted, screenShare.isHostingScreen, activeStream, watch.source]);
 
   // Re-ensure video keeps playing smoothly if restored from minimized
   useEffect(() => {
@@ -402,6 +402,8 @@ export function TableWatchPanel({
           role="region"
           aria-label="Watch Together Theater"
           aria-hidden={minimized}
+          // @ts-expect-error HTML inert attribute keeps hidden keep-alive PiP out of tab order
+          inert={minimized ? '' : undefined}
         >
           <div
             className="mj-watch-pip__bar"
@@ -482,7 +484,8 @@ export function TableWatchPanel({
                   if (screenShare.isHostingScreen) {
                     screenShare.stopScreenShare();
                   } else {
-                    // Viewers closing their PiP hide it locally instead of nuking the stream for everyone!
+                    // Viewers closing their PiP mute & hide it locally instead of nuking the stream for everyone!
+                    setMuted(true);
                     setMinimized(true);
                   }
                 }}

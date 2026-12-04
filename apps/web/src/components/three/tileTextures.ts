@@ -11,10 +11,10 @@ import type { SeatIndex, TileKind, WindCode } from '@mahjongnow/engine';
 
 const CHINESE_NUMERALS = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
 
-const INK = '#0e1013';
-const RED = '#ad1b14';
-const GREEN = '#0b5c3e';
-const BLUE = '#0f396b';
+const INK = '#07080a';
+const RED = '#c4120c';
+const GREEN = '#066640';
+const BLUE = '#0b3c7c';
 
 const faceTextureCache = new Map<string, THREE.CanvasTexture>();
 
@@ -68,29 +68,32 @@ function drawStalk(
 }
 
 function drawTileFaceCanvas(kind: TileKind, showIndex: boolean): HTMLCanvasElement {
+  // Higher-resolution 384x504 crisp canvas (scaled 1.5x) so 3D discards stay razor-sharp on mobile!
+  const scale = 1.5;
   const w = 256;
   const h = 336;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(scale, scale);
 
-  // Rich warm bone-ivory face (not blown-out pure white) so ink pops prominently
+  // High-contrast bright warm ivory face so symbols pop dramatically against the felt on phones!
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, '#f8f2e4');
-  grad.addColorStop(1, '#e7dcc4');
+  grad.addColorStop(0, '#fffbf0');
+  grad.addColorStop(1, '#efe4cb');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle carved face bevel inset
-  ctx.strokeStyle = 'rgba(110, 88, 56, 0.34)';
-  ctx.lineWidth = 7;
+  // Crisp carved face bevel inset
+  ctx.strokeStyle = 'rgba(92, 68, 36, 0.42)';
+  ctx.lineWidth = 8;
   ctx.strokeRect(7, 7, w - 14, h - 14);
 
   const suit = getTileSuit(kind);
   const rank = getTileRank(kind);
 
-  // Optional corner index — dark & crisp
+  // Bold corner index badge — super readable at a glance even on small phone screens!
   if (showIndex) {
     let cornerText: string = kind;
     let cornerColor = INK;
@@ -101,13 +104,14 @@ function drawTileFaceCanvas(kind: TileKind, showIndex: boolean): HTMLCanvasEleme
       cornerText = `${rank}${suit === 'm' ? 'W' : suit === 'p' ? 'D' : 'B'}`;
       cornerColor = suit === 'm' ? RED : suit === 'p' ? BLUE : GREEN;
     }
-    ctx.font = '800 38px "JetBrains Mono", monospace';
-    ctx.fillStyle = cornerColor;
+    ctx.font = '900 46px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.globalAlpha = 0.92;
-    ctx.fillText(cornerText, 18, 16);
-    ctx.globalAlpha = 1;
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(255, 251, 240, 0.92)';
+    ctx.strokeText(cornerText, 16, 14);
+    ctx.fillStyle = cornerColor;
+    ctx.fillText(cornerText, 16, 14);
   }
 
   // Characters (萬)

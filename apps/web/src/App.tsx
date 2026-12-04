@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, ArrowLeft } from 'lucide-react';
 import { isValidRulesetId } from '@mahjongnow/engine';
-import type { RulesetId, SeatIndex, VrAvatarStyle } from '@mahjongnow/engine';
+import type { BotSpeedMode, RulesetId, SeatIndex, VrAvatarStyle } from '@mahjongnow/engine';
 import {
   ApiError,
   createRoom,
@@ -9,6 +9,7 @@ import {
   joinRoom,
   startNextHand,
   startPrivateRoom,
+  takeOverBotSeat,
   updateRoomRuleset,
   updateSessionAvatar,
   updateSessionName,
@@ -24,6 +25,7 @@ import { LobbyView } from './components/LobbyView';
 import { GameTable } from './components/GameTable';
 import { LearnModal } from './components/LearnModal';
 import { TableSettingsModal } from './components/TableSettingsModal';
+import { DailyNanikiruModal } from './components/DailyNanikiruModal';
 import { TableMusicPanel } from './components/TableMusicPanel';
 import { TableVoicePanel } from './components/TableVoicePanel';
 import { TableWatchPanel } from './components/TableWatchPanel';
@@ -33,9 +35,25 @@ function parseRoomCodeFromPath(pathname: string): string | null {
   return match ? match[1]!.toUpperCase() : null;
 }
 
+function parseInitialSeedParams(): { seed: string | null; ruleset: RulesetId | null } {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const rawSeed = params.get('seed')?.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') ?? '';
+    const rawRuleset = params.get('ruleset');
+    return {
+      seed: rawSeed.length >= 3 && rawSeed.length <= 24 ? rawSeed : null,
+      ruleset: isValidRulesetId(rawRuleset) ? rawRuleset : null,
+    };
+  } catch {
+    return { seed: null, ruleset: null };
+  }
+}
+
 const RULESET_STORAGE_KEY = 'mahjongnow:ruleset-v1';
 
 function readInitialRuleset(): RulesetId {
+  const fromUrl = parseInitialSeedParams().ruleset;
+  if (fromUrl) return fromUrl;
   try {
     const raw = window.localStorage.getItem(RULESET_STORAGE_KEY);
     if (isValidRulesetId(raw)) return raw;
@@ -49,6 +67,7 @@ function MahjongNowApp() {
   const [roomCode, setRoomCode] = useState<string | null>(() =>
     parseRoomCodeFromPath(window.location.pathname),
   );
+  const [initialSeed, setInitialSeed] = useState<string | null>(() => parseInitialSeedParams().seed);
   const [selectedRuleset, setSelectedRulesetState] = useState<RulesetId>(readInitialRuleset);
   const [guestName, setGuestName] = useState<string>('');
   const [avatarStyle, setAvatarStyle] = useState<VrAvatarStyle>({
@@ -58,7 +77,8 @@ function MahjongNowApp() {
   });
   const [learnOpen, setLearnOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [busyMode, setBusyMode] = useState<'solo' | 'private' | null>(null);
+  const [dailyPuzzleOpen, setDailyPuzzleOpen] = useState(false);
+  const [busyMode, setBusyMode] = useState<'solo' | 'private' | 'cage' | null>(null);
   const [landingError, setLandingError] = useState<string | null>(null);
   const [roomActionBusy, setRoomActionBusy] = useState(false);
   const [roomActionErr, setRoomActionErr] = useState<string | null>(null);
@@ -104,8 +124,18 @@ function MahjongNowApp() {
     sendVoiceMute,
     sendVoiceSignal,
     sendVoiceAudio,
+    sendRaidTrigger,
+    sendRaidHide,
+    sendLoanSharkAccept,
+    sendBotSpeed,
     setMediaHandlers,
   } = useRoomConnection(roomCode);
+
+  // Clear per-room ephemeral chaos/reaction state when navigating to a different table!
+  useEffect(() => {
+    setChaosEvents([]);
+    setSeatReactions({});
+  }, [roomCode]);
 
   const voice = useVoiceChat({
     roomCode,
@@ -261,6 +291,67 @@ function MahjongNowApp() {
     }
   }, [guestName, selectedRuleset, navigateToRoom, setRoomState]);
 
+  const handleStartCageMatch = useCallback(async () => {
+    setBusyMode('cage');
+    setLandingError(null);
+    try {
+      const created = await createRoom('cage', guestName, selectedRuleset, { botSpeed: 'snappy' });
+      setRoomState(created);
+      navigateToRoom(created.roomCode);
+    } catch (err: unknown) {
+      setLandingError(err instanceof Error ? err.message : 'Unable to launch AI Chaos Cage Match.');
+    } finally {
+      setBusyMode(null);
+    }
+  }, [guestName, selectedRuleset, navigateToRoom, setRoomState]);
+
+  const handleReplaySeed = useCallback(
+    async (seed: string, rulesetId?: RulesetId) => {
+      const targetRuleset = rulesetId ?? selectedRuleset;
+      setBusyMode('solo');
+      setLandingError(null);
+      setRoomActionErr(null);
+      try {
+        const created = await createRoom('solo', guestName, targetRuleset, { seed });
+        setInitialSeed(null);
+        setSelectedRuleset(targetRuleset);
+        setRoomState(created);
+        navigateToRoom(created.roomCode);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Unable to launch seeded wall replay.';
+        setLandingError(msg);
+        setRoomActionErr(msg);
+      } finally {
+        setBusyMode(null);
+      }
+    },
+    [guestName, selectedRuleset, navigateToRoom, setRoomState, setSelectedRuleset],
+  );
+
+  const handleTakeOverBotSeat = useCallback(
+    async (seat?: SeatIndex) => {
+      if (!roomCode) return;
+      setRoomActionBusy(true);
+      setRoomActionErr(null);
+      try {
+        const updated = await takeOverBotSeat(roomCode, { seat, name: guestName });
+        setRoomState(updated);
+      } catch (err: unknown) {
+        setRoomActionErr(err instanceof Error ? err.message : 'Could not take over bot seat.');
+      } finally {
+        setRoomActionBusy(false);
+      }
+    },
+    [roomCode, guestName, setRoomState],
+  );
+
+  const handleChangeBotSpeed = useCallback(
+    (speed: BotSpeedMode) => {
+      sendBotSpeed(speed);
+    },
+    [sendBotSpeed],
+  );
+
   const handleChangeLobbyRuleset = useCallback(
     async (nextRuleset: RulesetId) => {
       if (!roomCode) return;
@@ -359,14 +450,21 @@ function MahjongNowApp() {
         audioBlocked={voice.audioBlocked}
         localMicLevel={voice.localMicLevel}
         peerStates={voice.peerStates}
+        txPackets={voice.txPackets}
+        rxPackets={voice.rxPackets}
+        forceRelay={voice.forceRelay}
+        loopbackTesting={voice.loopbackTesting}
+        voiceEffect={voice.voiceEffect}
         speakingGuestIds={voice.speakingGuestIds}
         mutedPeerIds={voice.mutedPeerIds}
         onJoinVoice={() => void voice.joinVoice()}
         onLeaveVoice={voice.leaveVoice}
         onToggleMute={voice.toggleMute}
         onTogglePeerLocalMute={voice.togglePeerLocalMute}
+        onToggleForceRelay={voice.toggleForceRelay}
         onUnlockAudio={voice.unlockAudio}
         onTestSpeakers={voice.testSpeakers}
+        onTestMicLoopback={voice.testMicLoopback}
         onReconnectVoice={voice.reconnectVoicePeers}
         onClearVoiceError={voice.clearVoiceError}
       />
@@ -383,7 +481,12 @@ function MahjongNowApp() {
           onUpdateGuestName={handleUpdateGuestName}
           onPlaySolo={handlePlaySolo}
           onCreatePrivate={handleCreatePrivate}
+          onStartCageMatch={handleStartCageMatch}
+          onReplaySeed={handleReplaySeed}
+          initialSeed={initialSeed}
+          onClearInitialSeed={() => setInitialSeed(null)}
           onJoinRoomCode={navigateToRoom}
+          onOpenDailyPuzzle={() => setDailyPuzzleOpen(true)}
           onOpenLearn={() => setLearnOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           busyMode={busyMode}
@@ -406,8 +509,7 @@ function MahjongNowApp() {
           <div className="mj-loader-tile">中</div>
           <p>Connecting to table {roomCode}…</p>
         </div>
-      ) : roomState.status === 'lobby' ||
-        (roomState.viewerSeat === null && roomState.joinBlockedReason !== null) ? (
+      ) : roomState.status === 'lobby' ? (
         <LobbyView
           room={roomState}
           guestName={guestName}
@@ -427,6 +529,7 @@ function MahjongNowApp() {
         />
       ) : (
         <GameTable
+          key={roomState.roomCode}
           room={roomState}
           connectionState={connectionState}
           actionError={actionError ?? roomActionErr}
@@ -448,11 +551,20 @@ function MahjongNowApp() {
           onSendChat={sendChatMessage}
           onSendReaction={sendReaction}
           onSendChaos={sendChaosEvent}
+          onTakeOverBotSeat={handleTakeOverBotSeat}
+          onTriggerRaid={sendRaidTrigger}
+          onRaidHide={sendRaidHide}
+          onAcceptLoanShark={sendLoanSharkAccept}
+          onChangeBotSpeed={handleChangeBotSpeed}
+          onVoiceEffect={voice.triggerVoiceEffect}
+          onReplaySeed={handleReplaySeed}
           onToggleVoiceMute={voice.inVoice ? voice.toggleMute : undefined}
           loadingNext={loadingNext}
+          takingSeat={roomActionBusy}
         />
       )}
 
+      <DailyNanikiruModal open={dailyPuzzleOpen} onClose={() => setDailyPuzzleOpen(false)} />
       <LearnModal
         open={learnOpen}
         onClose={() => setLearnOpen(false)}
