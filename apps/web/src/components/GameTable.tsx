@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   Flame,
+  Hand,
   History,
   MessageSquare,
   Mic,
@@ -644,7 +645,7 @@ export function GameTable({
             <span className="mj-hud-pill mj-hud-pill--ruleset" title={room.rulesetName}>
               <strong>{room.rulesetShortName}</strong>
             </span>
-            <span className="mj-hud-pill">
+            <span className="mj-hud-pill mj-hud-pill--hand">
               <strong>{WIND_LABELS[hand.prevalentWind].zh}</strong> #
               {hand.handNumber}
               {room.roundTargetHands ? `/${room.roundTargetHands}` : ''}
@@ -686,6 +687,27 @@ export function GameTable({
         </div>
 
         <div className="mj-topbar__actions">
+          {/* Always-visible 1-tap VR Chaos toggle on BOTH Mobile & Desktop! */}
+          <button
+            type="button"
+            className={`mj-vr-toggle-pill ${themeId === 'vr-chaos' ? 'is-active' : ''}`}
+            onClick={() => {
+              const next = themeId === 'vr-chaos' ? 'table-3d' : 'vr-chaos';
+              setThemeId(next);
+              if (next === 'vr-chaos') soundEngine.playSlap();
+              else soundEngine.playSelect();
+            }}
+            aria-pressed={themeId === 'vr-chaos'}
+            title={
+              themeId === 'vr-chaos'
+                ? 'VR Chaos Active — tap to return to calm Normal 3D'
+                : 'Switch to VR Chaos Slapstick Mode (slap & throw tiles!)'
+            }
+          >
+            <Hand size={14} />
+            <span>{themeId === 'vr-chaos' ? 'VR ON' : 'VR Fun'}</span>
+          </button>
+
           {mediaControls}
 
           <span

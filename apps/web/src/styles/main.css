@@ -1381,11 +1381,20 @@ input:focus-visible {
   justify-content: center;
 }
 
-.mj-3d-stage {
-  position: relative;
+.mj-3d-shell {
   width: 100%;
   height: 100%;
-  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.mj-3d-stage {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  min-height: 220px;
   overflow: hidden;
   border-radius: 14px;
 }
@@ -4443,22 +4452,121 @@ input:focus-visible {
   gap: 6px;
 }
 
-/* VR Chaos Mode Slapstick Dock & Comic Impact Banner */
-.mj-chaos-dock {
-  position: absolute;
-  bottom: 8px;
-  right: 10px;
-  z-index: 12;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 5px;
-  padding: 7px 8px;
-  border-radius: 11px;
-  background: rgba(18, 15, 14, 0.86);
+/* Always-Visible Topbar VR Chaos Pill (Mobile & Desktop!) */
+.mj-vr-toggle-pill {
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 7px;
   border: 1px solid rgba(217, 169, 89, 0.36);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  background: rgba(216, 90, 43, 0.14);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 110ms var(--ease-spring);
+}
+
+.mj-vr-toggle-pill:hover {
+  border-color: #f4a460;
+  background: rgba(216, 90, 43, 0.26);
+}
+
+.mj-vr-toggle-pill.is-active {
+  background: linear-gradient(180deg, #e05a2b 0%, #b83422 100%);
+  border-color: #ffd166;
+  color: #fffaf4;
+  box-shadow: 0 3px 12px rgba(216, 90, 43, 0.42);
+}
+
+/* Landing Page Normal 3D vs VR Chaos Mode Switch */
+.mj-style-switch {
+  margin-top: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-surface-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.mj-style-switch__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.mj-style-switch__btn.is-active {
+  background: var(--bg-surface-elevated);
+  border-color: var(--accent-gold);
+  color: var(--text-primary);
+}
+
+.mj-style-switch__btn.is-chaos.is-active {
+  background: linear-gradient(180deg, #d85a2b 0%, #b53524 100%);
+  border-color: rgba(255, 224, 180, 0.45);
+  color: #fffaf4;
+}
+
+/* Tappable Opponent Badges in VR Chaos Mode */
+.mj-3d-badge.is-chaos-slappable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.mj-3d-badge.is-chaos-slappable:hover {
+  border-color: #f4a460;
+  background: rgba(34, 24, 20, 0.94);
+}
+
+.mj-3d-badge.is-chaos-target {
+  border-color: #ff9c54;
+  box-shadow: 0 0 0 2px rgba(235, 108, 52, 0.35);
+}
+
+.mj-chaos-tap-hint {
+  font-size: 13px;
+  line-height: 1;
+}
+
+/* Dedicated Non-Overlapping VR Chaos Bar (Below 3D Stage — Zero Badge Overlap on Mobile!) */
+.mj-chaos-bar {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(26, 20, 17, 0.92);
+  border: 1px solid rgba(235, 130, 72, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+[data-theme='zen'] .mj-chaos-bar {
+  background: var(--bg-surface);
+}
+
+.mj-chaos-btn.is-slap {
+  background: linear-gradient(180deg, #e05a2b 0%, #b83422 100%);
+  border-color: rgba(255, 224, 180, 0.4);
+  color: #fffaf4;
 }
 
 .mj-chaos-targets {
@@ -4760,16 +4868,26 @@ input:focus-visible {
     left: 6px;
   }
 
-  .mj-chaos-dock {
-    bottom: 4px;
-    right: 5px;
-    padding: 5px 6px;
-    max-width: calc(100% - 10px);
+  .mj-vr-toggle-pill {
+    height: 32px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .mj-chaos-bar {
+    padding: 5px 7px;
+    gap: 6px;
+    justify-content: center;
   }
 
   .mj-chaos-btn {
-    height: 28px;
-    padding: 0 7px;
+    height: 32px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+
+  .mj-chaos-target-btn {
+    padding: 4px 8px;
     font-size: 11.5px;
   }
 
@@ -4993,6 +5111,47 @@ input:focus-visible {
 }
 
 @media (max-width: 520px) {
+  .mj-topbar--game {
+    padding: 0 6px;
+    gap: 4px;
+  }
+
+  .mj-topbar--game .mj-topbar__left,
+  .mj-topbar--game .mj-topbar__actions {
+    gap: 3px;
+  }
+
+  .mj-topbar--game .mj-hud-pill--hand {
+    display: none;
+  }
+
+  .mj-topbar--game .mj-icon-btn,
+  .mj-topbar--game .mj-media-pill {
+    width: 29px;
+    min-width: 29px;
+    height: 29px;
+    padding: 0;
+  }
+
+  .mj-vr-toggle-pill {
+    height: 29px;
+    padding: 0 7px;
+    font-size: 11px;
+    gap: 3px;
+  }
+
+  .mj-style-switch {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .mj-style-switch__btn {
+    justify-content: center;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
   .mj-parlor-grid {
     grid-template-columns: 1fr;
   }

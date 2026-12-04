@@ -219,6 +219,36 @@ export function LandingView({
             </div>
           </div>
 
+          {/* Table Style Switch: Calm Normal 3D vs Slapstick VR Chaos */}
+          <div className="mj-style-switch" role="radiogroup" aria-label="Choose Table Mode">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={themeId !== 'vr-chaos'}
+              className={`mj-style-switch__btn ${themeId !== 'vr-chaos' ? 'is-active' : ''}`}
+              onClick={() => {
+                setThemeId('table-3d');
+                soundEngine.playSelect();
+              }}
+            >
+              <Layers size={14} />
+              <span>Normal 3D Table</span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={themeId === 'vr-chaos'}
+              className={`mj-style-switch__btn is-chaos ${themeId === 'vr-chaos' ? 'is-active' : ''}`}
+              onClick={() => {
+                setThemeId('vr-chaos');
+                soundEngine.playSlap();
+              }}
+            >
+              <Hand size={14} />
+              <span>VR Chaos · Slapstick</span>
+            </button>
+          </div>
+
           {/* Direct Play Actions */}
           <div className="mj-hero__ctas">
             <button
@@ -231,7 +261,9 @@ export function LandingView({
               <span>
                 {busyMode === 'solo'
                   ? 'Dealing Table…'
-                  : `Play Solo (${activeRulesetMeta.shortName})`}
+                  : themeId === 'vr-chaos'
+                    ? `Play VR Chaos (${activeRulesetMeta.shortName})`
+                    : `Play Solo (${activeRulesetMeta.shortName})`}
               </span>
             </button>
 
@@ -245,18 +277,22 @@ export function LandingView({
               <span>{busyMode === 'private' ? 'Opening Table…' : 'Create Private Table'}</span>
             </button>
 
-            <button
-              type="button"
-              className={`mj-btn mj-btn--chaos mj-btn--xl ${themeId === 'vr-chaos' ? 'is-armed' : ''}`}
-              onClick={() => {
-                setThemeId(themeId === 'vr-chaos' ? 'table-3d' : 'vr-chaos');
-                soundEngine.playSlap();
-              }}
-              title="Toggle PokerStars-VR style slapstick 3D avatars & tile throwing!"
-            >
-              <Hand size={16} />
-              <span>{themeId === 'vr-chaos' ? 'VR Fun: ON' : 'Try VR Fun'}</span>
-            </button>
+            {themeId !== 'vr-chaos' && (
+              <button
+                type="button"
+                className="mj-btn mj-btn--chaos mj-btn--xl"
+                disabled={busyMode !== null}
+                onClick={() => {
+                  setThemeId('vr-chaos');
+                  soundEngine.playSlap();
+                  void onPlaySolo();
+                }}
+                title="Jump straight into PokerStars-VR style slapstick Mahjong!"
+              >
+                <Hand size={16} />
+                <span>Play VR Chaos</span>
+              </button>
+            )}
           </div>
 
           {/* Quiet utility row: Seat Name + Join by Room Code */}

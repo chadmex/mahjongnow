@@ -330,6 +330,7 @@ export function MahjongTable3D({
     sub: string;
     slappedMe: boolean;
   } | null>(null);
+  const botRetaliateTimerRef = useRef<number | null>(null);
 
   // Persistent Three.js refs
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -366,6 +367,9 @@ export function MahjongTable3D({
   const onSelectRef = useRef(onSelectTile);
   const onDiscardRef = useRef(onDiscardTile);
   const onSendChaosRef = useRef(onSendChaos);
+  const triggerLocalChaosRef = useRef<
+    (kind: ChaosEventKind, targetSeat: SeatIndex | null, tileKind?: TileKind | null) => void
+  >(() => {});
   const seatBySideRef = useRef<Record<ChaosSide, SeatIndex>>({ top: 2, left: 3, right: 1 });
   const lastChaosIdRef = useRef<number>(0);
 
@@ -775,7 +779,7 @@ export function MahjongTable3D({
         return;
       }
 
-      // In VR Chaos Mode: click any goofy opponent avatar to SLAP them or CHUCK your selected discard at their face!
+      // In VR Chaos Mode: tap/click any goofy opponent avatar to SLAP them or CHUCK your selected discard at their face!
       const avatarSide = pickChaosAvatarSide(e);
       if (avatarSide) {
         setChaosTargetSide(avatarSide);
@@ -785,10 +789,10 @@ export function MahjongTable3D({
             (entry) => entry.tileId === selectedTileIdRef.current,
           );
           const selId = selectedTileIdRef.current;
-          onSendChaosRef.current?.('tile_bonk', targetSeat, selEntry?.kind);
+          triggerLocalChaosRef.current('tile_bonk', targetSeat, selEntry?.kind ?? null);
           onDiscardRef.current(selId);
         } else {
-          onSendChaosRef.current?.('slap', targetSeat);
+          triggerLocalChaosRef.current('slap', targetSeat, null);
         }
       }
     };
@@ -843,19 +847,26 @@ export function MahjongTable3D({
       lastNow = now;
 
       const inChaos = chaosModeRef.current;
-      smoothPitch += (targetPitchRef.current - smoothPitch) * 0.1;
-      smoothLookY += ((inChaos ? 0.55 : -0.1) - smoothLookY) * 0.1;
-      smoothLookZ += ((inChaos ? -0.45 : 0.45) - smoothLookZ) * 0.1;
-
       const aspect = camera.aspect;
+      const isPortrait = aspect < 0.92;
+      const desiredFov = isPortrait ? (inChaos ? 48 : 42) : inChaos ? 37 : 34;
+      if (Math.abs(camera.fov - desiredFov) > 0.15) {
+        camera.fov += (desiredFov - camera.fov) * 0.12;
+        camera.updateProjectionMatrix();
+      }
+
+      smoothPitch += (targetPitchRef.current - smoothPitch) * 0.1;
+      smoothLookY += ((inChaos ? (isPortrait ? 0.95 : 0.65) : -0.1) - smoothLookY) * 0.1;
+      smoothLookZ += ((inChaos ? (isPortrait ? -0.8 : -0.5) : 0.45) - smoothLookZ) * 0.1;
+
       const baseDist =
         aspect < 1.0
-          ? (inChaos ? 22.8 : 20.4) / Math.max(0.68, aspect)
+          ? (inChaos ? 21.8 : 20.4) / Math.max(0.7, aspect)
           : inChaos
-            ? 18.6
+            ? 18.2
             : 16.5;
       const camY = Math.sin(smoothPitch) * baseDist;
-      const camZ = Math.cos(smoothPitch) * baseDist + (inChaos ? 1.55 : 0.9);
+      const camZ = Math.cos(smoothPitch) * baseDist + (inChaos ? 1.7 : 0.9);
 
       let shakeX = 0;
       let shakeY = 0;
@@ -1421,82 +1432,178 @@ export function MahjongTable3D({
     prefs.showTileIndices,
   ]);
 
-  // 4. Process Incoming Live VR Chaos Slapstick Events (synced across all friends in the room!)
-  useEffect(() => {
-    if (!chaosMode || !latestChaosEvent) return;
-    if (latestChaosEvent.id === lastChaosIdRef.current) return;
-    lastChaosIdRef.current = latestChaosEvent.id;
-
+  // 4. Unified Instant Local + Synced Remote VR Chaos Execution + Hilarious Bot Retaliation!
+  const executeChaosAnimation = (event: {
+    id: number;
+    fromName: string;
+    fromSeat: SeatIndex | null;
+    targetSeat: SeatIndex | null;
+    kind: ChaosEventKind;
+    tileKind: TileKind | null;
+  }) => {
     const sys = chaosSystemRef.current;
     const fromSide: RelSide =
-      latestChaosEvent.fromSeat !== null ? seatToRelSide(latestChaosEvent.fromSeat) : 'bottom';
+      event.fromSeat !== null ? seatToRelSide(event.fromSeat) : 'bottom';
     const targetRel: RelSide | null =
-      latestChaosEvent.targetSeat !== null ? seatToRelSide(latestChaosEvent.targetSeat) : null;
+      event.targetSeat !== null ? seatToRelSide(event.targetSeat) : null;
     const targetName =
-      latestChaosEvent.targetSeat !== null ? room.seats[latestChaosEvent.targetSeat].name : 'the table';
+      event.targetSeat !== null ? room.seats[event.targetSeat].name : 'the table';
 
     const funnySlapLines = ['SLAPPED!!', 'GET BACKHANDED!', 'STOP STEALING!', 'SKILL ISSUE!'];
     const funnyBonkLines = ['BONK!!', 'EMOTIONAL DAMAGE!', 'HEADSHOT!', 'EAT THAT TILE!'];
 
-    if (latestChaosEvent.kind === 'table_slam') {
+    if (event.kind === 'table_slam') {
       soundEngine.playTableSlam();
       sys?.triggerTableSlam();
       setChaosBanner({
-        id: latestChaosEvent.id,
+        id: event.id,
         text: '💥 TABLE SLAM!!',
-        sub: `${latestChaosEvent.fromName} slammed the parlor table!`,
+        sub: `${event.fromName} slammed the parlor table!`,
         slappedMe: false,
       });
-    } else if (targetRel === 'bottom') {
-      // Someone slapped or bonked YOU!
-      if (latestChaosEvent.kind === 'slap') soundEngine.playSlap();
-      else if (latestChaosEvent.kind === 'duck') soundEngine.playDuckSqueak();
-      else soundEngine.playBonk();
-      sys?.triggerTableSlam();
+      return;
+    }
+
+    if (targetRel === 'bottom') {
+      // Someone (friend or angry bot!) slapped or threw a prop at YOU!
+      if (sys && fromSide !== 'bottom') {
+        soundEngine.playYeet();
+        if (event.kind === 'slap') {
+          sys.launchSlap(fromSide, 'bottom', () => {
+            soundEngine.playSlap();
+            sys.triggerTableSlam();
+          });
+        } else {
+          sys.launchProp(event.kind, fromSide, 'bottom', event.tileKind, () => {
+            if (event.kind === 'duck') soundEngine.playDuckSqueak();
+            else soundEngine.playBonk();
+            sys.triggerTableSlam();
+          });
+        }
+      } else {
+        if (event.kind === 'slap') soundEngine.playSlap();
+        else if (event.kind === 'duck') soundEngine.playDuckSqueak();
+        else soundEngine.playBonk();
+        sys?.triggerTableSlam();
+      }
       setChaosBanner({
-        id: latestChaosEvent.id,
+        id: event.id,
         text:
-          latestChaosEvent.kind === 'slap'
+          event.kind === 'slap'
             ? '👋 YOU GOT SLAPPED!'
-            : latestChaosEvent.kind === 'duck'
+            : event.kind === 'duck'
               ? '🦆 QUACK HEADSHOT!'
-              : latestChaosEvent.kind === 'boba'
+              : event.kind === 'boba'
                 ? '🧋 BOBA SPLASH!'
                 : '🀄 TILE TO THE FACE!',
-        sub: `${latestChaosEvent.fromName} got you good!`,
+        sub: `${event.fromName} got you good!`,
         slappedMe: true,
       });
-    } else if (targetRel && sys) {
+      return;
+    }
+
+    if (targetRel && sys) {
       soundEngine.playYeet();
-      if (latestChaosEvent.kind === 'slap') {
+      if (event.kind === 'slap') {
         sys.launchSlap(fromSide, targetRel, () => soundEngine.playSlap());
-        const line = funnySlapLines[Math.floor(latestChaosEvent.id) % funnySlapLines.length]!;
+        const line = funnySlapLines[Math.floor(event.id) % funnySlapLines.length]!;
         setChaosBanner({
-          id: latestChaosEvent.id,
+          id: event.id,
           text: `👋 ${line}`,
-          sub: `${latestChaosEvent.fromName} slapped ${targetName}`,
+          sub: `${event.fromName} slapped ${targetName}`,
           slappedMe: false,
         });
       } else {
-        sys.launchProp(latestChaosEvent.kind, fromSide, targetRel, () => {
-          if (latestChaosEvent.kind === 'duck') soundEngine.playDuckSqueak();
+        sys.launchProp(event.kind, fromSide, targetRel, event.tileKind, () => {
+          if (event.kind === 'duck') soundEngine.playDuckSqueak();
           else soundEngine.playBonk();
         });
-        const line = funnyBonkLines[Math.floor(latestChaosEvent.id) % funnyBonkLines.length]!;
+        const line = funnyBonkLines[Math.floor(event.id) % funnyBonkLines.length]!;
         setChaosBanner({
-          id: latestChaosEvent.id,
+          id: event.id,
           text:
-            latestChaosEvent.kind === 'duck'
+            event.kind === 'duck'
               ? '🦆 QUACK BONK!'
-              : latestChaosEvent.kind === 'boba'
+              : event.kind === 'boba'
                 ? '🧋 BOBA TO THE FACE!'
                 : `🀄 ${line}`,
-          sub: `${latestChaosEvent.fromName} nailed ${targetName}`,
+          sub: `${event.fromName} nailed ${targetName}`,
           slappedMe: false,
         });
       }
     }
-  }, [chaosMode, latestChaosEvent, bottomSeat, rightSeat, topSeat, leftSeat, room.seats]);
+  };
+
+  const triggerLocalChaos = (
+    kind: ChaosEventKind,
+    targetSeat: SeatIndex | null,
+    tileKind: TileKind | null = null,
+  ) => {
+    // 1. Play INSTANTLY locally (0ms lag — works even if WS is reconnecting or in Solo!)
+    executeChaosAnimation({
+      id: Date.now() + Math.random(),
+      fromName: room.viewerName || 'You',
+      fromSeat: room.viewerSeat,
+      targetSeat,
+      kind,
+      tileKind,
+    });
+
+    // 2. Broadcast over WebSocket so all friends at the table see it live!
+    onSendChaosRef.current?.(kind, targetSeat, tileKind ?? undefined);
+
+    // 3. Funny Bot Retaliation! If you bonk/slap a Bot, they sometimes fire back 1s later!
+    if (
+      targetSeat !== null &&
+      kind !== 'table_slam' &&
+      room.seats[targetSeat].kind === 'bot' &&
+      Math.random() < 0.48
+    ) {
+      const botName = room.seats[targetSeat].name;
+      const retalKinds: ChaosEventKind[] = ['slap', 'duck', 'boba'];
+      const retalKind = retalKinds[Math.floor(Math.random() * retalKinds.length)]!;
+      if (botRetaliateTimerRef.current) {
+        window.clearTimeout(botRetaliateTimerRef.current);
+      }
+      botRetaliateTimerRef.current = window.setTimeout(() => {
+        if (!chaosModeRef.current) return;
+        executeChaosAnimation({
+          id: Date.now() + Math.random(),
+          fromName: `${botName} (revenge!)`,
+          fromSeat: targetSeat,
+          targetSeat: bottomSeat,
+          kind: retalKind,
+          tileKind: null,
+        });
+      }, 1050);
+    }
+  };
+  triggerLocalChaosRef.current = triggerLocalChaos;
+
+  useEffect(() => {
+    return () => {
+      if (botRetaliateTimerRef.current) {
+        window.clearTimeout(botRetaliateTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Process remote friends' incoming chaos events (skip our own echo so it never double-fires!)
+  useEffect(() => {
+    if (!chaosMode || !latestChaosEvent) return;
+    if (latestChaosEvent.id === lastChaosIdRef.current) return;
+    lastChaosIdRef.current = latestChaosEvent.id;
+    if (latestChaosEvent.fromGuestId === room.viewerGuestId) return;
+
+    executeChaosAnimation({
+      id: latestChaosEvent.id,
+      fromName: latestChaosEvent.fromName,
+      fromSeat: latestChaosEvent.fromSeat,
+      targetSeat: latestChaosEvent.targetSeat,
+      kind: latestChaosEvent.kind,
+      tileKind: latestChaosEvent.tileKind,
+    });
+  }, [chaosMode, latestChaosEvent, room.viewerGuestId, bottomSeat, rightSeat, topSeat, leftSeat, room.seats]);
 
   useEffect(() => {
     if (!chaosBanner) return;
@@ -1532,6 +1639,9 @@ export function MahjongTable3D({
     const isSpeaking = Boolean(p.guestId && speakingGuestIds?.has(p.guestId));
     const reaction = p.guestId ? seatReactions?.[p.guestId] : undefined;
 
+    const isSlappableOpp = chaosMode && side !== 'bottom';
+    const isChaosSelectedTarget = isSlappableOpp && chaosTargetSide === side;
+
     return (
       <div
         className={[
@@ -1540,10 +1650,37 @@ export function MahjongTable3D({
           isActive ? 'is-active' : '',
           isSpeaking ? 'is-speaking' : '',
           isMe ? 'is-viewer' : '',
+          isSlappableOpp ? 'is-chaos-slappable' : '',
+          isChaosSelectedTarget ? 'is-chaos-target' : '',
         ]
           .filter(Boolean)
           .join(' ')}
         data-seat={seatIdx}
+        role={isSlappableOpp ? 'button' : undefined}
+        tabIndex={isSlappableOpp ? 0 : undefined}
+        title={
+          isSlappableOpp
+            ? canDiscard && selectedTileId !== null
+              ? `Tap to chuck selected tile at ${p.name}!`
+              : `Tap to slap ${p.name}!`
+            : undefined
+        }
+        onClick={
+          isSlappableOpp
+            ? () => {
+                setChaosTargetSide(side);
+                if (canDiscard && selectedTileId !== null) {
+                  const selEntry = playerTileEntriesRef.current.find(
+                    (entry) => entry.tileId === selectedTileId,
+                  );
+                  triggerLocalChaos('tile_bonk', seatIdx, selEntry?.kind ?? null);
+                  onDiscardTile(selectedTileId);
+                } else {
+                  triggerLocalChaos('slap', seatIdx, null);
+                }
+              }
+            : undefined
+        }
       >
         {reaction && (
           <div key={reaction.id} className="mj-reaction-bubble" aria-live="polite">
@@ -1579,116 +1716,124 @@ export function MahjongTable3D({
           </div>
         </div>
         {isActive && <span className="mj-turn-beacon" aria-label="Active turn" />}
+        {isSlappableOpp && <span className="mj-chaos-tap-hint" aria-hidden="true">👋</span>}
       </div>
     );
   };
 
   return (
-    <div className="mj-3d-stage" data-testid="mahjong-table-3d">
-      <div ref={mountRef} className="mj-3d-canvas-mount" aria-label="3D Traditional Mahjong Table" />
+    <div className="mj-3d-shell">
+      <div className="mj-3d-stage" data-testid="mahjong-table-3d">
+        <div ref={mountRef} className="mj-3d-canvas-mount" aria-label="3D Traditional Mahjong Table" />
 
-      {/* Clean Floating Seat Badges Framing the 3D Table */}
-      {renderFloatingBadge(topSeat, 'top')}
-      {renderFloatingBadge(leftSeat, 'left')}
-      {renderFloatingBadge(rightSeat, 'right')}
-      {renderFloatingBadge(bottomSeat, 'bottom')}
+        {/* Clean Floating Seat Badges Framing the 3D Table (Tappable to Slap/Yeet in VR Chaos!) */}
+        {renderFloatingBadge(topSeat, 'top')}
+        {renderFloatingBadge(leftSeat, 'left')}
+        {renderFloatingBadge(rightSeat, 'right')}
+        {renderFloatingBadge(bottomSeat, 'bottom')}
 
-      {/* VR Chaos Mode Slapstick Toolbar & Comic Impact Overlays */}
+        {chaosMode && chaosBanner && (
+          <div
+            key={chaosBanner.id}
+            className={`mj-chaos-banner ${chaosBanner.slappedMe ? 'is-slapped-me' : ''}`}
+            aria-live="polite"
+          >
+            <strong>{chaosBanner.text}</strong>
+            <span>{chaosBanner.sub}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Dedicated Non-Overlapping VR Chaos Slapstick Bar (Mobile & Desktop Friendly!) */}
       {chaosMode && (
-        <>
-          <div className="mj-chaos-dock" role="toolbar" aria-label="VR Chaos slapstick actions">
-            <div className="mj-chaos-targets" aria-label="Pick opponent target">
-              {(
-                [
-                  { side: 'left' as const, seat: leftSeat, label: room.seats[leftSeat].name.split(' ')[0] },
-                  { side: 'top' as const, seat: topSeat, label: room.seats[topSeat].name.split(' ')[0] },
-                  { side: 'right' as const, seat: rightSeat, label: room.seats[rightSeat].name.split(' ')[0] },
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.side}
-                  type="button"
-                  className={`mj-chaos-target-btn ${chaosTargetSide === t.side ? 'is-active' : ''}`}
-                  onClick={() => setChaosTargetSide(t.side)}
-                  title={`Target ${room.seats[t.seat].name}`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="mj-chaos-btns">
+        <div className="mj-chaos-bar" role="toolbar" aria-label="VR Chaos slapstick actions">
+          <div className="mj-chaos-targets" aria-label="Pick opponent target">
+            {(
+              [
+                { side: 'left' as const, seat: leftSeat, label: room.seats[leftSeat].name.split(' ')[0] },
+                { side: 'top' as const, seat: topSeat, label: room.seats[topSeat].name.split(' ')[0] },
+                { side: 'right' as const, seat: rightSeat, label: room.seats[rightSeat].name.split(' ')[0] },
+              ] as const
+            ).map((t) => (
               <button
+                key={t.side}
                 type="button"
-                className="mj-chaos-btn"
-                onClick={() => onSendChaos?.('slap', seatBySideRef.current[chaosTargetSide])}
-                title="Backhand slap opponent (or click their avatar!)"
-              >
-                <Hand size={13} />
-                <span>Slap</span>
-              </button>
-              <button
-                type="button"
-                className="mj-chaos-btn is-yeet"
-                disabled={!canDiscard || selectedTileId === null}
+                className={`mj-chaos-target-btn ${chaosTargetSide === t.side ? 'is-active' : ''}`}
                 onClick={() => {
-                  if (!canDiscard || selectedTileId === null) return;
-                  const entry = playerTileEntriesRef.current.find((e) => e.tileId === selectedTileId);
-                  onSendChaos?.('tile_bonk', seatBySideRef.current[chaosTargetSide], entry?.kind);
-                  onDiscardTile(selectedTileId);
+                  setChaosTargetSide(t.side);
+                  soundEngine.playSelect();
                 }}
-                title="Discard selected tile by chucking it at their forehead!"
+                title={`Target ${room.seats[t.seat].name}`}
               >
-                <span>🀄 Yeet</span>
+                {t.label}
               </button>
-              <button
-                type="button"
-                className="mj-chaos-btn"
-                onClick={() => onSendChaos?.('duck', seatBySideRef.current[chaosTargetSide])}
-                title="Throw squeaky rubber duck"
-              >
-                <span>🦆</span>
-              </button>
-              <button
-                type="button"
-                className="mj-chaos-btn"
-                onClick={() => onSendChaos?.('boba', seatBySideRef.current[chaosTargetSide])}
-                title="Throw iced boba tea"
-              >
-                <span>🧋</span>
-              </button>
-              <button
-                type="button"
-                className="mj-chaos-btn"
-                onClick={() => onSendChaos?.('table_slam', null)}
-                title="Slam the parlor table!"
-              >
-                <span>💥</span>
-              </button>
-              {onExitChaos && (
-                <button
-                  type="button"
-                  className="mj-chaos-btn is-exit"
-                  onClick={onExitChaos}
-                  title="Switch back to calm Normal 3D Table"
-                >
-                  <span>Normal</span>
-                </button>
-              )}
-            </div>
+            ))}
           </div>
 
-          {chaosBanner && (
-            <div
-              key={chaosBanner.id}
-              className={`mj-chaos-banner ${chaosBanner.slappedMe ? 'is-slapped-me' : ''}`}
-              aria-live="polite"
+          <div className="mj-chaos-btns">
+            <button
+              type="button"
+              className="mj-chaos-btn is-slap"
+              onClick={() => triggerLocalChaos('slap', seatBySideRef.current[chaosTargetSide], null)}
+              title="Backhand slap opponent (or tap their avatar/badge!)"
             >
-              <strong>{chaosBanner.text}</strong>
-              <span>{chaosBanner.sub}</span>
-            </div>
-          )}
-        </>
+              <Hand size={13} />
+              <span>Slap</span>
+            </button>
+            <button
+              type="button"
+              className="mj-chaos-btn is-yeet"
+              disabled={!canDiscard || selectedTileId === null}
+              onClick={() => {
+                if (!canDiscard || selectedTileId === null) return;
+                const entry = playerTileEntriesRef.current.find((e) => e.tileId === selectedTileId);
+                triggerLocalChaos(
+                  'tile_bonk',
+                  seatBySideRef.current[chaosTargetSide],
+                  entry?.kind ?? null,
+                );
+                onDiscardTile(selectedTileId);
+              }}
+              title="Discard selected tile by chucking it at their forehead!"
+            >
+              <span>🀄 Yeet</span>
+            </button>
+            <button
+              type="button"
+              className="mj-chaos-btn"
+              onClick={() => triggerLocalChaos('duck', seatBySideRef.current[chaosTargetSide], null)}
+              title="Throw squeaky rubber duck"
+            >
+              <span>🦆</span>
+            </button>
+            <button
+              type="button"
+              className="mj-chaos-btn"
+              onClick={() => triggerLocalChaos('boba', seatBySideRef.current[chaosTargetSide], null)}
+              title="Throw iced boba tea"
+            >
+              <span>🧋</span>
+            </button>
+            <button
+              type="button"
+              className="mj-chaos-btn"
+              onClick={() => triggerLocalChaos('table_slam', null, null)}
+              title="Slam the parlor table!"
+            >
+              <span>💥</span>
+            </button>
+            {onExitChaos && (
+              <button
+                type="button"
+                className="mj-chaos-btn is-exit"
+                onClick={onExitChaos}
+                title="Switch back to calm Normal 3D Table"
+              >
+                <span>Normal</span>
+              </button>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
