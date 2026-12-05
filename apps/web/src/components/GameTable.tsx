@@ -20,7 +20,6 @@ import {
   UserPlus,
   Volume2,
   VolumeX,
-  Wifi,
   WifiOff,
   X,
   Zap,
@@ -256,7 +255,9 @@ export function GameTable({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [callBanner, setCallBanner] = useState<CallBannerState | null>(null);
 
+  const lastHandNumRef = useRef<number>(hand?.handNumber ?? 0);
   const lastHistoryIdRef = useRef<number>(0);
+  const sentPickingPresenceRef = useRef<boolean>(false);
   const lastAutoActionKeyRef = useRef<string>('');
   const lastCelebratedHandRef = useRef<number>(0);
   const lastChaosFlipIdRef = useRef<number>(0);
@@ -390,11 +391,17 @@ export function GameTable({
     }
   }, [myTiles, selectedTileId]);
 
-  // Broadcast live presence when selecting a tile on your turn so peers see you mulling over your discard!
+  // Broadcast live presence when selecting a tile on your turn — and clear to idle on deselect/discard!
   useEffect(() => {
     if (!onSendPresence || room.viewerSeat === null) return;
-    if (hand?.phase === 'discard' && hand.activeSeat === room.viewerSeat && selectedTileId !== null) {
+    const isPicking =
+      hand?.phase === 'discard' && hand.activeSeat === room.viewerSeat && selectedTileId !== null;
+    if (isPicking) {
+      sentPickingPresenceRef.current = true;
       onSendPresence({ activity: 'picking_tile', detail: 'Picking a tile…' });
+    } else if (sentPickingPresenceRef.current) {
+      sentPickingPresenceRef.current = false;
+      onSendPresence({ activity: 'idle' });
     }
   }, [selectedTileId, hand?.phase, hand?.activeSeat, room.viewerSeat, onSendPresence]);
 
@@ -410,6 +417,10 @@ export function GameTable({
   // Scan EVERY new history entry (not just the last one!) so KONG banners aren't skipped by immediate replacement draws!
   useEffect(() => {
     if (!hand || hand.history.length === 0) return;
+    if (lastHandNumRef.current !== hand.handNumber) {
+      lastHandNumRef.current = hand.handNumber;
+      lastHistoryIdRef.current = 0;
+    }
     const latestId = hand.history[hand.history.length - 1]!.id;
     if (latestId === lastHistoryIdRef.current) return;
 
@@ -738,9 +749,17 @@ export function GameTable({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      // Suppress global gameplay hotkeys (especially Escape -> Pass!) whenever ANY visible modal/dialog or popover is open!
+      if (
+        mobileMenuOpen ||
+        autoPopoverOpen ||
+        document.querySelector('[role="dialog"]:not([aria-hidden="true"]):not(.is-hidden-keep-audio)')
+      ) {
+        return;
+      }
 
       if (celebratingHandNum !== null && (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape')) {
         e.preventDefault();
@@ -813,6 +832,8 @@ export function GameTable({
     celebratingHandNum,
     onAction,
     onOpenSettings,
+    mobileMenuOpen,
+    autoPopoverOpen,
     onToggleVoiceMute,
     prefs.soundEnabled,
     riichiArmed,
@@ -1062,17 +1083,20 @@ export function GameTable({
           </div>
 
           <div className="mj-hud-pills">
-            <span className="mj-hud-pill mj-hud-pill--ruleset" title={room.rulesetName}>
-              <strong>{room.rulesetShortName}</strong>
-            </span>
-            <span className="mj-hud-pill mj-hud-pill--hand">
-              <strong>{WIND_LABELS[hand.prevalentWind].zh}</strong> #
-              {hand.handNumber}
-              {room.roundTargetHands ? `/${room.roundTargetHands}` : ''}
-            </span>
-            <span className="mj-hud-pill mj-hud-pill--wall" data-testid="wall-remaining">
-              Wall <strong>{hand.wallRemaining}</strong>
-            </span>
+            <div className="mj-hud-capsule" title={room.rulesetName}>
+              <span className="mj-hud-capsule__seg is-ruleset">
+                <strong>{room.rulesetShortName}</strong>
+              </span>
+              <span className="mj-hud-capsule__sep" aria-hidden="true">·</span>
+              <span className="mj-hud-capsule__seg">
+                <strong>{WIND_LABELS[hand.prevalentWind].zh}</strong> #{hand.handNumber}
+                {room.roundTargetHands ? `/${room.roundTargetHands}` : ''}
+              </span>
+              <span className="mj-hud-capsule__sep" aria-hidden="true">·</span>
+              <span className="mj-hud-capsule__seg" data-testid="wall-remaining">
+                Wall <strong>{hand.wallRemaining}</strong>
+              </span>
+            </div>
 
             {/* Riichi Mode: Revealed Dora Indicator(s) + Riichi Sticks Pot */}
             {room.rulesetId === 'riichi' && hand.doraIndicators.length > 0 && (
@@ -1136,13 +1160,17 @@ export function GameTable({
           {mediaControls}
 
           <span
-            className={`mj-conn-pill is-${connectionState}`}
+            className={`mj-conn-pill is-${connectionState} ${connectionState === 'connected' ? 'is-quiet' : ''}`}
             title={`Connection: ${connectionState}`}
           >
-            {connectionState === 'connected' ? <Wifi size={13} /> : <WifiOff size={13} />}
-            <span className="mj-conn-pill__text">
-              {connectionState === 'connected' ? 'Live' : connectionState}
-            </span>
+            {connectionState === 'connected' ? (
+              <span className="mj-conn-dot" aria-label="Connected live" />
+            ) : (
+              <>
+                <WifiOff size={13} />
+                <span className="mj-conn-pill__text">{connectionState}</span>
+              </>
+            )}
           </span>
 
           <div className="mj-desktop-controls">
@@ -1318,6 +1346,44 @@ export function GameTable({
                 ) : (
                   <div className="mj-turn-bar" role="region" aria-label="Turn actions">
                     <div className="mj-turn-bar__status">
+                      {/* Compact Inline Viewer Identity Chip in Full-Bleed 3D (replaces the old floating YOU box over the table!) */}
+                      {isWebGl3D && room.viewerSeat !== null && (() => {
+                        const me = room.seats[bottomSeat];
+                        const myWind = WIND_LABELS[SEAT_WINDS[bottomSeat]];
+                        const myReaction = me.guestId ? seatReactions?.[me.guestId] : undefined;
+                        const myVoice = me.guestId
+                          ? room.voiceParticipants.find((v) => v.guestId === me.guestId)
+                          : undefined;
+                        const mySpeaking = Boolean(me.guestId && speakingGuestIds?.has(me.guestId));
+                        return (
+                          <div
+                            className={`mj-viewer-inline-chip ${isMyTurn ? 'is-active' : ''} ${mySpeaking ? 'is-speaking' : ''}`}
+                            title={`${me.name} · ${me.score} pts`}
+                          >
+                            {myReaction && (
+                              <div key={myReaction.id} className="mj-reaction-bubble" aria-live="polite">
+                                <span>{myReaction.emoji}</span>
+                                {myReaction.label && <strong>{myReaction.label}</strong>}
+                              </div>
+                            )}
+                            <span className={`mj-wind-medallion is-xs ${isMyTurn ? 'is-lit' : ''}`}>
+                              {myWind.zh}
+                            </span>
+                            <span className="mj-viewer-inline-chip__name">{me.name}</span>
+                            {hand.dealerSeat === bottomSeat && <span className="mj-dealer-badge">莊</span>}
+                            {myHandView?.isRiichi && <span className="mj-riichi-tag">立直</span>}
+                            {myVoice && (
+                              <span
+                                className={`mj-seat-voice-tag ${mySpeaking ? 'is-speaking' : ''} ${myVoice.muted ? 'is-muted' : ''}`}
+                              >
+                                {myVoice.muted ? <MicOff size={10} /> : <Mic size={10} />}
+                              </span>
+                            )}
+                            <span className="mj-viewer-inline-chip__pts">{me.score}</span>
+                          </div>
+                        );
+                      })()}
+
                       {riichiArmed ? (
                         <span className="mj-riichi-prompt">
                           <Flame size={14} />
@@ -1328,10 +1394,10 @@ export function GameTable({
                           <span className="mj-live-dot" />
                           <span>
                             {isRiichiLocked
-                              ? 'In Riichi — tap newly drawn tile, then Discard or flick up'
+                              ? 'In Riichi — tap drawn tile or flick up'
                               : selectedTile
                                 ? `${formatTileName(selectedTile.kind)} selected`
-                                : 'Your turn — tap tile then Discard, or flick up'}
+                                : 'Your turn · Tap or flick tile'}
                           </span>
                         </>
                       ) : hand.phase === 'claim' && hand.pendingClaim?.viewerSubmitted ? (
@@ -1730,6 +1796,42 @@ export function GameTable({
                     onExitChaos={() => setThemeId('table-3d')}
                     onFallbackToClub={() => setThemeId('club')}
                     bottomHud={bottomHudContent}
+                    rightColumnExtra={
+                      room.loanSharkOffer &&
+                      !room.loanSharkOffer.accepted &&
+                      room.loanSharkOffer.targetSeat === room.viewerSeat &&
+                      dismissedLoanId !== room.loanSharkOffer.id ? (
+                        <div className="mj-loanshark-toast" role="alert">
+                          <div className="mj-loanshark-toast__body">
+                            <strong>🍲 Boss Ah Fatt (Loan Shark)</strong>
+                            <span>
+                              Need bailout chips? Take <strong>+{room.loanSharkOffer.amount} pts</strong>{' '}
+                              (wear the Metal Pot!).
+                            </span>
+                          </div>
+                          <div className="mj-loanshark-toast__actions">
+                            <button
+                              type="button"
+                              className="mj-btn mj-btn--primary mj-btn--sm"
+                              onClick={() => {
+                                soundEngine.playLuckyCatBell();
+                                onAcceptLoanShark?.();
+                              }}
+                            >
+                              Take +{room.loanSharkOffer.amount}
+                            </button>
+                            <button
+                              type="button"
+                              className="mj-icon-btn"
+                              aria-label="Decline loan offer"
+                              onClick={() => setDismissedLoanId(room.loanSharkOffer?.id ?? null)}
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      ) : null
+                    }
                   />
                   {callBanner && (
                     <div
@@ -1751,42 +1853,6 @@ export function GameTable({
                       {commentatorLine.text}
                     </div>
                   )}
-
-                  {/* Roaming 5th NPC Boss Ah Fatt Loan Shark Offer Toast */}
-                  {room.loanSharkOffer &&
-                    !room.loanSharkOffer.accepted &&
-                    room.loanSharkOffer.targetSeat === room.viewerSeat &&
-                    dismissedLoanId !== room.loanSharkOffer.id && (
-                      <div className="mj-loanshark-toast" role="alert">
-                        <div className="mj-loanshark-toast__body">
-                          <strong>🍲 Boss Ah Fatt (Parlor Loan Shark)</strong>
-                          <span>
-                            Need bailout chips? Take <strong>+{room.loanSharkOffer.amount} pts</strong> now
-                            (wear the Metal Pot of Shame!).
-                          </span>
-                        </div>
-                        <div className="mj-loanshark-toast__actions">
-                          <button
-                            type="button"
-                            className="mj-btn mj-btn--primary mj-btn--sm"
-                            onClick={() => {
-                              soundEngine.playLuckyCatBell();
-                              onAcceptLoanShark?.();
-                            }}
-                          >
-                            Take +{room.loanSharkOffer.amount}
-                          </button>
-                          <button
-                            type="button"
-                            className="mj-icon-btn"
-                            aria-label="Decline loan offer"
-                            onClick={() => setDismissedLoanId(room.loanSharkOffer?.id ?? null)}
-                          >
-                            <X size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    )}
 
                   {/* 1.6s Celebration Cut-In Beat before RoundResultModal opens (tap to skip!) */}
                   {celebratingHandNum === hand.handNumber &&
@@ -1921,6 +1987,9 @@ export function GameTable({
               >
                 <MessageSquare size={13} />
                 <span>Chat</span>
+                {unreadChat > 0 && drawerTab !== 'chat' && (
+                  <span className="mj-tab-unread-dot" aria-label={`${unreadChat} unread`} />
+                )}
               </button>
               <button
                 type="button"
@@ -1955,27 +2024,10 @@ export function GameTable({
 
           {drawerTab === 'chat' ? (
             <div className="mj-chat-body">
-              {onSendReaction && (
-                <div className="mj-reaction-strip" aria-label="Quick reactions">
-                  {QUICK_REACTIONS.map((r) => (
-                    <button
-                      key={r.label}
-                      type="button"
-                      className="mj-react-chip"
-                      onClick={() => onSendReaction(r.emoji, r.label)}
-                      title={`Send ${r.label} reaction`}
-                    >
-                      <span>{r.emoji}</span>
-                      <span>{r.label}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
               <ol ref={chatListRef} className="mj-chat-list">
                 {room.chatMessages.length === 0 ? (
                   <li className="mj-chat-empty">
-                    No messages yet — say hi or drop a quick reaction above!
+                    No messages yet — say hi or drop a quick reaction below!
                   </li>
                 ) : (
                   room.chatMessages.map((m) => (
@@ -1993,10 +2045,27 @@ export function GameTable({
                 )}
               </ol>
 
+              {onSendReaction && (
+                <div className="mj-reaction-strip mj-reaction-strip--docked" aria-label="Quick reactions">
+                  {QUICK_REACTIONS.map((r) => (
+                    <button
+                      key={r.label}
+                      type="button"
+                      className="mj-react-chip"
+                      onClick={() => onSendReaction(r.emoji, r.label)}
+                      title={`Send ${r.label} reaction`}
+                    >
+                      <span>{r.emoji}</span>
+                      <span>{r.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {onSendChat && (
                 <form
                   className="mj-chat-form"
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
                     const trimmed = chatInput.trim();
                     if (!trimmed) return;
@@ -2006,7 +2075,10 @@ export function GameTable({
                       typingPresenceTimerRef.current = null;
                     }
                     onSendPresence?.({ activity: 'idle' });
-                    void onSendChat(trimmed);
+                    const ok = await onSendChat(trimmed);
+                    if (ok === false) {
+                      setChatInput((cur) => (cur.length === 0 ? trimmed : cur));
+                    }
                   }}
                 >
                   <input

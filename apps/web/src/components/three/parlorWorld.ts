@@ -37,6 +37,7 @@ export interface ParlorWorld {
   whiteboardMesh: THREE.Mesh;
   getGrabbableProp: (id: string) => GrabbableRoomProp | null;
   setHoveredProp: (id: string | null) => void;
+  setWhiteboardHover: (hovered: boolean) => void;
   pickUpProp: (id: string) => GrabbableRoomProp | null;
   moveHeldProp: (id: string, worldPos: THREE.Vector3) => void;
   releaseHeldProp: (id: string, thrown: boolean) => void;
@@ -250,12 +251,12 @@ export function createParlorWorld(): ParlorWorld {
     emissiveIntensity: 1.15,
     roughness: 0.3,
   });
-  const neonSign = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 2.55), neonMat);
-  neonSign.position.set(0, 9.1, -15.05);
+  const neonSign = new THREE.Mesh(new THREE.PlaneGeometry(7.8, 2.15), neonMat);
+  neonSign.position.set(0, 8.15, -15.05);
   group.add(neonSign);
 
   const neonGlowLight = new THREE.PointLight(0xff4f8b, 1.35, 22, 1.6);
-  neonGlowLight.position.set(0, 8.2, -12.5);
+  neonGlowLight.position.set(0, 7.6, -12.5);
   group.add(neonGlowLight);
 
   // 3B. BIG SHARED INTERACTIVE WHITEBOARD ON BACK WALL (Draw live in 3D or pop-out canvas!)
@@ -322,54 +323,61 @@ export function createParlorWorld(): ParlorWorld {
     }
 
     // Top-left header scribble
-    wbCtx.fillStyle = 'rgba(71, 85, 105, 0.42)';
+    wbCtx.fillStyle = 'rgba(51, 65, 85, 0.56)';
     wbCtx.font = '800 22px system-ui, sans-serif';
     wbCtx.textAlign = 'left';
     wbCtx.textBaseline = 'top';
     wbCtx.fillText('PARLOR WHITEBOARD', 26, 18);
 
     if (strokes.length === 0 && !liveStroke) {
-      wbCtx.fillStyle = 'rgba(100, 116, 139, 0.36)';
+      wbCtx.fillStyle = 'rgba(51, 65, 85, 0.62)';
       wbCtx.font = '800 42px system-ui, sans-serif';
       wbCtx.textAlign = 'center';
       wbCtx.textBaseline = 'middle';
-      wbCtx.fillText('🎨 Click to Draw / Doodle Together!', 512, 260);
+      wbCtx.fillText('🎨 Click to Draw / Doodle Together!', 512, 256);
     } else {
       for (const st of strokes) drawSingleStroke(st);
       if (liveStroke) drawSingleStroke(liveStroke);
+      // Subtle persistent corner cue so friends always know they can click & add to the board
+      wbCtx.fillStyle = 'rgba(15, 23, 42, 0.09)';
+      wbCtx.fillRect(764, 456, 236, 38);
+      wbCtx.fillStyle = 'rgba(51, 65, 85, 0.72)';
+      wbCtx.font = '700 20px system-ui, sans-serif';
+      wbCtx.textAlign = 'right';
+      wbCtx.textBaseline = 'middle';
+      wbCtx.fillText('✏️ Click to Draw', 984, 475);
     }
     wbTex.needsUpdate = true;
   };
   paintWhiteboard([]);
 
   const wbGroup = new THREE.Group();
-  wbGroup.position.set(0, 4.72, -14.82);
+  wbGroup.position.set(0, 4.35, -14.82);
 
   const wbFrameMat = new THREE.MeshStandardMaterial({
     color: 0xd4dae2,
     roughness: 0.32,
     metalness: 0.72,
   });
-  const wbBackFrame = new THREE.Mesh(new THREE.BoxGeometry(11.6, 5.4, 0.22), wbFrameMat);
+  const wbBackFrame = new THREE.Mesh(new THREE.BoxGeometry(10.9, 4.8, 0.22), wbFrameMat);
   wbBackFrame.position.z = -0.06;
-  const whiteboardMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(11.1, 4.95),
-    new THREE.MeshStandardMaterial({
-      map: wbTex,
-      roughness: 0.24,
-      metalness: 0.04,
-      emissive: 0xffffff,
-      emissiveMap: wbTex,
-      emissiveIntensity: 0.24,
-    }),
-  );
+  const wbSurfaceMat = new THREE.MeshStandardMaterial({
+    map: wbTex,
+    roughness: 0.24,
+    metalness: 0.04,
+    emissive: 0xffffff,
+    emissiveMap: wbTex,
+    emissiveIntensity: 0.26,
+  });
+  const whiteboardMesh = new THREE.Mesh(new THREE.PlaneGeometry(10.4, 4.35), wbSurfaceMat);
   whiteboardMesh.position.z = 0.07;
   whiteboardMesh.userData.parlorAction = 'whiteboard';
   wbBackFrame.userData.parlorAction = 'whiteboard';
 
   // Aluminum marker tray + 4 colorful markers & felt eraser
-  const wbTray = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.16, 0.45), wbFrameMat);
-  wbTray.position.set(0, -2.66, 0.22);
+  const wbTray = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.16, 0.45), wbFrameMat);
+  wbTray.position.set(0, -2.36, 0.22);
+  wbTray.userData.parlorAction = 'whiteboard';
   wbGroup.add(wbBackFrame, whiteboardMesh, wbTray);
 
   const markerColors = [0x18181b, 0xe03a2d, 0x2563eb, 0x16a34a];
@@ -379,7 +387,7 @@ export function createParlorWorld(): ParlorWorld {
       new THREE.MeshStandardMaterial({ color: hex, roughness: 0.35 }),
     );
     mk.rotation.z = Math.PI / 2;
-    mk.position.set(-2.2 + idx * 1.05, -2.53, 0.28);
+    mk.position.set(-2.2 + idx * 1.05, -2.23, 0.28);
     mk.userData.parlorAction = 'whiteboard';
     wbGroup.add(mk);
   });
@@ -387,14 +395,14 @@ export function createParlorWorld(): ParlorWorld {
     new THREE.BoxGeometry(0.7, 0.18, 0.26),
     new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.75 }),
   );
-  eraser.position.set(2.4, -2.52, 0.26);
+  eraser.position.set(2.4, -2.22, 0.26);
   eraser.userData.parlorAction = 'whiteboard';
   wbGroup.add(eraser);
   clickablesGroup.add(wbGroup);
 
   // Soft overhead whiteboard lamp so drawings stay super bright & readable
   const wbLamp = new THREE.PointLight(0xfffbeb, 1.4, 16, 1.4);
-  wbLamp.position.set(0, 6.4, -12.4);
+  wbLamp.position.set(0, 5.9, -12.4);
   group.add(wbLamp);
 
   // 3C. Two Parlor Side Tables + Physical Draggable & Throwable Room Props!
@@ -689,6 +697,10 @@ export function createParlorWorld(): ParlorWorld {
       hoveredPropId = id;
     },
 
+    setWhiteboardHover(hovered) {
+      wbSurfaceMat.emissiveIntensity = hovered ? 0.38 : 0.26;
+    },
+
     pickUpProp(id) {
       const prop = grabbableProps.find((p) => p.id === id);
       if (!prop || prop.respawnAt > performance.now()) return null;
@@ -709,13 +721,13 @@ export function createParlorWorld(): ParlorWorld {
       const prop = grabbableProps.find((p) => p.id === id);
       if (!prop) return;
       prop.held = false;
+      // Always reset back to homePos immediately so hidden respawning props never leave phantom mid-air hits!
+      prop.mesh.position.copy(prop.homePos);
+      prop.mesh.rotation.set(0, prop.homeRotY, 0);
+      prop.mesh.scale.setScalar(prop.baseScale);
       if (thrown) {
         prop.mesh.visible = false;
         prop.respawnAt = performance.now() + 1850;
-      } else {
-        prop.mesh.position.copy(prop.homePos);
-        prop.mesh.rotation.set(0, prop.homeRotY, 0);
-        prop.mesh.scale.setScalar(prop.baseScale);
       }
     },
 

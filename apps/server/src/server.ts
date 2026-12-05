@@ -415,6 +415,59 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     },
   );
 
+  // HTTP fallbacks for Shared Parlor Whiteboard (syncs even during momentary WS reconnects!)
+  app.post<{
+    Params: { code: string };
+    Body: {
+      stroke?: {
+        id?: string;
+        color?: string;
+        width?: number;
+        points?: unknown;
+        stamp?: string;
+      };
+    };
+  }>('/api/rooms/:code/whiteboard/stroke', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    const s = request.body?.stroke;
+    if (!s || !Array.isArray(s.points)) {
+      return reply.code(400).send({ error: 'Invalid whiteboard stroke.' });
+    }
+    const pts: [number, number][] = [];
+    for (const pt of s.points.slice(0, 140)) {
+      if (Array.isArray(pt) && pt.length >= 2) {
+        const x = Number(pt[0]);
+        const y = Number(pt[1]);
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+          pts.push([x, y]);
+        }
+      }
+    }
+    const ok = rooms.addWhiteboardStroke(request.params.code, session, {
+      id: typeof s.id === 'string' ? s.id : undefined,
+      color: typeof s.color === 'string' ? s.color : '#18181b',
+      width: typeof s.width === 'number' ? s.width : 5,
+      points: pts,
+      stamp: typeof s.stamp === 'string' ? s.stamp : undefined,
+    });
+    if (!ok) {
+      return reply.code(400).send({ error: 'Could not save whiteboard stroke.' });
+    }
+    return { ok: true };
+  });
+
+  app.post<{ Params: { code: string } }>(
+    '/api/rooms/:code/whiteboard/clear',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      const ok = rooms.clearWhiteboard(request.params.code, session);
+      if (!ok) {
+        return reply.code(400).send({ error: 'Could not clear whiteboard.' });
+      }
+      return { ok: true };
+    },
+  );
+
   // Real-time WebSocket connection scoped to room + authenticated by HttpOnly cookie (or cross-origin wsToken)
   app.get<{ Querystring: { room?: string; wsToken?: string } }>(
     '/ws',

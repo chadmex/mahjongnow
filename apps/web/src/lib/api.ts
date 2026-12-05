@@ -295,6 +295,35 @@ export function sendRoomReactionHttp(
   });
 }
 
+export function sendWhiteboardStrokeHttp(
+  code: string,
+  stroke: {
+    id: string;
+    color: string;
+    width: number;
+    points: [number, number][];
+    stamp?: string;
+  },
+): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/api/rooms/${encodeURIComponent(code)}/whiteboard/stroke`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ stroke }),
+    },
+  );
+}
+
+export function clearWhiteboardHttp(code: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/api/rooms/${encodeURIComponent(code)}/whiteboard/clear`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    },
+  );
+}
+
 export async function fetchIceServers(): Promise<RTCIceServer[]> {
   const data = await requestJson<{ iceServers?: RTCIceServer[] }>('/api/ice-servers');
   return Array.isArray(data.iceServers) ? data.iceServers : [];

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Eraser, Trash2, X } from 'lucide-react';
 import type { WhiteboardStroke } from '@mahjongnow/engine';
 import { soundEngine } from '../lib/sound';
@@ -76,6 +77,8 @@ export function WhiteboardOverlay({
   const [brushWidth, setBrushWidth] = useState<number>(6);
   const [activeStamp, setActiveStamp] = useState<string | null>(null);
   const drawingRef = useRef<WhiteboardStroke | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+  const backdropDownRef = useRef<boolean>(false);
 
   const repaint = (live: WhiteboardStroke | null = drawingRef.current) => {
     const canvas = canvasRef.current;
@@ -103,17 +106,27 @@ export function WhiteboardOverlay({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      drawingRef.current = null;
+      activePointerIdRef.current = null;
+      backdropDownRef.current = false;
+      onLiveStrokePreview?.(null);
+      return;
+    }
     repaint();
   }, [open, strokes]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [open, onClose]);
 
   if (!open) return null;
@@ -126,8 +139,9 @@ export function WhiteboardOverlay({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (activePointerIdRef.current !== null) return;
     e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
     const pt = getNormPoint(e);
 
     if (activeStamp) {
@@ -141,6 +155,13 @@ export function WhiteboardOverlay({
       };
       onStroke(stampStroke);
       return;
+    }
+
+    activePointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore pointer capture failures on synthetic / touch edge cases
     }
 
     const stroke: WhiteboardStroke = {
@@ -158,13 +179,17 @@ export function WhiteboardOverlay({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const cur = drawingRef.current;
-    if (!cur) return;
+    if (!cur || activePointerIdRef.current !== e.pointerId) return;
+    if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+      finishStroke(e);
+      return;
+    }
     const pt = getNormPoint(e);
     const last = cur.points[cur.points.length - 1];
     if (last && Math.hypot(pt[0] - last[0], pt[1] - last[1]) < 0.004) return;
     cur.points.push(pt);
     if (cur.points.length >= 130) {
-      // Flush long strokes seamlessly in chunks so multiplayer sees continuous live drawing!
+      // Flush long strokes seamlessly in chunks (optimistically stored immediately so zero blink!)
       const flush = { ...cur, points: [...cur.points] };
       onStroke({ id: flush.id, color: flush.color, width: flush.width, points: flush.points });
       drawingRef.current = {
@@ -180,6 +205,8 @@ export function WhiteboardOverlay({
   const finishStroke = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const cur = drawingRef.current;
     if (!cur) return;
+    if (activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) return;
+    activePointerIdRef.current = null;
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -188,22 +215,30 @@ export function WhiteboardOverlay({
       // ignore
     }
     drawingRef.current = null;
-    onLiveStrokePreview?.(null);
+    // Commit optimistic stroke FIRST so it stays rendered on 2D + 3D canvases with zero blank flash!
     onStroke({
       id: cur.id,
       color: cur.color,
       width: cur.width,
       points: cur.points,
     });
+    onLiveStrokePreview?.(null);
   };
 
-  return (
+  const modalNode = (
     <div
       className="mj-wb-backdrop"
       role="dialog"
+      aria-modal="true"
       aria-label="Parlor Back-Wall Whiteboard"
+      onPointerDown={(e) => {
+        backdropDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (backdropDownRef.current && e.target === e.currentTarget) {
+          backdropDownRef.current = false;
+          onClose();
+        }
       }}
     >
       <div className="mj-wb-card">
@@ -231,6 +266,8 @@ export function WhiteboardOverlay({
           onPointerMove={handlePointerMove}
           onPointerUp={finishStroke}
           onPointerCancel={finishStroke}
+          onLostPointerCapture={finishStroke}
+          onContextMenu={(e) => e.preventDefault()}
         />
 
         <div className="mj-wb-tools">
@@ -307,4 +344,6 @@ export function WhiteboardOverlay({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }

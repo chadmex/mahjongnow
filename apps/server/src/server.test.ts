@@ -894,5 +894,47 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
     const afterPelting = built.rooms.getRoomState(soloRoom.roomCode, soloSession)!;
     const botMsgs = afterPelting.chatMessages.filter((m) => m.seat === 1);
     expect(botMsgs.length).toBeLessThanOrEqual(1);
+
+    // 5. HTTP fallbacks for whiteboard stroke & clear work even with zero open WS!
+    const httpStrokeRes = await app.inject({
+      method: 'POST',
+      url: `/api/rooms/${soloRoom.roomCode}/whiteboard/stroke`,
+      headers: { 'x-mahjongnow-session': soloToken },
+      payload: {
+        stroke: {
+          id: 'http-stroke-1',
+          color: '#2563eb',
+          width: 8,
+          points: [
+            [0.2, 0.3],
+            [0.7, 0.8],
+          ],
+        },
+      },
+    });
+    expect(httpStrokeRes.statusCode).toBe(200);
+    const afterHttpStroke = built.rooms.getRoomState(soloRoom.roomCode, soloSession)!;
+    expect(afterHttpStroke.whiteboardStrokes?.some((s) => s.id === 'http-stroke-1')).toBe(true);
+
+    const httpClearRes = await app.inject({
+      method: 'POST',
+      url: `/api/rooms/${soloRoom.roomCode}/whiteboard/clear`,
+      headers: { 'x-mahjongnow-session': soloToken },
+    });
+    expect(httpClearRes.statusCode).toBe(200);
+    expect(built.rooms.getRoomState(soloRoom.roomCode, soloSession)!.whiteboardStrokes).toEqual([]);
+
+    // 6. YouTube music URL validation accepts real video links & rejects broken non-video YouTube URLs
+    const goodYt = built.rooms.setRoomMusic(soloRoom.roomCode, soloSession, {
+      url: 'https://www.youtube.com/watch?v=bu7nU9Mhpyo',
+      title: '周杰倫 Jay Chou — 告白氣球',
+    });
+    expect(goodYt.ok).toBe(true);
+    expect(goodYt.state?.music.source).toBe('youtube');
+
+    const badYt = built.rooms.setRoomMusic(soloRoom.roomCode, soloSession, {
+      url: 'https://www.youtube.com/feed/subscriptions',
+    });
+    expect(badYt.ok).toBe(false);
   });
 });

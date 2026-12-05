@@ -1675,10 +1675,7 @@ export function createVrChaosSystem(): VrChaosSystem {
       rig.lookY = presence?.lookY ?? 0;
 
       if (rig.heldPropKind !== nextProp) {
-        while (rig.heldPropGroup.children.length > 0) {
-          const child = rig.heldPropGroup.children[0]!;
-          rig.heldPropGroup.remove(child);
-        }
+        disposeGroupChildren(rig.heldPropGroup);
         rig.heldPropKind = nextProp;
         if (nextProp === 'marker') {
           rig.heldPropGroup.add(makeMarkerProp());

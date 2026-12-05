@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RoomMusicState } from '@mahjongnow/engine';
 import type { ConnectionState, IncomingMusicSignal, RoomMediaHandlers } from './useRoomSocket';
 import { getIceServers, getIceServersSync } from './iceServers';
@@ -504,15 +504,28 @@ export function useTabMusicStream({
 
   const clearStreamError = useCallback(() => setStreamError(null), []);
 
-  return {
-    isDj,
-    isListening,
-    streamError,
-    needsAudioUnlock,
-    startTabShare,
-    stopTabShare,
-    setListenerVolume,
-    unlockListenerAudio,
-    clearStreamError,
-  };
+  return useMemo(
+    () => ({
+      isDj,
+      isListening,
+      streamError,
+      needsAudioUnlock,
+      startTabShare,
+      stopTabShare,
+      setListenerVolume,
+      unlockListenerAudio,
+      clearStreamError,
+    }),
+    [
+      isDj,
+      isListening,
+      streamError,
+      needsAudioUnlock,
+      startTabShare,
+      stopTabShare,
+      setListenerVolume,
+      unlockListenerAudio,
+      clearStreamError,
+    ],
+  );
 }

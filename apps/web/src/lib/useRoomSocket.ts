@@ -14,9 +14,11 @@ import type {
 import {
   ApiError,
   buildWsUrl,
+  clearWhiteboardHttp,
   fetchRoom,
   sendRoomChatHttp,
   sendRoomReactionHttp,
+  sendWhiteboardStrokeHttp,
   submitRoomActionHttp,
 } from './api';
 
@@ -130,12 +132,50 @@ export function useRoomConnection(roomCode: string | null) {
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const versionRef = useRef<number | undefined>(undefined);
   const mediaHandlersRef = useRef<RoomMediaHandlers>({});
+  /** Optimistic local whiteboard strokes kept alive across bot-turn room_state snapshots & WS hiccups! */
+  const pendingWbStrokesRef = useRef<WhiteboardStroke[]>([]);
+  const pendingWbClearRef = useRef<boolean>(false);
+  const viewerMetaRef = useRef<{ guestId: string; name: string }>({
+    guestId: 'local',
+    name: 'You',
+  });
 
   useEffect(() => {
     versionRef.current = roomState?.hand?.version;
-  }, [roomState?.hand?.version]);
+    if (roomState) {
+      viewerMetaRef.current = {
+        guestId: roomState.viewerGuestId,
+        name: roomState.viewerName,
+      };
+    }
+  }, [roomState]);
+
+  const mergeIncomingRoomState = useCallback((fresh: ClientRoomState): ClientRoomState => {
+    const serverStrokes = Array.isArray(fresh.whiteboardStrokes) ? fresh.whiteboardStrokes : [];
+    if (pendingWbClearRef.current) {
+      if (serverStrokes.length === 0) {
+        pendingWbClearRef.current = false;
+      } else {
+        return { ...fresh, whiteboardStrokes: [...pendingWbStrokesRef.current] };
+      }
+    }
+    if (pendingWbStrokesRef.current.length === 0) {
+      return fresh;
+    }
+    const serverIds = new Set(serverStrokes.map((s) => s.id));
+    pendingWbStrokesRef.current = pendingWbStrokesRef.current.filter((s) => !serverIds.has(s.id));
+    if (pendingWbStrokesRef.current.length === 0) {
+      return fresh;
+    }
+    return {
+      ...fresh,
+      whiteboardStrokes: [...serverStrokes, ...pendingWbStrokesRef.current].slice(-350),
+    };
+  }, []);
 
   useEffect(() => {
+    pendingWbStrokesRef.current = [];
+    pendingWbClearRef.current = false;
     if (!roomCode) {
       setRoomState(null);
       setLoadError(null);
@@ -266,10 +306,10 @@ export function useRoomConnection(roomCode: string | null) {
           }
 
           if (msg.type === 'room_state' && msg.state) {
-            setRoomState(msg.state);
+            setRoomState(mergeIncomingRoomState(msg.state));
             setLoadError(null);
           } else if (msg.type === 'action_error') {
-            if (msg.state) setRoomState(msg.state);
+            if (msg.state) setRoomState(mergeIncomingRoomState(msg.state));
             if (msg.error) setActionError(msg.error);
           } else if (msg.type === 'music_error' && msg.error) {
             setMusicError(msg.error);
@@ -327,10 +367,14 @@ export function useRoomConnection(roomCode: string | null) {
               tileKind: msg.tileKind ?? null,
               stingerId: msg.stingerId ?? null,
               comboCount: typeof msg.comboCount === 'number' ? msg.comboCount : undefined,
-              timestamp: msg.timestamp ?? Date.now(),
+              // Stamp local receipt time so client/server clock skew never drops remote chaos events!
+              timestamp: Date.now(),
             });
           } else if (msg.type === 'whiteboard_stroke' && msg.stroke) {
             const incomingStroke = msg.stroke as WhiteboardStroke;
+            pendingWbStrokesRef.current = pendingWbStrokesRef.current.filter(
+              (s) => s.id !== incomingStroke.id,
+            );
             setRoomState((prev) => {
               if (!prev) return prev;
               const existing = prev.whiteboardStrokes ?? [];
@@ -342,12 +386,18 @@ export function useRoomConnection(roomCode: string | null) {
             });
             mediaHandlersRef.current.onWhiteboardStroke?.(incomingStroke);
           } else if (msg.type === 'whiteboard_clear') {
+            pendingWbStrokesRef.current = [];
+            pendingWbClearRef.current = false;
             setRoomState((prev) => (prev ? { ...prev, whiteboardStrokes: [] } : prev));
             mediaHandlersRef.current.onWhiteboardClear?.(
               typeof msg.byName === 'string' ? msg.byName : 'Someone',
             );
           } else if (msg.type === 'seat_presence' && msg.presence) {
-            mediaHandlersRef.current.onSeatPresence?.(msg.presence as SeatPresence);
+            // Stamp local receipt time so client/server clock skew never expires live peer presence early!
+            mediaHandlersRef.current.onSeatPresence?.({
+              ...(msg.presence as SeatPresence),
+              updatedAt: Date.now(),
+            });
           } else if (msg.type === 'error' && msg.reason === 'not_found') {
             setLoadError({ message: msg.error ?? 'Table not found.', reason: 'not_found' });
             setConnectionState('error');
@@ -383,7 +433,7 @@ export function useRoomConnection(roomCode: string | null) {
           void fetchRoom(roomCode)
             .then((fresh) => {
               if (!cancelled && closeSeq === connectSeq) {
-                setRoomState(fresh);
+                setRoomState(mergeIncomingRoomState(fresh));
                 connectSocket();
               }
             })
@@ -414,7 +464,7 @@ export function useRoomConnection(roomCode: string | null) {
     void fetchRoom(roomCode)
       .then((initial) => {
         if (cancelled) return;
-        setRoomState(initial);
+        setRoomState(mergeIncomingRoomState(initial));
         connectSocket();
       })
       .catch((err: unknown) => {
@@ -438,7 +488,7 @@ export function useRoomConnection(roomCode: string | null) {
         void fetchRoom(roomCode)
           .then((fresh) => {
             if (!cancelled && wakeSeq === connectSeq) {
-              setRoomState(fresh);
+              setRoomState(mergeIncomingRoomState(fresh));
               connectSocket();
             }
           })
@@ -508,11 +558,11 @@ export function useRoomConnection(roomCode: string | null) {
 
       try {
         const updated = await submitRoomActionHttp(roomCode, action, actionId, expectedVersion);
-        setRoomState(updated);
+        setRoomState(mergeIncomingRoomState(updated));
       } catch (err: unknown) {
         if (err instanceof ApiError) {
           setActionError(err.message);
-          if (err.state) setRoomState(err.state);
+          if (err.state) setRoomState(mergeIncomingRoomState(err.state));
         } else {
           setActionError('Failed to send move. Please retry.');
         }
@@ -586,7 +636,7 @@ export function useRoomConnection(roomCode: string | null) {
       try {
         const updated = await sendRoomChatHttp(roomCode, clean);
         if (updated && typeof updated === 'object' && 'roomCode' in updated) {
-          setRoomState(updated);
+          setRoomState(mergeIncomingRoomState(updated));
         }
         return true;
       } catch {
@@ -673,15 +723,46 @@ export function useRoomConnection(roomCode: string | null) {
   );
 
   const sendWhiteboardStroke = useCallback(
-    (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) =>
-      sendRaw({ type: 'whiteboard_stroke', stroke }),
-    [sendRaw],
+    (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) => {
+      const fullStroke: WhiteboardStroke = {
+        ...stroke,
+        guestId: viewerMetaRef.current.guestId,
+        name: viewerMetaRef.current.name,
+      };
+      // 1. Optimistically apply IMMEDIATELY so strokes/stamps NEVER vanish on pointerup or bot turns!
+      pendingWbStrokesRef.current = [
+        ...pendingWbStrokesRef.current.filter((s) => s.id !== fullStroke.id).slice(-349),
+        fullStroke,
+      ];
+      setRoomState((prev) => {
+        if (!prev) return prev;
+        const existing = prev.whiteboardStrokes ?? [];
+        if (existing.some((s) => s.id === fullStroke.id)) return prev;
+        return {
+          ...prev,
+          whiteboardStrokes: [...existing.slice(-349), fullStroke],
+        };
+      });
+      // 2. Sync over WS, falling back to HTTP if WS is momentarily reconnecting!
+      const sent = sendRaw({ type: 'whiteboard_stroke', stroke });
+      if (!sent && roomCode) {
+        void sendWhiteboardStrokeHttp(roomCode, stroke).catch(() => {});
+      }
+      return true;
+    },
+    [sendRaw, roomCode],
   );
 
-  const sendWhiteboardClear = useCallback(
-    () => sendRaw({ type: 'whiteboard_clear' }),
-    [sendRaw],
-  );
+  const sendWhiteboardClear = useCallback(() => {
+    pendingWbStrokesRef.current = [];
+    pendingWbClearRef.current = true;
+    setRoomState((prev) => (prev ? { ...prev, whiteboardStrokes: [] } : prev));
+    const sent = sendRaw({ type: 'whiteboard_clear' });
+    if (!sent && roomCode) {
+      void clearWhiteboardHttp(roomCode).catch(() => {});
+    }
+    return true;
+  }, [sendRaw, roomCode]);
 
   const sendPresence = useCallback(
     (payload: {

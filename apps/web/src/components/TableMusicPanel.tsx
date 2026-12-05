@@ -16,11 +16,73 @@ import {
 import type { AmbientPresetId, RoomMusicState } from '@mahjongnow/engine';
 import { AMBIENT_STATIONS, ambientRadio } from '../lib/ambientRadio';
 
-const FEATURED_SOUNDCLOUD_TRACKS = [
+interface CuratedMandopopTrack {
+  url: string;
+  source: 'soundcloud' | 'youtube';
+  title: string;
+  subtitle: string;
+}
+
+const MANDOPOP_PLAYLIST: CuratedMandopopTrack[] = [
   {
     url: 'https://soundcloud.com/user-659932746/lbi-jumping-machine-tiao-lou?in=mhh-476601951/sets/top-chinese-songs-2026-best',
+    source: 'soundcloud',
     title: 'LBI — 跳樓機 Jumping Machine',
-    subtitle: 'Top Chinese Songs 2026 · Default Table Playlist',
+    subtitle: 'Viral Mandopop · Default Table Track',
+  },
+  {
+    url: 'https://soundcloud.com/abraxa10/silence-wang-by2-a-little-bit-sweet',
+    source: 'soundcloud',
+    title: '汪蘇瀧 & By2 — 有點甜',
+    subtitle: 'A Little Bit Sweet · Mandopop Classic',
+  },
+  {
+    url: 'https://www.youtube.com/watch?v=bu7nU9Mhpyo',
+    source: 'youtube',
+    title: '周杰倫 Jay Chou — 告白氣球',
+    subtitle: 'Love Confession · Official MV',
+  },
+  {
+    url: 'https://www.youtube.com/watch?v=DYptgVvkVLQ',
+    source: 'youtube',
+    title: '周杰倫 Jay Chou — 晴天',
+    subtitle: 'Sunny Day · Iconic Mandopop',
+  },
+  {
+    url: 'https://www.youtube.com/watch?v=sHD_z90ZKV0',
+    source: 'youtube',
+    title: '周杰倫 Jay Chou — 稻香',
+    subtitle: 'Rice Field · Chill Table Classic',
+  },
+  {
+    url: 'https://www.youtube.com/watch?v=wSBXfzgqHtE',
+    source: 'youtube',
+    title: '周興哲 Eric Chou — 你，好不好？',
+    subtitle: 'How Have You Been? · Mandopop Ballad',
+  },
+  {
+    url: 'https://www.youtube.com/watch?v=LWV-f6dMN3Q',
+    source: 'youtube',
+    title: '林俊傑 JJ Lin — 修煉愛情',
+    subtitle: 'Practice Love · Official MV',
+  },
+  {
+    url: 'https://www.youtube.com/watch?v=mGeiABBB5f8',
+    source: 'youtube',
+    title: 'G.E.M. 鄧紫棋 — 泡沫',
+    subtitle: 'Bubble · Official MV',
+  },
+  {
+    url: 'https://www.youtube.com/watch?v=JM9rx_hN1Ko',
+    source: 'youtube',
+    title: '陳奕迅 Eason Chan — 十年',
+    subtitle: 'Ten Years · Legendary KTV Hit',
+  },
+  {
+    url: 'https://www.youtube.com/watch?v=GtDRcXtDg-4',
+    source: 'youtube',
+    title: '五月天 Mayday — 突然好想你',
+    subtitle: 'Suddenly Missing You · Band Classic',
   },
 ];
 
@@ -90,14 +152,42 @@ export function TableMusicPanel({
   tabDj,
 }: TableMusicPanelProps) {
   const [open, setOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<'playlist' | 'dj'>('playlist');
   const [urlInput, setUrlInput] = useState('');
   const [localVolume, setLocalVolume] = useState(0.55);
   const [localMuted, setLocalMuted] = useState(false);
 
+  const anchorRef = useRef<HTMLDivElement | null>(null);
   const scIframeRef = useRef<HTMLIFrameElement | null>(null);
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
   const localVolRef = useRef({ vol: localVolume, muted: localMuted });
   localVolRef.current = { vol: localVolume, muted: localMuted };
+  const musicRef = useRef(music);
+  musicRef.current = music;
+
+  // Outside-click & Escape dismiss when Music Popover is open
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (anchorRef.current && target && !anchorRef.current.contains(target)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open]);
 
   const soundCloudEmbedSrc = useMemo(() => {
     if (music.source !== 'soundcloud' || !music.url) return null;
@@ -173,6 +263,35 @@ export function TableMusicPanel({
     return () => {
       ambientRadio.stop();
     };
+  }, []);
+
+  // Listen for SoundCloud 'ready' & YouTube 'onReady' widget handshakes so volume applies BEFORE play (zero 100% blast!)
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (typeof ev.data !== 'string' || ev.data.length > 4000) return;
+      let parsed: { method?: string; event?: string } | null = null;
+      try {
+        parsed = JSON.parse(ev.data) as { method?: string; event?: string };
+      } catch {
+        return;
+      }
+      if (!parsed) return;
+      const cur = musicRef.current;
+      const { vol, muted } = localVolRef.current;
+      if (parsed.method === 'ready' && cur.source === 'soundcloud') {
+        sendScCommand('setVolume', muted ? 0 : Math.round(vol * 100));
+        const targetMs = Math.round(getLivePositionSec(cur) * 1000);
+        if (targetMs > 1500) sendScCommand('seekTo', targetMs);
+        sendScCommand(cur.isPlaying ? 'play' : 'pause');
+      } else if (parsed.event === 'onReady' && cur.source === 'youtube') {
+        sendYtCommand('setVolume', [muted ? 0 : Math.round(vol * 100)]);
+        const targetSec = getLivePositionSec(cur);
+        if (targetSec > 2) sendYtCommand('seekTo', [targetSec, true]);
+        sendYtCommand(cur.isPlaying ? 'playVideo' : 'pauseVideo');
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
   }, []);
 
   // Sync SoundCloud Widget play / pause / seek (decoupled from volume slider to prevent stutter!)
@@ -262,7 +381,7 @@ export function TableMusicPanel({
               : 'Parlor Radio';
 
   return (
-    <div className="mj-media-anchor">
+    <div ref={anchorRef} className="mj-media-anchor">
       <button
         type="button"
         className={`mj-media-pill ${hasTrack && music.isPlaying ? 'is-live' : ''} ${tabDj.needsAudioUnlock ? 'is-warn' : ''} ${open ? 'is-open' : ''}`}
@@ -309,13 +428,36 @@ export function TableMusicPanel({
       {/* Keep embeds alive in DOM with 1px keep-alive (NO visibility:hidden so Chrome never pauses audio!) */}
       <div
         className={`mj-media-popover mj-music-popover ${open ? 'is-visible' : 'is-hidden-keep-audio'}`}
-        role="dialog"
+        role={open ? 'dialog' : undefined}
         aria-label="Shared Table Music"
+        aria-hidden={!open}
+        // @ts-expect-error HTML inert attribute keeps hidden keep-alive popover out of Tab order & hotkey focus
+        inert={!open ? '' : undefined}
       >
         <div className="mj-popover-head">
           <div className="mj-popover-title">
             <Music size={15} />
-            <span>Shared Table Music</span>
+            <span>Table Music</span>
+          </div>
+          <div className="mj-music-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'playlist'}
+              className={`mj-music-tab ${activeTab === 'playlist' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('playlist')}
+            >
+              Mandopop & Radio
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'dj'}
+              className={`mj-music-tab ${activeTab === 'dj' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('dj')}
+            >
+              Live DJ
+            </button>
           </div>
           <button
             type="button"
@@ -327,274 +469,291 @@ export function TableMusicPanel({
           </button>
         </div>
 
-        {/* #1 BEST OPTION: Stream ANY Spotify / YouTube / Apple Music browser tab live over WebRTC */}
-        <div className="mj-dj-card">
-          <div className="mj-dj-card__text">
-            <strong>Live DJ — Stream Your Spotify / YouTube Tab</strong>
-            <span>
-              Zero embed blocks. Friends hear your exact music in real-time stereo without needing Spotify Premium.
-            </span>
+        <div className="mj-music-scroll">
+          {/* Listener unlock button if browser blocked WebRTC autoplay */}
+          {music.source === 'tab_stream' && !tabDj.isDj && tabDj.needsAudioUnlock && (
+            <button
+              type="button"
+              className="mj-btn mj-btn--gold mj-btn--sm"
+              onClick={tabDj.unlockListenerAudio}
+            >
+              <Volume2 size={14} />
+              <span>Tap to Hear {music.updatedBy}’s Music Stream</span>
+            </button>
+          )}
+
+          {/* Now Playing Bar */}
+          {hasTrack && (
+            <div className="mj-now-playing">
+              <div className="mj-now-playing__info">
+                <span className="mj-now-playing__source">
+                  {sourceLabel}
+                  {music.updatedBy ? ` · by ${music.updatedBy}` : ''}
+                </span>
+                <strong className="mj-now-playing__title">{music.title}</strong>
+              </div>
+
+              <div className="mj-now-playing__controls">
+                {music.source !== 'tab_stream' && music.source !== 'spotify_jam' && (
+                  <>
+                    <button
+                      type="button"
+                      className="mj-icon-btn"
+                      onClick={() => onControlMusic(music.isPlaying ? 'pause' : 'play')}
+                      aria-label={music.isPlaying ? 'Pause for table' : 'Play for table'}
+                      title={music.isPlaying ? 'Pause for everyone' : 'Play for everyone'}
+                    >
+                      {music.isPlaying ? <Pause size={14} /> : <Play size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="mj-icon-btn"
+                      onClick={handleManualSync}
+                      aria-label="Sync audio to table"
+                      title="Re-sync audio"
+                    >
+                      <RefreshCw size={14} />
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="mj-icon-btn"
+                  onClick={() => {
+                    if (tabDj.isDj) tabDj.stopTabShare();
+                    else onControlMusic('stop');
+                  }}
+                  aria-label="Stop music for table"
+                  title="Stop for everyone"
+                >
+                  <Square size={13} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Keep Active Embeds Mounted Across Both Tabs so Switching to Live DJ Tab Never Cuts Audio! */}
+          <div className={activeTab === 'playlist' ? '' : 'mj-embed-keepalive'}>
+            {/* Spotify Jam 1-Click Shared Room Card */}
+            {music.source === 'spotify_jam' && music.url && (
+              <a
+                href={music.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mj-spotify-jam-card"
+              >
+                <div>
+                  <strong>Join {music.updatedBy}’s Spotify Jam</strong>
+                  <span>Opens directly in Spotify so everyone listens together</span>
+                </div>
+                <ExternalLink size={15} />
+              </a>
+            )}
+
+            {/* Official Spotify Dark Compact Embed */}
+            {spotifyEmbedSrc && (
+              <div className="mj-embed-box">
+                <iframe
+                  title="Spotify Table Player"
+                  width="100%"
+                  height="152"
+                  allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                  src={spotifyEmbedSrc}
+                  frameBorder="0"
+                />
+              </div>
+            )}
+
+            {/* Official SoundCloud Widget */}
+            {soundCloudEmbedSrc && (
+              <div className="mj-embed-box">
+                <iframe
+                  ref={scIframeRef}
+                  title="SoundCloud Table Player"
+                  width="100%"
+                  height="104"
+                  allow="autoplay"
+                  src={soundCloudEmbedSrc}
+                  frameBorder="0"
+                />
+              </div>
+            )}
+
+            {/* YouTube Embed (with JS API listening handshake on load!) */}
+            {youtubeEmbedSrc && (
+              <div className="mj-embed-box">
+                <iframe
+                  ref={ytIframeRef}
+                  title="YouTube Table Player"
+                  width="100%"
+                  height="126"
+                  allow="autoplay; encrypted-media"
+                  src={youtubeEmbedSrc}
+                  frameBorder="0"
+                  onLoad={() => {
+                    const win = ytIframeRef.current?.contentWindow;
+                    if (win) {
+                      win.postMessage(JSON.stringify({ event: 'listening', id: 1 }), '*');
+                    }
+                  }}
+                />
+              </div>
+            )}
           </div>
-          {tabDj.isDj ? (
-            <button
-              type="button"
-              className="mj-btn mj-btn--danger mj-btn--sm"
-              onClick={tabDj.stopTabShare}
-            >
-              <Square size={12} />
-              <span>Stop DJ Stream</span>
-            </button>
+
+          {combinedError && (
+            <div className="mj-popover-error" role="alert">
+              <span>{combinedError}</span>
+              <button
+                type="button"
+                className="mj-toast-close"
+                onClick={() => {
+                  onClearMusicError();
+                  tabDj.clearStreamError();
+                }}
+                aria-label="Dismiss error"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
+
+          {activeTab === 'dj' ? (
+            <div className="mj-dj-card">
+              <div className="mj-dj-card__text">
+                <strong>Live DJ — Stream Your Spotify / YouTube Tab</strong>
+                <span>
+                  Zero embed blocks. Friends hear your exact music in real-time stereo without needing Spotify Premium.
+                </span>
+              </div>
+              {tabDj.isDj ? (
+                <button
+                  type="button"
+                  className="mj-btn mj-btn--danger mj-btn--sm"
+                  onClick={tabDj.stopTabShare}
+                >
+                  <Square size={12} />
+                  <span>Stop DJ Stream</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="mj-btn mj-btn--primary mj-btn--sm"
+                  onClick={() => void tabDj.startTabShare()}
+                >
+                  <Cast size={13} />
+                  <span>Stream Tab Audio</span>
+                </button>
+              )}
+            </div>
           ) : (
-            <button
-              type="button"
-              className="mj-btn mj-btn--primary mj-btn--sm"
-              onClick={() => void tabDj.startTabShare()}
-            >
-              <Cast size={13} />
-              <span>Stream Tab Audio</span>
-            </button>
+            <>
+              {/* Curated Mandopop Chinese Hits Playlist (10 Verified Embeddable Classics!) */}
+              <div className="mj-radio-section">
+                <div className="mj-radio-label">
+                  <Music size={12} />
+                  <span>Mandopop Hits Playlist ({MANDOPOP_PLAYLIST.length})</span>
+                </div>
+                <div className="mj-radio-list mj-playlist-scroll">
+                  {MANDOPOP_PLAYLIST.map((tr) => {
+                    const sameTrack = music.source === tr.source && music.url === tr.url;
+                    const active = sameTrack && music.isPlaying;
+                    return (
+                      <button
+                        key={tr.url}
+                        type="button"
+                        className={`mj-radio-btn ${active ? 'is-active' : ''}`}
+                        onClick={() => {
+                          if (active) {
+                            onControlMusic('pause');
+                          } else if (sameTrack) {
+                            onControlMusic('play');
+                          } else {
+                            onSetMusic({ url: tr.url, title: tr.title });
+                          }
+                        }}
+                      >
+                        <div>
+                          <strong>{tr.title}</strong>
+                          <span>{tr.subtitle}</span>
+                        </div>
+                        {active ? (
+                          <span className="mj-eq-bars" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                        ) : (
+                          <Play size={13} />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Paste Spotify / Spotify Jam / SoundCloud / YouTube URL */}
+              <form className="mj-music-form" onSubmit={handleSubmitUrl}>
+                <div className="mj-music-input-wrap">
+                  <Link2 size={14} className="mj-music-input-icon" />
+                  <input
+                    type="url"
+                    className="mj-input mj-input--sm mj-music-input"
+                    placeholder="Paste YouTube, SoundCloud, or Spotify link…"
+                    value={urlInput}
+                    onChange={(e) => {
+                      setUrlInput(e.target.value);
+                      if (musicError) onClearMusicError();
+                      if (tabDj.streamError) tabDj.clearStreamError();
+                    }}
+                    aria-label="Spotify, SoundCloud, or YouTube URL"
+                  />
+                </div>
+                <button type="submit" className="mj-btn mj-btn--secondary mj-btn--sm">
+                  Share
+                </button>
+              </form>
+
+              {/* Built-in Instant Parlor Radio Stations */}
+              <div className="mj-radio-section">
+                <div className="mj-radio-label">
+                  <Radio size={12} />
+                  <span>Instant Parlor Radio (Built-in)</span>
+                </div>
+                <div className="mj-radio-list">
+                  {AMBIENT_STATIONS.map((st) => {
+                    const active = music.source === 'ambient' && music.presetId === st.id && music.isPlaying;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        className={`mj-radio-btn ${active ? 'is-active' : ''}`}
+                        onClick={() => {
+                          if (active) {
+                            onControlMusic('pause');
+                          } else if (music.source === 'ambient' && music.presetId === st.id) {
+                            onControlMusic('play');
+                          } else {
+                            onSetMusic({ presetId: st.id, title: st.title });
+                          }
+                        }}
+                      >
+                        <div>
+                          <strong>{st.title}</strong>
+                          <span>{st.subtitle}</span>
+                        </div>
+                        {active ? <Pause size={13} /> : <Play size={13} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
           )}
         </div>
 
-        {/* Listener unlock button if browser blocked WebRTC autoplay */}
-        {music.source === 'tab_stream' && !tabDj.isDj && tabDj.needsAudioUnlock && (
-          <button
-            type="button"
-            className="mj-btn mj-btn--gold mj-btn--sm"
-            onClick={tabDj.unlockListenerAudio}
-          >
-            <Volume2 size={14} />
-            <span>Tap to Hear {music.updatedBy}’s Music Stream</span>
-          </button>
-        )}
-
-        {/* Now Playing Bar */}
-        {hasTrack && (
-          <div className="mj-now-playing">
-            <div className="mj-now-playing__info">
-              <span className="mj-now-playing__source">
-                {sourceLabel}
-                {music.updatedBy ? ` · by ${music.updatedBy}` : ''}
-              </span>
-              <strong className="mj-now-playing__title">{music.title}</strong>
-            </div>
-
-            <div className="mj-now-playing__controls">
-              {music.source !== 'tab_stream' && music.source !== 'spotify_jam' && (
-                <>
-                  <button
-                    type="button"
-                    className="mj-icon-btn"
-                    onClick={() => onControlMusic(music.isPlaying ? 'pause' : 'play')}
-                    aria-label={music.isPlaying ? 'Pause for table' : 'Play for table'}
-                    title={music.isPlaying ? 'Pause for everyone' : 'Play for everyone'}
-                  >
-                    {music.isPlaying ? <Pause size={14} /> : <Play size={14} />}
-                  </button>
-                  <button
-                    type="button"
-                    className="mj-icon-btn"
-                    onClick={handleManualSync}
-                    aria-label="Sync audio to table"
-                    title="Re-sync audio"
-                  >
-                    <RefreshCw size={14} />
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                className="mj-icon-btn"
-                onClick={() => {
-                  if (tabDj.isDj) tabDj.stopTabShare();
-                  else onControlMusic('stop');
-                }}
-                aria-label="Stop music for table"
-                title="Stop for everyone"
-              >
-                <Square size={13} />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Spotify Jam 1-Click Shared Room Card */}
-        {music.source === 'spotify_jam' && music.url && (
-          <a
-            href={music.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="mj-spotify-jam-card"
-          >
-            <div>
-              <strong>Join {music.updatedBy}’s Spotify Jam</strong>
-              <span>Opens directly in Spotify so everyone listens together</span>
-            </div>
-            <ExternalLink size={15} />
-          </a>
-        )}
-
-        {/* Official Spotify Dark Compact Embed */}
-        {spotifyEmbedSrc && (
-          <div className="mj-embed-box">
-            <iframe
-              title="Spotify Table Player"
-              width="100%"
-              height="152"
-              allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-              src={spotifyEmbedSrc}
-              frameBorder="0"
-            />
-          </div>
-        )}
-
-        {/* Official SoundCloud Widget */}
-        {soundCloudEmbedSrc && (
-          <div className="mj-embed-box">
-            <iframe
-              ref={scIframeRef}
-              title="SoundCloud Table Player"
-              width="100%"
-              height="112"
-              allow="autoplay"
-              src={soundCloudEmbedSrc}
-              frameBorder="0"
-            />
-          </div>
-        )}
-
-        {/* YouTube Embed (with helpful note if label blocks embedding) */}
-        {youtubeEmbedSrc && (
-          <>
-            <div className="mj-embed-box">
-              <iframe
-                ref={ytIframeRef}
-                title="YouTube Table Player"
-                width="100%"
-                height="135"
-                allow="autoplay; encrypted-media"
-                src={youtubeEmbedSrc}
-                frameBorder="0"
-              />
-            </div>
-            <p className="mj-embed-note">
-              Some music labels block YouTube embeds — if YouTube says “Watch on YouTube”, use{' '}
-              <strong>Stream Tab Audio</strong> above to broadcast it cleanly to everyone.
-            </p>
-          </>
-        )}
-
-        {/* Paste Spotify / Spotify Jam / SoundCloud / YouTube URL */}
-        <form className="mj-music-form" onSubmit={handleSubmitUrl}>
-          <div className="mj-music-input-wrap">
-            <Link2 size={14} className="mj-music-input-icon" />
-            <input
-              type="url"
-              className="mj-input mj-input--sm mj-music-input"
-              placeholder="Paste Spotify, Jam, SoundCloud, or YouTube link…"
-              value={urlInput}
-              onChange={(e) => {
-                setUrlInput(e.target.value);
-                if (musicError) onClearMusicError();
-                if (tabDj.streamError) tabDj.clearStreamError();
-              }}
-              aria-label="Spotify, SoundCloud, or YouTube URL"
-            />
-          </div>
-          <button type="submit" className="mj-btn mj-btn--secondary mj-btn--sm">
-            Share
-          </button>
-        </form>
-
-        {combinedError && (
-          <div className="mj-popover-error" role="alert">
-            <span>{combinedError}</span>
-            <button
-              type="button"
-              className="mj-toast-close"
-              onClick={() => {
-                onClearMusicError();
-                tabDj.clearStreamError();
-              }}
-              aria-label="Dismiss error"
-            >
-              <X size={12} />
-            </button>
-          </div>
-        )}
-
-        {/* Default SoundCloud Playlist Picks */}
-        <div className="mj-radio-section">
-          <div className="mj-radio-label">
-            <Music size={12} />
-            <span>Default SoundCloud Playlist</span>
-          </div>
-          <div className="mj-radio-list">
-            {FEATURED_SOUNDCLOUD_TRACKS.map((tr) => {
-              const active = music.source === 'soundcloud' && music.url === tr.url && music.isPlaying;
-              return (
-                <button
-                  key={tr.url}
-                  type="button"
-                  className={`mj-radio-btn ${active ? 'is-active' : ''}`}
-                  onClick={() => {
-                    if (active) {
-                      onControlMusic('pause');
-                    } else if (music.source === 'soundcloud' && music.url === tr.url) {
-                      onControlMusic('play');
-                    } else {
-                      onSetMusic({ url: tr.url, title: tr.title });
-                    }
-                  }}
-                >
-                  <div>
-                    <strong>{tr.title}</strong>
-                    <span>{tr.subtitle}</span>
-                  </div>
-                  {active ? <Pause size={13} /> : <Play size={13} />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Built-in Instant Parlor Radio Stations */}
-        <div className="mj-radio-section">
-          <div className="mj-radio-label">
-            <Radio size={12} />
-            <span>Instant Parlor Radio (Built-in)</span>
-          </div>
-          <div className="mj-radio-list">
-            {AMBIENT_STATIONS.map((st) => {
-              const active = music.source === 'ambient' && music.presetId === st.id && music.isPlaying;
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  className={`mj-radio-btn ${active ? 'is-active' : ''}`}
-                  onClick={() => {
-                    if (active) {
-                      onControlMusic('pause');
-                    } else if (music.source === 'ambient' && music.presetId === st.id) {
-                      onControlMusic('play');
-                    } else {
-                      onSetMusic({ presetId: st.id, title: st.title });
-                    }
-                  }}
-                >
-                  <div>
-                    <strong>{st.title}</strong>
-                    <span>{st.subtitle}</span>
-                  </div>
-                  {active ? <Pause size={13} /> : <Play size={13} />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Personal Local Volume */}
-        <div className="mj-local-vol-row">
+        {/* Sticky Personal Local Volume Footer (Always Visible Even When Scrolling 10 Songs!) */}
+        <div className="mj-local-vol-row mj-local-vol-row--sticky">
           <button
             type="button"
             className="mj-icon-btn mj-icon-btn--xs"

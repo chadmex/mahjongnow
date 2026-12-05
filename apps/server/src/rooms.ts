@@ -227,9 +227,11 @@ function parseMusicUrl(rawUrl: string): { source: MusicSource; url: string; fall
   }
 
   if (YOUTUBE_HOSTS.has(host)) {
+    const validYt = parseWatchYouTubeUrl(trimmed);
+    if (!validYt) return null;
     return {
       source: 'youtube',
-      url: parsed.toString(),
+      url: validYt.url,
       fallbackTitle: 'YouTube Audio',
     };
   }
@@ -279,6 +281,8 @@ interface RoomRecord {
   appliedActionIds: Set<string>;
   /** Connected websockets keyed by socket, storing viewer guestId */
   sockets: Map<WebSocket, string>;
+  /** Guests who have loaded or connected to this room (keeps HTTP chat/react/whiteboard fallback working across brief WS drops) */
+  knownSpectators: Set<string>;
   /** Active timers for bot pacing, claim expiration, and host disconnect grace periods */
   botTimer: ReturnType<typeof setTimeout> | null;
   claimTimer: ReturnType<typeof setTimeout> | null;
@@ -519,6 +523,7 @@ export class RoomManager {
       lastBotBanterText: {},
       appliedActionIds: new Set<string>(),
       sockets: new Map(),
+      knownSpectators: new Set<string>([host.guestId]),
       botTimer: null,
       claimTimer: null,
       raidTimer: null,
@@ -571,6 +576,7 @@ export class RoomManager {
   getRoomState(code: string, viewer: GuestSession): ClientRoomState | null {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return null;
+    room.knownSpectators.add(viewer.guestId);
     this.syncGuestNameInRoom(room, viewer);
     return this.projectRoomForGuest(room, viewer);
   }
@@ -593,14 +599,16 @@ export class RoomManager {
           slot.name = guest.name;
           changed = true;
         }
-        if (
-          guest.avatarStyle &&
-          (slot.avatarStyle?.hat !== guest.avatarStyle.hat ||
+        if (guest.avatarStyle) {
+          const targetHat = slot.hasMetalPot ? 'pot' : guest.avatarStyle.hat;
+          if (
+            slot.avatarStyle?.hat !== targetHat ||
             slot.avatarStyle?.face !== guest.avatarStyle.face ||
-            slot.avatarStyle?.shirtHex !== guest.avatarStyle.shirtHex)
-        ) {
-          slot.avatarStyle = { ...guest.avatarStyle };
-          changed = true;
+            slot.avatarStyle?.shirtHex !== guest.avatarStyle.shirtHex
+          ) {
+            slot.avatarStyle = { ...guest.avatarStyle, hat: targetHat };
+            changed = true;
+          }
         }
       }
     }
@@ -619,7 +627,7 @@ export class RoomManager {
   private isRoomMemberOrSpectator(room: RoomRecord, guestId: string): boolean {
     if (room.hostGuestId === guestId) return true;
     if (this.findSeatForGuest(room, guestId) !== null) return true;
-    return this.isGuestConnected(room, guestId);
+    return this.isGuestConnected(room, guestId) || room.knownSpectators.has(guestId);
   }
 
   /** Media controls (Watch Together / Music) allowed for seated players, host, or connected lobby guests */
@@ -1256,6 +1264,7 @@ export class RoomManager {
       clearTimeout(grace);
       room.disconnectGraceTimers.delete(guest.guestId);
     }
+    room.knownSpectators.add(guest.guestId);
     this.syncGuestNameInRoom(room, guest);
     room.sockets.set(ws, guest.guestId);
     // Send personalized snapshot to this client and update presence for others
@@ -1269,6 +1278,21 @@ export class RoomManager {
     const guestId = room.sockets.get(ws);
     if (room.sockets.delete(ws)) {
       if (guestId && !this.isGuestConnected(room, guestId)) {
+        // Clear any stuck live presence (drawing/grabbing/typing) immediately on disconnect!
+        const seatIdx = this.findSeatForGuest(room, guestId);
+        this.broadcastJson(room, {
+          type: 'seat_presence',
+          presence: {
+            guestId,
+            seat: seatIdx,
+            name: seatIdx !== null ? room.seats[seatIdx].name : 'Player',
+            activity: 'idle',
+            detail: null,
+            holdingProp: null,
+            aimTargetSeat: null,
+            updatedAt: Date.now(),
+          },
+        });
         // Give Voice, Screen Share, and Tab DJ a 7s grace window to survive momentary mobile 4G drops!
         const inVoice = room.voicePeers.has(guestId);
         const hostsMedia =
@@ -1421,7 +1445,12 @@ export class RoomManager {
       room.music = {
         ...cur,
         isPlaying: true,
-        positionSec: positionSec !== undefined && Number.isFinite(positionSec) ? Math.max(0, positionSec) : cur.positionSec,
+        positionSec:
+          positionSec !== undefined && Number.isFinite(positionSec)
+            ? Math.max(0, positionSec)
+            : cur.isPlaying
+              ? livePos
+              : cur.positionSec,
         startedAt: now,
         updatedBy: actor.name,
         version: cur.version + 1,
@@ -1551,7 +1580,7 @@ export class RoomManager {
     signal: unknown,
   ): boolean {
     const room = this.rooms.get(code.toUpperCase());
-    if (!room || !this.isRoomParticipant(room, fromGuest.guestId)) return false;
+    if (!room || !this.isRoomMemberOrSpectator(room, fromGuest.guestId)) return false;
     const sigKind = (signal as { kind?: string } | null)?.kind;
     if (sigKind === 'offer' && room.music.djGuestId !== fromGuest.guestId) {
       return false;
@@ -1679,7 +1708,12 @@ export class RoomManager {
       room.watch = {
         ...cur,
         isPlaying: true,
-        positionSec: positionSec !== undefined && Number.isFinite(positionSec) ? Math.max(0, positionSec) : cur.positionSec,
+        positionSec:
+          positionSec !== undefined && Number.isFinite(positionSec)
+            ? Math.max(0, positionSec)
+            : cur.isPlaying
+              ? livePos
+              : cur.positionSec,
         startedAt: now,
         updatedBy: actor.name,
         version: cur.version + 1,

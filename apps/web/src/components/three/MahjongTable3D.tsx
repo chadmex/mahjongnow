@@ -1,7 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Bot, Clapperboard, Eye, Footprints, Hand, Mic, MicOff, Palette, Siren, Sparkles, Volume2, X } from 'lucide-react';
+import {
+  Bot,
+  ChevronLeft,
+  ChevronRight,
+  Clapperboard,
+  Eye,
+  Footprints,
+  Hand,
+  Mic,
+  MicOff,
+  Palette,
+  Siren,
+  Sparkles,
+  Volume2,
+  X,
+  Zap,
+} from 'lucide-react';
 import { ANIMAL_LABELS, SEAT_WINDS, WIND_LABELS, formatTileName, formatTileShort } from '@mahjongnow/engine';
 import type {
   ClientRoomState,
@@ -91,7 +108,36 @@ interface MahjongTable3DProps {
   onFallbackToClub?: () => void;
   /** Floating bottom HUD (Action Dock + AI Coach + Player Tile Rack) stacked cleanly over the full-bleed 3D room */
   bottomHud?: React.ReactNode;
+  /** Optional extra overlay stacked cleanly inside the right HUD column below Last Discard (e.g. Loan Shark toast) */
+  rightColumnExtra?: React.ReactNode;
 }
+
+const EMPTY_STROKES: readonly WhiteboardStroke[] = [];
+
+const WEAPON_LABEL: Record<ArmedChaosWeapon, string> = {
+  slap: 'Backhand Slap',
+  slipper: 'Flying Slipper',
+  pie: 'Cream Pie',
+  tomato: 'Ripe Tomato',
+  coffee: 'Hot Kopi',
+  duck: 'Rubber Duck',
+  boba: 'Iced Boba',
+  plunger: 'Toilet Plunger',
+  cash: 'Cash Cannon',
+  chicken: 'Rubber Chicken',
+  firecracker: 'Firecrackers',
+  incense: 'Lucky Incense',
+  ricochet_duck: 'Ricochet Duck',
+};
+
+const PARLOR_TOY_TIPS: Record<string, { emoji: string; label: string }> = {
+  whiteboard: { emoji: '🎨', label: 'Click whiteboard to doodle together' },
+  light_switch: { emoji: '💡', label: 'Click light switch for Parlor Blackout' },
+  lucky_cat: { emoji: '🐱', label: 'Tap Lucky Cat for Tsumo luck' },
+  dim_sum: { emoji: '🥟', label: 'Open steamer for fresh dim sum' },
+  dice_roll: { emoji: '🎲', label: 'Click ivory dice to roll' },
+  fan_crank: { emoji: '🌀', label: 'Click ceiling fan to turbo-spin' },
+};
 
 type RelSide = 'bottom' | 'right' | 'top' | 'left';
 type FreeroamSpot = 'seat' | 'switch' | 'peek_left' | 'peek_top' | 'peek_right';
@@ -486,6 +532,7 @@ export function MahjongTable3D({
   onExitChaos,
   onFallbackToClub,
   bottomHud,
+  rightColumnExtra,
 }: MahjongTable3DProps) {
   const { prefs } = useTheme();
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -496,7 +543,15 @@ export function MahjongTable3D({
   const [soundboardOpen, setSoundboardOpen] = useState(false);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
-  const [hoveredPropTip, setHoveredPropTip] = useState<{ emoji: string; label: string } | null>(null);
+  const [dockCollapsed, setDockCollapsed] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1320 : false,
+  );
+  const [mobileDockOpen, setMobileDockOpen] = useState(false);
+  const [hoveredWorldTip, setHoveredWorldTip] = useState<{
+    emoji: string;
+    label: string;
+    isProp?: boolean;
+  } | null>(null);
   const [grabbingProp, setGrabbingProp] = useState<{
     id: string;
     kind: VrChaosPropKind;
@@ -505,6 +560,10 @@ export function MahjongTable3D({
   } | null>(null);
   const [grabAimSide, setGrabAimSide] = useState<ChaosSide | null>(null);
   const [freeroamSpot, setFreeroamSpot] = useState<FreeroamSpot>('seat');
+  const wbStrokes = room.whiteboardStrokes ?? EMPTY_STROKES;
+  const wbStrokesRef = useRef<readonly WhiteboardStroke[]>(wbStrokes);
+  wbStrokesRef.current = wbStrokes;
+  const discardBackdropDownRef = useRef(false);
   const [localBlackout, setLocalBlackout] = useState(false);
   const [fanCranked, setFanCranked] = useState(false);
   const [clipRecording, setClipRecording] = useState(false);
@@ -558,10 +617,14 @@ export function MahjongTable3D({
   useEffect(() => {
     if (!discardInspectorOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setDiscardInspectorOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setDiscardInspectorOpen(false);
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [discardInspectorOpen]);
 
   // Persistent Three.js refs
@@ -650,6 +713,7 @@ export function MahjongTable3D({
   const seatBySideRef = useRef<Record<ChaosSide, SeatIndex>>({ top: 2, left: 3, right: 1 });
 
   const targetPitchRef = useRef<number>(chaosMode ? 0.45 : DEPTH_LEVEL_VARS[prefs.depthLevel].camPitch);
+  const prevHandNumRef = useRef<number>(room.hand?.handNumber ?? 0);
   const prevHistoryIdRef = useRef<number>(0);
   const prevWallCountRef = useRef<number>(room.hand?.wallRemaining ?? 83);
   const discardMeshMapRef = useRef<Map<number, THREE.Group>>(new Map());
@@ -731,18 +795,27 @@ export function MahjongTable3D({
     if (chaosSystemRef.current) {
       chaosSystemRef.current.group.visible = chaosMode;
       if (!chaosMode) {
-        // Clear active projectiles & timers immediately when exiting VR Chaos so no ghost slaps land in Normal 3D!
+        // Clear active projectiles, grabs & timers immediately when exiting VR Chaos so no ghost slaps or peek penalties fire!
         chaosSystemRef.current.clearActiveChaos();
         if (grabRef.current) {
           parlorWorldRef.current?.releaseHeldProp(grabRef.current.id, false);
           grabRef.current = null;
           setGrabbingProp(null);
           setGrabAimSide(null);
+          onSendPresenceRef.current?.({ activity: 'idle' });
         }
-        setHoveredPropTip(null);
+        if (peekTimerRef.current) {
+          window.clearTimeout(peekTimerRef.current);
+          peekTimerRef.current = null;
+          onSendPresenceRef.current?.({ activity: 'idle' });
+        }
+        setHoveredWorldTip(null);
         setParryWindow(null);
         setPovSplat(null);
         setFreeroamSpot('seat');
+        setMobileDockOpen(false);
+        setSoundboardOpen(false);
+        setAvatarPickerOpen(false);
         if (botRetaliateTimerRef.current) {
           window.clearTimeout(botRetaliateTimerRef.current);
           botRetaliateTimerRef.current = null;
@@ -753,11 +826,8 @@ export function MahjongTable3D({
 
   // Keep 3D Back-Wall Whiteboard texture live-synced with shared room strokes
   useEffect(() => {
-    parlorWorldRef.current?.redrawWhiteboard(
-      room.whiteboardStrokes ?? [],
-      liveWbStrokeRef.current,
-    );
-  }, [room.whiteboardStrokes]);
+    parlorWorldRef.current?.redrawWhiteboard(wbStrokes, liveWbStrokeRef.current);
+  }, [wbStrokes]);
 
   // Keep 3D Opponents animated with live presence (holding props, aiming, drawing, typing, peeking!)
   useEffect(() => {
@@ -789,30 +859,58 @@ export function MahjongTable3D({
     }
   }, [seatPresences, room.seats, topSeat, leftSeat, rightSeat, bottomSeat]);
 
-  // Broadcast live presence while drawing on the shared back-wall whiteboard
+  // Broadcast live presence + 4s keepalive while drawing on the shared back-wall whiteboard
   useEffect(() => {
     if (!whiteboardOpen) return undefined;
-    onSendPresenceRef.current?.({
-      activity: 'drawing',
-      detail: 'Drawing on board',
-    });
+    const emit = () => {
+      onSendPresenceRef.current?.({
+        activity: 'drawing',
+        detail: 'Drawing on board',
+      });
+    };
+    emit();
+    const keepalive = window.setInterval(emit, 4000);
     return () => {
+      window.clearInterval(keepalive);
       onSendPresenceRef.current?.({ activity: 'idle' });
     };
   }, [whiteboardOpen]);
 
-  // Dismiss VR popovers with Escape key
+  // Keepalive presence while roaming/peeking around the parlor
   useEffect(() => {
-    if (!soundboardOpen && !avatarPickerOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setSoundboardOpen(false);
-        setAvatarPickerOpen(false);
+    if (freeroamSpot === 'seat') return undefined;
+    const detail = freeroamSpot === 'switch' ? 'At light switch' : 'Peeking around!';
+    const keepalive = window.setInterval(() => {
+      onSendPresenceRef.current?.({ activity: 'peeking', detail });
+    }, 4000);
+    return () => window.clearInterval(keepalive);
+  }, [freeroamSpot]);
+
+  // Clean up pending peek timer on unmount
+  useEffect(() => {
+    return () => {
+      if (peekTimerRef.current) {
+        window.clearTimeout(peekTimerRef.current);
+        peekTimerRef.current = null;
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [soundboardOpen, avatarPickerOpen]);
+  }, []);
+
+  // Dismiss VR popovers with Escape key
+  useEffect(() => {
+    if (!soundboardOpen && !avatarPickerOpen && !mobileDockOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setSoundboardOpen(false);
+        setAvatarPickerOpen(false);
+        setMobileDockOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [soundboardOpen, avatarPickerOpen, mobileDockOpen]);
 
   // 1. Initialize Studio PBR WebGL Scene, RoomEnvironment, Wood/Brass Table, Dice, Raycaster & 60fps Loop
   useEffect(() => {
@@ -1142,10 +1240,20 @@ export function MahjongTable3D({
       raycaster.setFromCamera(pointerNdc, camera);
     };
 
+    const isObjectVisible = (obj: THREE.Object3D | null): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (!cur.visible) return false;
+        cur = cur.parent;
+      }
+      return true;
+    };
+
     const pickPlayerTileId = (e: { clientX: number; clientY: number }): number | null => {
       setNdc(e);
       const hits = raycaster.intersectObjects(playerRackGroup.children, true);
       for (const hit of hits) {
+        if (!isObjectVisible(hit.object)) continue;
         const id = hit.object.userData.playerTileId;
         if (typeof id === 'number') return id;
       }
@@ -1157,22 +1265,34 @@ export function MahjongTable3D({
       setNdc(e);
       const hits = raycaster.intersectObjects(chaosSystemRef.current.group.children, true);
       for (const hit of hits) {
+        if (!isObjectVisible(hit.object)) continue;
         const side = hit.object.userData.chaosSide as ChaosSide | undefined;
         if (side === 'top' || side === 'left' || side === 'right') return side;
       }
       return null;
     };
 
-    const pickParlorAction = (e: { clientX: number; clientY: number }): string | null => {
+    /** Single depth-sorted raycast across foreground avatars + parlor clickables so avatars in front ALWAYS beat back-wall whiteboard / light switch! */
+    const pickFrontSceneTarget = (
+      e: { clientX: number; clientY: number },
+    ): { kind: 'avatar'; side: ChaosSide } | { kind: 'parlor'; action: string } | null => {
       setNdc(e);
       const targets: THREE.Object3D[] = [];
       if (diceRef.current) targets.push(diceRef.current.d1, diceRef.current.d2);
       if (parlorWorldRef.current) targets.push(parlorWorldRef.current.clickablesGroup);
+      if (chaosModeRef.current && chaosSystemRef.current) {
+        targets.push(chaosSystemRef.current.group);
+      }
       if (targets.length === 0) return null;
       const hits = raycaster.intersectObjects(targets, true);
       for (const hit of hits) {
+        if (!isObjectVisible(hit.object)) continue;
+        const side = hit.object.userData.chaosSide as ChaosSide | undefined;
+        if (chaosModeRef.current && (side === 'top' || side === 'left' || side === 'right')) {
+          return { kind: 'avatar', side };
+        }
         const act = hit.object.userData.parlorAction as string | undefined;
-        if (act) return act;
+        if (act) return { kind: 'parlor', action: act };
       }
       return null;
     };
@@ -1180,8 +1300,11 @@ export function MahjongTable3D({
     const pickGrabbablePropId = (e: { clientX: number; clientY: number }): string | null => {
       if (!chaosModeRef.current || !parlorWorldRef.current) return null;
       setNdc(e);
-      const hits = raycaster.intersectObjects(parlorWorldRef.current.grabbablesGroup.children, true);
+      const visibleProps = parlorWorldRef.current.grabbablesGroup.children.filter((c) => c.visible);
+      if (visibleProps.length === 0) return null;
+      const hits = raycaster.intersectObjects(visibleProps, true);
       for (const hit of hits) {
+        if (!isObjectVisible(hit.object)) continue;
         const id = hit.object.userData.grabbablePropId as string | undefined;
         if (id) return id;
       }
@@ -1202,7 +1325,7 @@ export function MahjongTable3D({
     };
 
     const handlePointerDown = (e: PointerEvent) => {
-      if (e.button !== 0 || !chaosModeRef.current || !parlorWorldRef.current) return;
+      if ((e.pointerType === 'mouse' && e.button !== 0) || !chaosModeRef.current || !parlorWorldRef.current) return;
       if (pickPlayerTileId(e) !== null) return;
       const propId = pickGrabbablePropId(e);
       if (!propId) return;
@@ -1224,7 +1347,8 @@ export function MahjongTable3D({
         emoji: picked.emoji,
         label: picked.label,
       });
-      setHoveredPropTip(null);
+      setHoveredWorldTip(null);
+      parlorWorldRef.current.setWhiteboardHover(false);
       renderer.domElement.style.cursor = 'grabbing';
       soundEngine.playSelect();
       onSendPresenceRef.current?.({
@@ -1233,6 +1357,38 @@ export function MahjongTable3D({
         holdingProp: picked.kind,
         aimTargetSeat: null,
       });
+    };
+
+    const handleWindowPointerMove = (e: PointerEvent) => {
+      if (!grabRef.current || !parlorWorldRef.current) return;
+      setNdc(e);
+      pointerNdcRef.current = { x: pointerNdc.x, y: pointerNdc.y };
+      chaosSystemRef.current?.setPointerAim(pointerNdc.x, pointerNdc.y);
+
+      const grab = grabRef.current;
+      if (raycaster.ray.intersectPlane(dragPlane, dragHitPoint)) {
+        dragHitPoint.x = Math.max(-11.5, Math.min(11.5, dragHitPoint.x));
+        dragHitPoint.z = Math.max(-11.0, Math.min(8.5, dragHitPoint.z));
+        dragHitPoint.y = 2.45;
+        parlorWorldRef.current.moveHeldProp(grab.id, dragHitPoint);
+        grab.lastWorldPos.copy(dragHitPoint);
+      }
+      const aimSide = resolveAimSideForGrab(e);
+      setGrabAimSide((prev) => (prev === aimSide ? prev : aimSide));
+      renderer.domElement.style.cursor = 'grabbing';
+      const nowMs = performance.now();
+      if (nowMs - lastPresenceSendRef.current > 140) {
+        lastPresenceSendRef.current = nowMs;
+        const aimSeat = aimSide ? seatBySideRef.current[aimSide] : null;
+        onSendPresenceRef.current?.({
+          activity: 'grabbing_prop',
+          detail: aimSide ? `Aiming ${grab.emoji}…` : `Holding ${grab.emoji} ${grab.label}`,
+          holdingProp: grab.kind,
+          aimTargetSeat: aimSeat,
+          lookX: pointerNdc.x,
+          lookY: pointerNdc.y,
+        });
+      }
     };
 
     const handleWindowPointerUp = (e: PointerEvent) => {
@@ -1265,38 +1421,10 @@ export function MahjongTable3D({
 
     // NOTE: Camera stays 100% LOCKED & STEADY in Normal Mode — cursor only aims VR POV mittens & Blackout Flashlight!
     const handlePointerMove = (e: PointerEvent) => {
+      if (grabRef.current) return;
       setNdc(e);
       pointerNdcRef.current = { x: pointerNdc.x, y: pointerNdc.y };
       chaosSystemRef.current?.setPointerAim(pointerNdc.x, pointerNdc.y);
-
-      // Live 3D Drag-to-Throw when holding a physical parlor prop!
-      if (grabRef.current && parlorWorldRef.current) {
-        const grab = grabRef.current;
-        if (raycaster.ray.intersectPlane(dragPlane, dragHitPoint)) {
-          dragHitPoint.x = Math.max(-11.5, Math.min(11.5, dragHitPoint.x));
-          dragHitPoint.z = Math.max(-11.0, Math.min(8.5, dragHitPoint.z));
-          dragHitPoint.y = 2.45;
-          parlorWorldRef.current.moveHeldProp(grab.id, dragHitPoint);
-          grab.lastWorldPos.copy(dragHitPoint);
-        }
-        const aimSide = resolveAimSideForGrab(e);
-        setGrabAimSide((prev) => (prev === aimSide ? prev : aimSide));
-        renderer.domElement.style.cursor = 'grabbing';
-        const nowMs = performance.now();
-        if (nowMs - lastPresenceSendRef.current > 140) {
-          lastPresenceSendRef.current = nowMs;
-          const aimSeat = aimSide ? seatBySideRef.current[aimSide] : null;
-          onSendPresenceRef.current?.({
-            activity: 'grabbing_prop',
-            detail: aimSide ? `Aiming ${grab.emoji}…` : `Holding ${grab.emoji} ${grab.label}`,
-            holdingProp: grab.kind,
-            aimTargetSeat: aimSeat,
-            lookX: pointerNdc.x,
-            lookY: pointerNdc.y,
-          });
-        }
-        return;
-      }
 
       const hitId = pickPlayerTileId(e);
       if (hitId !== hoveredTileIdRef.current) {
@@ -1305,30 +1433,41 @@ export function MahjongTable3D({
       const hitPropId = hitId === null ? pickGrabbablePropId(e) : null;
       parlorWorldRef.current?.setHoveredProp(hitPropId);
       if (hitPropId) {
+        parlorWorldRef.current?.setWhiteboardHover(false);
         const propObj = parlorWorldRef.current?.getGrabbableProp(hitPropId);
-        setHoveredPropTip((prev) =>
-          propObj && prev?.label === propObj.label
+        setHoveredWorldTip((prev) =>
+          propObj && prev?.label === propObj.label && prev.isProp
             ? prev
             : propObj
-              ? { emoji: propObj.emoji, label: propObj.label }
+              ? { emoji: propObj.emoji, label: propObj.label, isProp: true }
               : null,
         );
         renderer.domElement.style.cursor = 'grab';
         return;
       }
-      setHoveredPropTip((prev) => (prev ? null : prev));
 
-      const hitAvatar = hitId === null ? pickChaosAvatarSide(e) : null;
-      const hitToy = hitId === null && hitAvatar === null ? pickParlorAction(e) : null;
+      const frontHit = hitId === null ? pickFrontSceneTarget(e) : null;
+      const hitToy = frontHit?.kind === 'parlor' ? frontHit.action : null;
+      parlorWorldRef.current?.setWhiteboardHover(hitToy === 'whiteboard');
+      if (hitToy && PARLOR_TOY_TIPS[hitToy]) {
+        const tip = PARLOR_TOY_TIPS[hitToy]!;
+        setHoveredWorldTip((prev) =>
+          prev?.label === tip.label && !prev.isProp ? prev : { emoji: tip.emoji, label: tip.label },
+        );
+      } else {
+        setHoveredWorldTip((prev) => (prev ? null : prev));
+      }
+
       renderer.domElement.style.cursor =
-        hitId !== null || hitAvatar !== null || hitToy !== null ? 'pointer' : 'default';
+        hitId !== null || frontHit !== null ? 'pointer' : 'default';
     };
 
     const handlePointerLeave = () => {
       hoveredTileIdRef.current = null;
       if (!grabRef.current) {
         parlorWorldRef.current?.setHoveredProp(null);
-        setHoveredPropTip(null);
+        parlorWorldRef.current?.setWhiteboardHover(false);
+        setHoveredWorldTip(null);
         renderer.domElement.style.cursor = 'default';
       }
     };
@@ -1362,8 +1501,31 @@ export function MahjongTable3D({
         return;
       }
 
-      // Clickable 3D Parlor Interactive Objects (Ivory Dice, Lucky Cat, Dim Sum Steamer, Light Switch, Ceiling Fan!)
-      const parlorAct = pickParlorAction(e);
+      // Depth-sorted foreground target check: nearest visible 3D mesh wins (Avatars beat Whiteboard / Light Switch behind them!)
+      const frontTarget = pickFrontSceneTarget(e);
+      if (!frontTarget) return;
+
+      if (frontTarget.kind === 'avatar') {
+        const avatarSide = frontTarget.side;
+        setChaosTargetSide(avatarSide);
+        const targetSeat = seatBySideRef.current[avatarSide];
+        const selId = selectedTileIdRef.current;
+        const canLegallyYeet =
+          canDiscardRef.current &&
+          selId !== null &&
+          (!lockedTileIdRef.current || lockedTileIdRef.current === selId) &&
+          (!riichiAllowedRef.current || riichiAllowedRef.current.has(selId));
+        if (canLegallyYeet) {
+          const selEntry = playerTileEntriesRef.current.find((entry) => entry.tileId === selId);
+          triggerLocalChaosRef.current('tile_bonk', targetSeat, selEntry?.kind ?? null);
+          onDiscardRef.current(selId);
+        } else {
+          triggerLocalChaosRef.current(armedWeaponRef.current, targetSeat, null);
+        }
+        return;
+      }
+
+      const parlorAct = frontTarget.action;
       if (parlorAct === 'dice_roll') {
         if (diceRef.current) diceRef.current.spinTime = 0.72;
         soundEngine.playDiceRoll();
@@ -1415,27 +1577,6 @@ export function MahjongTable3D({
       if (parlorAct === 'whiteboard') {
         soundEngine.playSelect();
         setWhiteboardOpen(true);
-        return;
-      }
-
-      // In VR Chaos Mode: tap/click any goofy opponent avatar to launch your ARMED weapon or CHUCK your selected discard!
-      const avatarSide = pickChaosAvatarSide(e);
-      if (avatarSide) {
-        setChaosTargetSide(avatarSide);
-        const targetSeat = seatBySideRef.current[avatarSide];
-        const selId = selectedTileIdRef.current;
-        const canLegallyYeet =
-          canDiscardRef.current &&
-          selId !== null &&
-          (!lockedTileIdRef.current || lockedTileIdRef.current === selId) &&
-          (!riichiAllowedRef.current || riichiAllowedRef.current.has(selId));
-        if (canLegallyYeet) {
-          const selEntry = playerTileEntriesRef.current.find((entry) => entry.tileId === selId);
-          triggerLocalChaosRef.current('tile_bonk', targetSeat, selEntry?.kind ?? null);
-          onDiscardRef.current(selId);
-        } else {
-          triggerLocalChaosRef.current(armedWeaponRef.current, targetSeat, null);
-        }
       }
     };
 
@@ -1443,6 +1584,7 @@ export function MahjongTable3D({
     container.addEventListener('pointerleave', handlePointerLeave);
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
     renderer.domElement.addEventListener('click', handleCanvasClick);
+    window.addEventListener('pointermove', handleWindowPointerMove);
     window.addEventListener('pointerup', handleWindowPointerUp);
     window.addEventListener('pointercancel', handleWindowPointerUp);
 
@@ -1734,6 +1876,7 @@ export function MahjongTable3D({
       container.removeEventListener('pointerleave', handlePointerLeave);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('click', handleCanvasClick);
+      window.removeEventListener('pointermove', handleWindowPointerMove);
       window.removeEventListener('pointerup', handleWindowPointerUp);
       window.removeEventListener('pointercancel', handleWindowPointerUp);
       activeAnimsRef.current = [];
@@ -2135,6 +2278,10 @@ export function MahjongTable3D({
     }
 
     // G. Trigger Real-Life 3D Throw & Draw Flight Animations for ALL new history events
+    if (prevHandNumRef.current !== hand.handNumber) {
+      prevHandNumRef.current = hand.handNumber;
+      prevHistoryIdRef.current = 0;
+    }
     const prevId = prevHistoryIdRef.current;
     const prevWall = prevWallCountRef.current;
     prevWallCountRef.current = hand.wallRemaining;
@@ -2886,7 +3033,9 @@ export function MahjongTable3D({
         slappedMe: false,
       });
       peekTimerRef.current = window.setTimeout(() => {
+        peekTimerRef.current = null;
         setFreeroamSpot('seat');
+        onSendPresenceRef.current?.({ activity: 'idle' });
         onSendChaos?.('peek_caught', targetSeat);
         executeChaosAnimation({
           id: Date.now() + Math.random(),
@@ -3215,8 +3364,8 @@ export function MahjongTable3D({
       <div className="mj-3d-stage" data-testid="mahjong-table-3d">
         <div ref={mountRef} className="mj-3d-canvas-mount" aria-label="3D Traditional Mahjong Table" />
 
-        {/* Physical 3D Prop Hover / Drag-to-Throw Floating Hint */}
-        {chaosMode && (grabbingProp || hoveredPropTip) && (
+        {/* Physical 3D Prop & Parlor Toy Hover / Drag-to-Throw Floating Hint */}
+        {chaosMode && (grabbingProp || hoveredWorldTip) && (
           <div className={`mj-grab-hint-pill ${grabbingProp ? 'is-grabbing' : ''}`} role="status">
             {grabbingProp ? (
               <span>
@@ -3225,18 +3374,22 @@ export function MahjongTable3D({
                   ? `release to fling at ${room.seats[seatBySideRef.current[grabAimSide]].name}!`
                   : 'aim at a player & release to throw!'}
               </span>
-            ) : hoveredPropTip ? (
+            ) : hoveredWorldTip?.isProp ? (
               <span>
-                ✋ Grab <strong>{hoveredPropTip.emoji} {hoveredPropTip.label}</strong> & drag to throw!
+                ✋ Grab <strong>{hoveredWorldTip.emoji} {hoveredWorldTip.label}</strong> & drag to throw!
+              </span>
+            ) : hoveredWorldTip ? (
+              <span>
+                {hoveredWorldTip.emoji} {hoveredWorldTip.label}
               </span>
             ) : null}
           </div>
         )}
 
-        {/* Shared Interactive Back-Wall Whiteboard Drawing Overlay */}
+        {/* Shared Interactive Back-Wall Whiteboard Drawing Overlay (Portaled to body for rock-solid stacking!) */}
         <WhiteboardOverlay
           open={whiteboardOpen}
-          strokes={room.whiteboardStrokes ?? []}
+          strokes={wbStrokes}
           localGuestId={room.viewerGuestId}
           localName={room.viewerName}
           onStroke={(stroke) => {
@@ -3245,7 +3398,7 @@ export function MahjongTable3D({
           }}
           onLiveStrokePreview={(live) => {
             liveWbStrokeRef.current = live;
-            parlorWorldRef.current?.redrawWhiteboard(room.whiteboardStrokes ?? [], live);
+            parlorWorldRef.current?.redrawWhiteboard(wbStrokesRef.current, live);
           }}
           onClear={() => {
             liveWbStrokeRef.current = null;
@@ -3254,93 +3407,481 @@ export function MahjongTable3D({
           onClose={() => setWhiteboardOpen(false)}
         />
 
-        {/* Clean Floating Seat Badges Framing the 3D Table (Tappable to Throw/Yeet in VR Chaos!) */}
+        {/* Top Opponent Seat Pill (Single-row above Kowloon Neon Sign!) */}
         {renderFloatingBadge(topSeat, 'top')}
-        {renderFloatingBadge(leftSeat, 'left')}
-        {renderFloatingBadge(rightSeat, 'right')}
-        {!bottomHud && renderFloatingBadge(bottomSeat, 'bottom')}
 
-        {/* BIG Crystal-Clear 2D "Last Discard" Spotlight Card (tap to zoom all discards!) */}
-        {hand.lastDiscard && (
-          <button
-            type="button"
-            className="mj-last-discard-card"
-            onClick={() => setDiscardInspectorOpen((o) => !o)}
-            title="Latest discard — tap to view all discards big & clear"
-            aria-label={`Latest discard: ${formatTileName(hand.lastDiscard.tile.kind)} by ${room.seats[hand.lastDiscard.seat].name}. Tap to inspect all discards.`}
-          >
-            <span className="mj-last-discard-card__eyebrow">
-              <Eye size={11} />
-              <span>LAST TILE</span>
-            </span>
-            <div className="mj-last-discard-card__tile">
-              <MahjongTile kind={hand.lastDiscard.tile.kind} size="md" highlighted showIndex />
-            </div>
-            <div className="mj-last-discard-card__meta">
-              <strong>{formatTileShort(hand.lastDiscard.tile.kind)}</strong>
-              <span>{formatShortTargetName(room.seats[hand.lastDiscard.seat].name)}</span>
-            </div>
-          </button>
-        )}
+        {/* Unified Collision-Proof LEFT HUD Column: Left Opponent Badge + Sleek Collapsible VR Chaos Dock! */}
+        <div className={`mj-left-hud-column ${dockCollapsed ? 'is-dock-collapsed' : ''}`}>
+          {renderFloatingBadge(leftSeat, 'left')}
 
-        {/* Full Crisp 2D Discard Inspector Overlay (Full-Viewport Sheet on Mobile + Escape/Backdrop Dismiss!) */}
-        {discardInspectorOpen && (
-          <div
-            className="mj-discard-zoom-backdrop"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setDiscardInspectorOpen(false);
-            }}
-          >
-            <div className="mj-discard-zoom" role="dialog" aria-label="All Discarded Tiles">
-              <div className="mj-discard-zoom__head">
-                <div className="mj-discard-zoom__title">
-                  <Eye size={14} />
-                  <span>Table Discards (Big View)</span>
-                </div>
+          {chaosMode && (
+            <>
+              {/* Mobile Left-Edge Quick Trigger Rail (<= 820px) */}
+              <div className="mj-mobile-chaos-fab" role="group" aria-label="Quick VR Chaos actions">
                 <button
                   type="button"
-                  className="mj-icon-btn mj-discard-zoom__close"
-                  onClick={() => setDiscardInspectorOpen(false)}
-                  aria-label="Close big discard view"
+                  className="mj-mobile-fab-btn is-primary"
+                  onClick={() => fireArmedWeapon(armedWeapon)}
+                  title={`Fire ${WEAPON_LABEL[armedWeapon]}`}
+                  aria-label={`Fire ${WEAPON_LABEL[armedWeapon]}`}
                 >
-                  <X size={16} />
+                  <span>{WEAPON_EMOJI[armedWeapon]}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`mj-mobile-fab-btn ${mobileDockOpen ? 'is-open' : ''}`}
+                  onClick={() => {
+                    soundEngine.playSelect();
+                    setMobileDockOpen((o) => !o);
+                  }}
+                  title="Open VR Chaos Arsenal & Whiteboard"
+                  aria-label="Open VR Chaos Arsenal"
+                  aria-expanded={mobileDockOpen}
+                >
+                  <Zap size={15} />
                 </button>
               </div>
-              <div className="mj-discard-zoom__rows">
-                {([topSeat, leftSeat, rightSeat, bottomSeat] as SeatIndex[]).map((seatIdx) => {
-                  const p = room.seats[seatIdx];
-                  const discs = hand.players[seatIdx].discards;
-                  const wind = WIND_LABELS[SEAT_WINDS[seatIdx]];
-                  return (
-                    <div key={seatIdx} className="mj-discard-zoom__row">
-                      <div className="mj-discard-zoom__seat">
-                        <span className="mj-wind-chip">{wind.zh}</span>
-                        <strong>{p.name}</strong>
-                        <span>({discs.length})</span>
-                      </div>
-                      <div className="mj-discard-zoom__tiles">
-                        {discs.length === 0 ? (
-                          <span className="mj-discard-zoom__empty">No discards yet</span>
-                        ) : (
-                          discs.map((entry) => (
-                            <MahjongTile
-                              key={entry.tile.id}
-                              kind={entry.tile.kind}
-                              size="sm"
-                              highlighted={hand.lastDiscard?.tile.id === entry.tile.id}
-                              claimed={entry.claimedBy !== null}
-                              showIndex
-                            />
-                          ))
-                        )}
-                      </div>
+
+              {/* Left-Side Floating VR Chaos Dock (Desktop Collapsible Rail + Mobile Slide-Over Drawer) */}
+              <aside
+                className={`mj-chaos-dock ${dockCollapsed ? 'is-collapsed' : ''} ${mobileDockOpen ? 'is-mobile-open' : ''}`}
+                role="toolbar"
+                aria-label="VR Chaos slapstick arsenal"
+              >
+                <div className="mj-chaos-dock__head">
+                  {!dockCollapsed && (
+                    <span className="mj-chaos-dock__eyebrow">
+                      <Zap size={11} />
+                      <span>VR FUN</span>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="mj-chaos-dock__toggle mj-desktop-only-btn"
+                    onClick={() => {
+                      soundEngine.playSelect();
+                      setDockCollapsed((c) => !c);
+                    }}
+                    title={dockCollapsed ? 'Expand VR Fun dock' : 'Collapse VR Fun dock to icon rail'}
+                    aria-label={dockCollapsed ? 'Expand VR Fun dock' : 'Collapse VR Fun dock'}
+                  >
+                    {dockCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="mj-chaos-dock__toggle mj-mobile-only-btn"
+                    onClick={() => setMobileDockOpen(false)}
+                    aria-label="Close VR Fun drawer"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+
+                {dockCollapsed && !isMobileViewport ? (
+                  <div className="mj-chaos-rail">
+                    <button
+                      type="button"
+                      className={`mj-chaos-btn is-slap ${armedWeapon === 'slap' ? 'is-armed' : ''}`}
+                      onClick={() => fireArmedWeapon('slap')}
+                      title="Slap"
+                    >
+                      <Hand size={14} />
+                    </button>
+                    {!isSpectator && (
+                      <button
+                        type="button"
+                        className="mj-chaos-btn is-yeet"
+                        disabled={
+                          !canDiscard ||
+                          selectedTileId === null ||
+                          (lockedTileId !== null && lockedTileId !== selectedTileId) ||
+                          Boolean(riichiAllowedTileIds && !riichiAllowedTileIds.has(selectedTileId))
+                        }
+                        onClick={() => {
+                          if (!canDiscard || selectedTileId === null) return;
+                          if (lockedTileId !== null && lockedTileId !== selectedTileId) return;
+                          if (riichiAllowedTileIds && !riichiAllowedTileIds.has(selectedTileId)) return;
+                          const tileObj = hand.players[bottomSeat].concealed?.find(
+                            (t) => t.id === selectedTileId,
+                          );
+                          triggerLocalChaos(
+                            'tile_bonk',
+                            seatBySideRef.current[chaosTargetSide],
+                            tileObj?.kind ?? null,
+                          );
+                          onDiscardTile(selectedTileId);
+                        }}
+                        title="Yeet selected discard tile!"
+                      >
+                        <span>🀄</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={`mj-chaos-btn is-flip-hold ${flipHoldProgress > 0 ? 'is-charging' : ''}`}
+                      onPointerDown={handleSlamPointerDown}
+                      onPointerUp={handleSlamPointerUp}
+                      onPointerLeave={cancelSlamHold}
+                      onPointerCancel={cancelSlamHold}
+                      onContextMenu={(e) => e.preventDefault()}
+                      title="Tap to Slam Table — Hold to FLIP!"
+                    >
+                      <span
+                        className="mj-flip-fill"
+                        style={{ width: `${flipHoldProgress}%` }}
+                        aria-hidden="true"
+                      />
+                      <span>💥</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`mj-chaos-btn ${whiteboardOpen ? 'is-armed' : ''}`}
+                      onClick={() => {
+                        soundEngine.playSelect();
+                        setWhiteboardOpen((o) => !o);
+                      }}
+                      title="Draw on Back-Wall Whiteboard"
+                    >
+                      <Palette size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`mj-chaos-btn ${soundboardOpen ? 'is-armed' : ''}`}
+                      onClick={() => {
+                        setSoundboardOpen((o) => !o);
+                        setAvatarPickerOpen(false);
+                      }}
+                      title="Meme Soundboard & Shouts"
+                    >
+                      <Volume2 size={14} />
+                    </button>
+                    {avatarStyle && onUpdateAvatarStyle && (
+                      <button
+                        type="button"
+                        className={`mj-chaos-btn ${avatarPickerOpen ? 'is-armed' : ''}`}
+                        onClick={() => {
+                          setAvatarPickerOpen((o) => !o);
+                          setSoundboardOpen(false);
+                        }}
+                        title="Customize VR Avatar"
+                      >
+                        <Sparkles size={14} />
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mj-chaos-dock__body">
+                    <div className="mj-chaos-targets" aria-label="Pick opponent target">
+                      {(
+                        [
+                          { side: 'left' as const, arrow: '←', seat: leftSeat, label: formatShortTargetName(room.seats[leftSeat].name) },
+                          { side: 'top' as const, arrow: '↑', seat: topSeat, label: formatShortTargetName(room.seats[topSeat].name) },
+                          { side: 'right' as const, arrow: '→', seat: rightSeat, label: formatShortTargetName(room.seats[rightSeat].name) },
+                        ] as const
+                      ).map((t) => (
+                        <button
+                          key={t.side}
+                          type="button"
+                          className={`mj-chaos-target-btn ${chaosTargetSide === t.side ? 'is-active' : ''}`}
+                          onClick={() => {
+                            setChaosTargetSide(t.side);
+                            soundEngine.playSelect();
+                          }}
+                          title={`Target ${room.seats[t.seat].name}`}
+                        >
+                          {t.arrow}{t.label}
+                        </button>
+                      ))}
                     </div>
-                  );
-                })}
+
+                    <div className={`mj-chaos-primary-row ${isSpectator ? 'is-single' : ''}`}>
+                      <button
+                        type="button"
+                        className={`mj-chaos-btn is-slap ${armedWeapon === 'slap' ? 'is-armed' : ''}`}
+                        onClick={() => fireArmedWeapon('slap')}
+                        title="Backhand slap (also arms quick-tap on faces!)"
+                      >
+                        <Hand size={13} />
+                        <span>Slap</span>
+                      </button>
+                      {!isSpectator && (
+                        <button
+                          type="button"
+                          className="mj-chaos-btn is-yeet"
+                          disabled={
+                            !canDiscard ||
+                            selectedTileId === null ||
+                            (lockedTileId !== null && lockedTileId !== selectedTileId) ||
+                            Boolean(riichiAllowedTileIds && !riichiAllowedTileIds.has(selectedTileId))
+                          }
+                          onClick={() => {
+                            if (!canDiscard || selectedTileId === null) return;
+                            if (lockedTileId !== null && lockedTileId !== selectedTileId) return;
+                            if (riichiAllowedTileIds && !riichiAllowedTileIds.has(selectedTileId)) return;
+                            const tileObj = hand.players[bottomSeat].concealed?.find(
+                              (t) => t.id === selectedTileId,
+                            );
+                            triggerLocalChaos(
+                              'tile_bonk',
+                              seatBySideRef.current[chaosTargetSide],
+                              tileObj?.kind ?? null,
+                            );
+                            onDiscardTile(selectedTileId);
+                          }}
+                          title="Discard selected tile by chucking it at their forehead!"
+                        >
+                          <span>🀄 Yeet</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      className={`mj-chaos-btn is-flip-hold is-full ${flipHoldProgress > 0 ? 'is-charging' : ''}`}
+                      onPointerDown={handleSlamPointerDown}
+                      onPointerUp={handleSlamPointerUp}
+                      onPointerLeave={cancelSlamHold}
+                      onPointerCancel={cancelSlamHold}
+                      onContextMenu={(e) => e.preventDefault()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          triggerLocalChaos('table_slam', null, null);
+                        }
+                      }}
+                      title="Tap to Slam Table — HOLD to FLIP THE TABLE (Zero-G VHS Rewind)!!"
+                    >
+                      <span
+                        className="mj-flip-fill"
+                        style={{ width: `${flipHoldProgress}%` }}
+                        aria-hidden="true"
+                      />
+                      <span>💥 Slam · Hold Flip</span>
+                    </button>
+
+                    <div className="mj-chaos-props-grid" aria-label="Throwable props">
+                      {(
+                        [
+                          { id: 'slipper' as const, emoji: '🩴', title: 'Flying Slipper (拖鞋)' },
+                          { id: 'coffee' as const, emoji: '☕', title: 'Hot Kopi / Milk Tea' },
+                          { id: 'pie' as const, emoji: '🥧', title: 'Cream Pie' },
+                          { id: 'tomato' as const, emoji: '🍅', title: 'Ripe Tomato' },
+                          { id: 'boba' as const, emoji: '🧋', title: 'Iced Boba Tea' },
+                          { id: 'plunger' as const, emoji: '🪠', title: 'Toilet Plunger' },
+                          { id: 'firecracker' as const, emoji: '🧨', title: 'Firecrackers (Smoke Bomb)' },
+                          { id: 'incense' as const, emoji: '🪔', title: 'Lucky Incense' },
+                          { id: 'ricochet_duck' as const, emoji: '🪃', title: 'Ricochet Frame-Job Duck' },
+                          { id: 'cash' as const, emoji: '💵', title: 'Cash Cannon' },
+                          { id: 'chicken' as const, emoji: '🐔', title: 'Rubber Chicken (Helium!)' },
+                          { id: 'duck' as const, emoji: '🦆', title: 'Squeaky Rubber Duck' },
+                        ] as const
+                      ).map((prop) => (
+                        <button
+                          key={prop.id}
+                          type="button"
+                          className={`mj-chaos-btn is-prop ${armedWeapon === prop.id ? 'is-armed' : ''}`}
+                          onClick={() => fireArmedWeapon(prop.id)}
+                          title={prop.title}
+                        >
+                          <span>{prop.emoji}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="mj-chaos-armed-note">
+                      <span>{WEAPON_EMOJI[armedWeapon]} {WEAPON_LABEL[armedWeapon]}</span>
+                    </div>
+
+                    <div className="mj-chaos-tools-grid" aria-label="Parlor room tools">
+                      <button
+                        type="button"
+                        className={`mj-chaos-btn is-tool ${whiteboardOpen ? 'is-armed' : ''}`}
+                        onClick={() => {
+                          soundEngine.playSelect();
+                          setWhiteboardOpen((o) => !o);
+                          setMobileDockOpen(false);
+                        }}
+                        title="Draw on the shared back-wall parlor whiteboard!"
+                      >
+                        <Palette size={12} />
+                        <span>Board</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`mj-chaos-btn is-tool ${freeroamSpot !== 'seat' ? 'is-armed' : ''}`}
+                        onClick={() => {
+                          handleSelectFreeroamSpot(freeroamSpot === 'seat' ? 'peek_top' : 'seat');
+                          setMobileDockOpen(false);
+                        }}
+                        title="Stand Up & Roam Parlor (Flip light switch or peek-cheat!)"
+                      >
+                        <Footprints size={12} />
+                        <span>Walk</span>
+                      </button>
+                      {onTriggerRaid && (
+                        <button
+                          type="button"
+                          className={`mj-chaos-btn is-tool ${room.activeRaid ? 'is-armed' : ''}`}
+                          onClick={() => {
+                            const kinds: ('police_raid' | 'blackout' | 'musical_chairs')[] = [
+                              'police_raid',
+                              'blackout',
+                              'musical_chairs',
+                            ];
+                            const nextKind = kinds[Math.floor(Math.random() * kinds.length)]!;
+                            soundEngine.playPoliceSiren();
+                            onTriggerRaid(nextKind);
+                            setMobileDockOpen(false);
+                          }}
+                          title="Trigger a Live Parlor Raid!"
+                        >
+                          <Siren size={12} />
+                          <span>Raid</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={`mj-chaos-btn is-tool ${clipRecording ? 'is-recording' : ''}`}
+                        onClick={handleToggleClipRecord}
+                        title="Record a 9:16 vertical highlight clip (up to 15s)!"
+                      >
+                        <Clapperboard size={12} />
+                        <span>{clipRecording ? `${15 - clipSeconds}s` : 'Clip'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`mj-chaos-btn is-tool ${soundboardOpen ? 'is-armed' : ''}`}
+                        onClick={() => {
+                          setSoundboardOpen((o) => !o);
+                          setAvatarPickerOpen(false);
+                          setMobileDockOpen(false);
+                        }}
+                        title="Meme Soundboard & Salty Shouts"
+                      >
+                        <Volume2 size={12} />
+                        <span>SFX</span>
+                      </button>
+                      {avatarStyle && onUpdateAvatarStyle && (
+                        <button
+                          type="button"
+                          className={`mj-chaos-btn is-tool ${avatarPickerOpen ? 'is-armed' : ''}`}
+                          onClick={() => {
+                            setAvatarPickerOpen((o) => !o);
+                            setSoundboardOpen(false);
+                            setMobileDockOpen(false);
+                          }}
+                          title="Customize your VR Avatar Hat & Face"
+                        >
+                          <Sparkles size={12} />
+                          <span>Drip</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </aside>
+            </>
+          )}
+        </div>
+
+        {/* Unified Collision-Proof RIGHT HUD Column: Right Opponent Badge + Last Discard + Loan Shark Toast */}
+        <div className="mj-right-hud-column">
+          {renderFloatingBadge(rightSeat, 'right')}
+
+          {/* BIG Crystal-Clear 2D "Last Discard" Spotlight Card (tap to zoom all discards!) */}
+          {hand.lastDiscard && (
+            <button
+              type="button"
+              className="mj-last-discard-card"
+              onClick={() => setDiscardInspectorOpen((o) => !o)}
+              title="Latest discard — tap to view all discards big & clear"
+              aria-label={`Latest discard: ${formatTileName(hand.lastDiscard.tile.kind)} by ${room.seats[hand.lastDiscard.seat].name}. Tap to inspect all discards.`}
+            >
+              <span className="mj-last-discard-card__eyebrow">
+                <Eye size={11} />
+                <span>LAST TILE</span>
+              </span>
+              <div className="mj-last-discard-card__tile">
+                <MahjongTile kind={hand.lastDiscard.tile.kind} size="md" highlighted showIndex />
               </div>
-            </div>
-          </div>
-        )}
+              <div className="mj-last-discard-card__meta">
+                <strong>{formatTileShort(hand.lastDiscard.tile.kind)}</strong>
+                <span>{formatShortTargetName(room.seats[hand.lastDiscard.seat].name)}</span>
+              </div>
+            </button>
+          )}
+
+          {rightColumnExtra}
+        </div>
+
+        {!bottomHud && renderFloatingBadge(bottomSeat, 'bottom')}
+
+        {/* Full Crisp 2D Discard Inspector Overlay (Portaled to body so it never clips under Topbar/Toasts!) */}
+        {discardInspectorOpen &&
+          createPortal(
+            <div
+              className="mj-discard-zoom-backdrop"
+              onPointerDown={(e) => {
+                discardBackdropDownRef.current = e.target === e.currentTarget;
+              }}
+              onClick={(e) => {
+                if (discardBackdropDownRef.current && e.target === e.currentTarget) {
+                  discardBackdropDownRef.current = false;
+                  setDiscardInspectorOpen(false);
+                }
+              }}
+            >
+              <div className="mj-discard-zoom" role="dialog" aria-modal="true" aria-label="All Discarded Tiles">
+                <div className="mj-discard-zoom__head">
+                  <div className="mj-discard-zoom__title">
+                    <Eye size={14} />
+                    <span>Table Discards (Big View)</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="mj-icon-btn mj-discard-zoom__close"
+                    onClick={() => setDiscardInspectorOpen(false)}
+                    aria-label="Close big discard view"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className="mj-discard-zoom__rows">
+                  {([topSeat, leftSeat, rightSeat, bottomSeat] as SeatIndex[]).map((seatIdx) => {
+                    const p = room.seats[seatIdx];
+                    const discs = hand.players[seatIdx].discards;
+                    const wind = WIND_LABELS[SEAT_WINDS[seatIdx]];
+                    return (
+                      <div key={seatIdx} className="mj-discard-zoom__row">
+                        <div className="mj-discard-zoom__seat">
+                          <span className="mj-wind-chip">{wind.zh}</span>
+                          <strong>{p.name}</strong>
+                          <span>({discs.length})</span>
+                        </div>
+                        <div className="mj-discard-zoom__tiles">
+                          {discs.length === 0 ? (
+                            <span className="mj-discard-zoom__empty">No discards yet</span>
+                          ) : (
+                            discs.map((entry) => (
+                              <MahjongTile
+                                key={entry.tile.id}
+                                kind={entry.tile.kind}
+                                size="sm"
+                                highlighted={hand.lastDiscard?.tile.id === entry.tile.id}
+                                claimed={entry.claimedBy !== null}
+                                showIndex
+                              />
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )}
 
         {/* Cheeky Non-VR Slap Bait Toast when a friend attacks you from VR Fun! */}
         {!chaosMode && nonVrBaitToast && (
@@ -3582,7 +4123,7 @@ export function MahjongTable3D({
 
         {/* Meme Soundboard & Salty Quips Popover */}
         {chaosMode && soundboardOpen && (
-          <div className="mj-chaos-popover" role="dialog" aria-label="Meme Soundboard">
+          <div className={`mj-chaos-popover ${dockCollapsed ? 'is-dock-collapsed' : ''}`} role="dialog" aria-label="Meme Soundboard">
             <div className="mj-chaos-popover__head">
               <strong>🔊 Meme Soundboard</strong>
               <button
@@ -3629,7 +4170,7 @@ export function MahjongTable3D({
 
         {/* VR Avatar Drip Customizer Popover (Synced Live to All Friends!) */}
         {chaosMode && avatarPickerOpen && avatarStyle && onUpdateAvatarStyle && (
-          <div className="mj-chaos-popover mj-chaos-popover--drip" role="dialog" aria-label="VR Avatar Drip">
+          <div className={`mj-chaos-popover mj-chaos-popover--drip ${dockCollapsed ? 'is-dock-collapsed' : ''}`} role="dialog" aria-label="VR Avatar Drip">
             <div className="mj-chaos-popover__head">
               <strong>🎩 Your VR Avatar Drip</strong>
               <button
@@ -3692,288 +4233,8 @@ export function MahjongTable3D({
         )}
       </div>
 
-      {/* Unified Floating Bottom HUD Stack Over Full-Bleed 3D Parlor Room (Zero Overlap!) */}
-      <div className="mj-fullroom-bottom-stack">
-        {bottomHud && (
-          <div className="mj-fullroom-hud-row">
-            {renderFloatingBadge(bottomSeat, 'bottom')}
-          </div>
-        )}
-
-        {/* Dedicated Non-Overlapping VR Chaos 3.0 Sandbox Arsenal (Directional Targets + Board + Raids + Freeroam + Clip!) */}
-        {chaosMode && (
-        <div className="mj-chaos-bar" role="toolbar" aria-label="VR Chaos slapstick arsenal">
-          <div className="mj-chaos-targets" aria-label="Pick opponent target">
-            {(
-              [
-                { side: 'left' as const, arrow: '←', seat: leftSeat, label: formatShortTargetName(room.seats[leftSeat].name) },
-                { side: 'top' as const, arrow: '↑', seat: topSeat, label: formatShortTargetName(room.seats[topSeat].name) },
-                { side: 'right' as const, arrow: '→', seat: rightSeat, label: formatShortTargetName(room.seats[rightSeat].name) },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.side}
-                type="button"
-                className={`mj-chaos-target-btn ${chaosTargetSide === t.side ? 'is-active' : ''}`}
-                onClick={() => {
-                  setChaosTargetSide(t.side);
-                  soundEngine.playSelect();
-                }}
-                title={`Target ${room.seats[t.seat].name}`}
-              >
-                {t.arrow} {t.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="mj-chaos-btns">
-            <button
-              type="button"
-              className={`mj-chaos-btn is-slap ${armedWeapon === 'slap' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('slap')}
-              title="Backhand slap (also arms quick-tap on faces!)"
-            >
-              <Hand size={13} />
-              <span>Slap</span>
-            </button>
-            {!isSpectator && (
-              <button
-                type="button"
-                className="mj-chaos-btn is-yeet"
-                disabled={
-                  !canDiscard ||
-                  selectedTileId === null ||
-                  (lockedTileId !== null && lockedTileId !== selectedTileId) ||
-                  Boolean(riichiAllowedTileIds && !riichiAllowedTileIds.has(selectedTileId))
-                }
-                onClick={() => {
-                  if (!canDiscard || selectedTileId === null) return;
-                  if (lockedTileId !== null && lockedTileId !== selectedTileId) return;
-                  if (riichiAllowedTileIds && !riichiAllowedTileIds.has(selectedTileId)) return;
-                  const tileObj = hand.players[bottomSeat].concealed?.find(
-                    (t) => t.id === selectedTileId,
-                  );
-                  triggerLocalChaos(
-                    'tile_bonk',
-                    seatBySideRef.current[chaosTargetSide],
-                    tileObj?.kind ?? null,
-                  );
-                  onDiscardTile(selectedTileId);
-                }}
-                title="Discard selected tile by chucking it at their forehead!"
-              >
-                <span>🀄 Yeet</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className={`mj-chaos-btn ${armedWeapon === 'slipper' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('slipper')}
-              title="Throw flying Asian mom slipper (拖鞋)!"
-            >
-              <span>🩴</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${armedWeapon === 'coffee' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('coffee')}
-              title="Splash hot kopi / HK milk tea on them!"
-            >
-              <span>☕</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${armedWeapon === 'pie' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('pie')}
-              title="Whipped cream pie to the face!"
-            >
-              <span>🥧</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${armedWeapon === 'tomato' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('tomato')}
-              title="Splat a fresh tomato on them!"
-            >
-              <span>🍅</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${armedWeapon === 'boba' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('boba')}
-              title="Throw iced boba tea"
-            >
-              <span>🧋</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${armedWeapon === 'plunger' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('plunger')}
-              title="Stick a toilet plunger to their forehead!"
-            >
-              <span>🪠</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${armedWeapon === 'firecracker' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('firecracker')}
-              title="Toss Kowloon firecrackers (4s smoke bomb!)"
-            >
-              <span>🧨</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${armedWeapon === 'incense' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('incense')}
-              title="Burn lucky incense (might set their hat on fire!)"
-            >
-              <span>🪔</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${armedWeapon === 'ricochet_duck' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('ricochet_duck')}
-              title="Ricochet Frame-Someone Duck (bounces off them into a neighbor!)"
-            >
-              <span>🪃</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${armedWeapon === 'cash' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('cash')}
-              title="Blast them with a cash cannon!"
-            >
-              <span>💵</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${armedWeapon === 'chicken' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('chicken')}
-              title="Chuck a screaming rubber chicken (Helium voice curse!)"
-            >
-              <span>🐔</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${armedWeapon === 'duck' ? 'is-armed' : ''}`}
-              onClick={() => fireArmedWeapon('duck')}
-              title="Throw squeaky rubber duck"
-            >
-              <span>🦆</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn is-flip-hold ${flipHoldProgress > 0 ? 'is-charging' : ''}`}
-              onPointerDown={handleSlamPointerDown}
-              onPointerUp={handleSlamPointerUp}
-              onPointerLeave={cancelSlamHold}
-              onPointerCancel={cancelSlamHold}
-              onContextMenu={(e) => e.preventDefault()}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  triggerLocalChaos('table_slam', null, null);
-                }
-              }}
-              title="Tap to Slam Table — HOLD to FLIP THE TABLE (Zero-G VHS Rewind)!!"
-            >
-              <span
-                className="mj-flip-fill"
-                style={{ width: `${flipHoldProgress}%` }}
-                aria-hidden="true"
-              />
-              <span>💥</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${whiteboardOpen ? 'is-armed' : ''}`}
-              onClick={() => {
-                soundEngine.playSelect();
-                setWhiteboardOpen((o) => !o);
-              }}
-              title="Draw on the shared back-wall parlor whiteboard!"
-            >
-              <Palette size={13} />
-              <span>Board</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${freeroamSpot !== 'seat' ? 'is-armed' : ''}`}
-              onClick={() => handleSelectFreeroamSpot(freeroamSpot === 'seat' ? 'peek_top' : 'seat')}
-              title="Stand Up & Roam Parlor (Flip light switch or peek-cheat behind chairs!)"
-            >
-              <Footprints size={13} />
-              <span>Walk</span>
-            </button>
-            {onTriggerRaid && (
-              <button
-                type="button"
-                className={`mj-chaos-btn ${room.activeRaid ? 'is-armed' : ''}`}
-                onClick={() => {
-                  const kinds: ('police_raid' | 'blackout' | 'musical_chairs')[] = [
-                    'police_raid',
-                    'blackout',
-                    'musical_chairs',
-                  ];
-                  const nextKind = kinds[Math.floor(Math.random() * kinds.length)]!;
-                  soundEngine.playPoliceSiren();
-                  onTriggerRaid(nextKind);
-                }}
-                title="Trigger a Live Parlor Raid (Police Raid / Blackout / Musical Chairs)!"
-              >
-                <Siren size={13} />
-                <span>Raid</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className={`mj-chaos-btn ${clipRecording ? 'is-recording' : ''}`}
-              onClick={handleToggleClipRecord}
-              title="Record a 9:16 vertical TikTok/Reels highlight clip (up to 15s)!"
-            >
-              <Clapperboard size={13} />
-              <span>{clipRecording ? `${15 - clipSeconds}s` : 'Clip'}</span>
-            </button>
-            <button
-              type="button"
-              className={`mj-chaos-btn ${soundboardOpen ? 'is-armed' : ''}`}
-              onClick={() => {
-                setSoundboardOpen((o) => !o);
-                setAvatarPickerOpen(false);
-              }}
-              title="Meme Soundboard & Salty Shouts"
-            >
-              <Volume2 size={13} />
-            </button>
-            {avatarStyle && onUpdateAvatarStyle && (
-              <button
-                type="button"
-                className={`mj-chaos-btn ${avatarPickerOpen ? 'is-armed' : ''}`}
-                onClick={() => {
-                  setAvatarPickerOpen((o) => !o);
-                  setSoundboardOpen(false);
-                }}
-                title="Customize your VR Avatar Hat & Face"
-              >
-                <Sparkles size={13} />
-              </button>
-            )}
-            {onExitChaos && (
-              <button
-                type="button"
-                className="mj-chaos-btn is-exit"
-                onClick={onExitChaos}
-                title="Switch back to calm Normal 3D Table"
-              >
-                <span>Normal</span>
-              </button>
-            )}
-          </div>
-        </div>
-        )}
-
-        {bottomHud}
-      </div>
+      {/* Ultra-Slim Floating Bottom HUD Stack Over Full-Bleed 3D Parlor Room (Zero Table Obstruction!) */}
+      {bottomHud && <div className="mj-fullroom-bottom-stack">{bottomHud}</div>}
     </div>
   );
 }
