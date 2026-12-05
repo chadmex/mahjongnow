@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { TileKind, VrAvatarStyle } from '@mahjongnow/engine';
+import type { SeatActivityKind, TileKind, VrAvatarStyle } from '@mahjongnow/engine';
 import { getTileFaceTexture } from './tileTextures';
 
 export type ChaosSide = 'top' | 'left' | 'right';
@@ -42,6 +42,12 @@ export interface VrAvatarRig {
   shockMouth: THREE.Mesh;
   leftHand: THREE.Group;
   rightHand: THREE.Group;
+  heldPropGroup: THREE.Group;
+  heldPropKind: string | null;
+  presenceActivity: SeatActivityKind;
+  aimSide: ChaosSide | 'bottom' | null;
+  lookX: number;
+  lookY: number;
   starsGroup: THREE.Group;
   pieSplat: THREE.Group;
   tomatoSplat: THREE.Group;
@@ -125,6 +131,16 @@ export interface VrChaosSystem {
   triggerHatFire: (side: ChaosSide) => void;
   clearActiveChaos: () => void;
   setPointerAim: (ndcX: number, ndcY: number) => void;
+  setAvatarPresence: (
+    side: ChaosSide,
+    presence: {
+      activity: SeatActivityKind;
+      holdingProp?: string | null;
+      aimSide?: ChaosSide | 'bottom' | null;
+      lookX?: number;
+      lookY?: number;
+    } | null,
+  ) => void;
   launchSlap: (
     fromSide: ChaosSide | 'bottom',
     targetSide: ChaosSide | 'bottom',
@@ -141,6 +157,7 @@ export interface VrChaosSystem {
     targetSide: ChaosSide | 'bottom',
     tileKind?: TileKind | null,
     onImpact?: () => void,
+    customStartPos?: THREE.Vector3 | null,
   ) => void;
   parryIncomingProjectile: (
     nowMs: number,
@@ -603,6 +620,52 @@ function makeIncenseBundle(): THREE.Group {
   }
   g.scale.setScalar(1.1);
   return g;
+}
+
+function makeMarkerProp(): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.08, 0.85, 10),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 }),
+  );
+  const cap = new THREE.Mesh(
+    new THREE.ConeGeometry(0.08, 0.24, 10),
+    new THREE.MeshStandardMaterial({ color: 0xe03a2d, emissive: 0x5c0f08, emissiveIntensity: 0.4 }),
+  );
+  cap.position.y = 0.54;
+  g.add(body, cap);
+  g.rotation.x = Math.PI / 3;
+  return g;
+}
+
+/** Shared 3D prop factory used by thrown projectiles, avatar held hands, AND physical draggable parlor props! */
+export function createChaosPropMesh(
+  kind: VrChaosPropKind,
+  tileKind?: TileKind | null,
+): THREE.Group {
+  return kind === 'slipper'
+    ? makeSlipper()
+    : kind === 'pie'
+      ? makeCreamPie()
+      : kind === 'tomato'
+        ? makeTomato()
+        : kind === 'coffee'
+          ? makeCoffeeCup()
+          : kind === 'duck' || kind === 'ricochet_duck'
+            ? makeRubberDuck()
+            : kind === 'boba'
+              ? makeBobaCup()
+              : kind === 'plunger'
+                ? makePlunger()
+                : kind === 'cash'
+                  ? makeCashBundle()
+                  : kind === 'chicken'
+                    ? makeRubberChicken()
+                    : kind === 'firecracker'
+                      ? makeFirecracker()
+                      : kind === 'incense'
+                        ? makeIncenseBundle()
+                        : makeFlyingTileProp(tileKind);
 }
 
 /** Wobbling Forehead Plunger stuck right onto a victim's face! */
@@ -1086,6 +1149,9 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
   leftHand.position.set(-1.38, 1.32, 0.96);
   const rightHand = makeVrMitten();
   rightHand.position.set(1.38, 1.32, 0.96);
+  const heldPropGroup = new THREE.Group();
+  heldPropGroup.position.set(0, 0.34, 0.28);
+  rightHand.add(heldPropGroup);
   bodyGroup.add(leftHand, rightHand);
 
   const rig: VrAvatarRig = {
@@ -1111,6 +1177,12 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     shockMouth,
     leftHand,
     rightHand,
+    heldPropGroup,
+    heldPropKind: null,
+    presenceActivity: 'idle',
+    aimSide: null,
+    lookX: 0,
+    lookY: 0,
     starsGroup,
     pieSplat,
     tomatoSplat,
@@ -1591,6 +1663,33 @@ export function createVrChaosSystem(): VrChaosSystem {
       system.projectiles.length = 0;
     },
 
+    setAvatarPresence(side, presence) {
+      const rig = avatars[side];
+      if (!rig) return;
+      const nextActivity: SeatActivityKind = presence?.activity ?? 'idle';
+      const nextProp =
+        nextActivity === 'drawing' ? 'marker' : presence?.holdingProp ?? null;
+      rig.presenceActivity = nextActivity;
+      rig.aimSide = presence?.aimSide ?? null;
+      rig.lookX = presence?.lookX ?? 0;
+      rig.lookY = presence?.lookY ?? 0;
+
+      if (rig.heldPropKind !== nextProp) {
+        while (rig.heldPropGroup.children.length > 0) {
+          const child = rig.heldPropGroup.children[0]!;
+          rig.heldPropGroup.remove(child);
+        }
+        rig.heldPropKind = nextProp;
+        if (nextProp === 'marker') {
+          rig.heldPropGroup.add(makeMarkerProp());
+        } else if (nextProp) {
+          const propMesh = createChaosPropMesh(nextProp as VrChaosPropKind);
+          propMesh.scale.setScalar(0.85);
+          rig.heldPropGroup.add(propMesh);
+        }
+      }
+    },
+
     launchSlap(fromSide, targetSide, onImpact) {
       if (fromSide === 'bottom') {
         povThrowDuration = 0.34;
@@ -1650,37 +1749,14 @@ export function createVrChaosSystem(): VrChaosSystem {
       });
     },
 
-    launchProp(kind, fromSide, targetSide, tileKind, onImpact) {
+    launchProp(kind, fromSide, targetSide, tileKind, onImpact, customStartPos) {
       if (fromSide === 'bottom') {
         povThrowDuration = 0.34;
         povThrowTimer = 0.34;
         povThrowAimX = targetSide === 'left' ? -2.8 : targetSide === 'right' ? 1.2 : -0.9;
       }
-      const mesh =
-        kind === 'slipper'
-          ? makeSlipper()
-          : kind === 'pie'
-            ? makeCreamPie()
-            : kind === 'tomato'
-              ? makeTomato()
-              : kind === 'coffee'
-                ? makeCoffeeCup()
-                : kind === 'duck' || kind === 'ricochet_duck'
-                  ? makeRubberDuck()
-                  : kind === 'boba'
-                    ? makeBobaCup()
-                    : kind === 'plunger'
-                      ? makePlunger()
-                      : kind === 'cash'
-                        ? makeCashBundle()
-                        : kind === 'chicken'
-                          ? makeRubberChicken()
-                          : kind === 'firecracker'
-                            ? makeFirecracker()
-                            : kind === 'incense'
-                              ? makeIncenseBundle()
-                              : makeFlyingTileProp(tileKind);
-      const startPos = getSideOriginPos(fromSide);
+      const mesh = createChaosPropMesh(kind, tileKind);
+      const startPos = customStartPos ? customStartPos.clone() : getSideOriginPos(fromSide);
       const targetPos = getTargetFacePos(targetSide);
       mesh.position.copy(startPos);
       projectilesGroup.add(mesh);
@@ -1981,9 +2057,39 @@ export function createVrChaosSystem(): VrChaosSystem {
           rig.rightHand.position.y = 1.98 + Math.cos(elapsed * 28) * 0.48;
         } else {
           const angryShake = rig.rageLevel >= 3 ? Math.sin(t * 42) * 0.055 : 0;
-          rig.headPivot.rotation.x *= 0.85;
-          rig.headPivot.rotation.z = rig.headPivot.rotation.z * 0.85 + angryShake;
-          rig.headPivot.rotation.y = Math.sin(t * 1.15 + rig.phaseOffset) * 0.16;
+          const act = rig.presenceActivity;
+          let targetHeadY = Math.sin(t * 1.15 + rig.phaseOffset) * 0.16;
+          let targetHeadX = 0;
+
+          if (act === 'drawing') {
+            targetHeadY = rig.side === 'top' ? 2.4 : rig.side === 'left' ? -0.9 : 0.9;
+            targetHeadX = -0.18;
+          } else if (act === 'grabbing_prop') {
+            if (rig.aimSide === 'bottom') targetHeadY = 0;
+            else if (rig.aimSide === 'left') targetHeadY = rig.side === 'top' ? -0.65 : 0.4;
+            else if (rig.aimSide === 'right') targetHeadY = rig.side === 'top' ? 0.65 : -0.4;
+            else targetHeadY = rig.lookX * 0.55;
+            targetHeadX = -0.08 + rig.lookY * 0.2;
+          } else if (act === 'typing') {
+            targetHeadX = 0.24;
+            targetHeadY = Math.sin(t * 5) * 0.08;
+          } else if (act === 'picking_tile') {
+            targetHeadX = 0.28;
+            targetHeadY = rig.lookX * 0.4;
+          } else if (act === 'peeking') {
+            targetHeadY = Math.sin(t * 2.2) * 0.55;
+            targetHeadX = 0.12;
+          } else if (rig.lookX !== 0 || rig.lookY !== 0) {
+            targetHeadY = rig.lookX * 0.38;
+            targetHeadX = -rig.lookY * 0.18;
+          }
+
+          rig.headPivot.rotation.x += (targetHeadX - rig.headPivot.rotation.x) * Math.min(1, dtSec * 8);
+          rig.headPivot.rotation.z =
+            rig.headPivot.rotation.z * 0.85 +
+            angryShake +
+            (act === 'peeking' ? Math.sin(t * 2.5) * 0.18 : 0);
+          rig.headPivot.rotation.y += (targetHeadY - rig.headPivot.rotation.y) * Math.min(1, dtSec * 8);
           rig.hatGroup.position.y = 1.64;
           rig.hatGroup.rotation.set(0, 0, 0);
           rig.starsGroup.visible = false;
@@ -1998,26 +2104,54 @@ export function createVrChaosSystem(): VrChaosSystem {
             rig.normalMouth.scale.set(1, 1, 1);
           }
 
-          const browAngle = rig.rageLevel >= 2 ? 0.36 : isTurn ? 0.16 : 0;
+          const browAngle =
+            rig.rageLevel >= 2 || act === 'grabbing_prop' ? 0.36 : isTurn ? 0.16 : 0;
           rig.leftBrow.rotation.z = -browAngle;
           rig.rightBrow.rotation.z = browAngle;
 
-          const handLift =
-            rig.victoryTime > 0
-              ? 0.95
-              : isTurn
-                ? 0.34
-                : isSpeaking
-                  ? 0.22
-                  : rig.rageLevel >= 3
-                    ? 0.3
-                    : 0;
-          const handFreq = rig.victoryTime > 0 ? 15 : rig.rageLevel >= 3 ? 14 : isSpeaking ? 9.5 : 2.7;
-          const handAmp = rig.victoryTime > 0 ? 0.45 : rig.rageLevel >= 3 ? 0.25 : isSpeaking ? 0.22 : 0.11;
-          rig.leftHand.position.y =
-            1.32 + handLift + Math.sin(t * handFreq + rig.phaseOffset) * handAmp;
-          rig.rightHand.position.y =
-            1.32 + handLift + Math.cos(t * handFreq + rig.phaseOffset) * handAmp;
+          if (act === 'typing') {
+            rig.leftHand.position.set(-0.62, 1.38 + Math.abs(Math.sin(t * 22)) * 0.22, 1.25);
+            rig.rightHand.position.set(0.62, 1.38 + Math.abs(Math.cos(t * 22)) * 0.22, 1.25);
+          } else if (act === 'drawing') {
+            rig.leftHand.position.set(-1.32, 1.32, 0.92);
+            rig.rightHand.position.set(
+              1.15 + Math.sin(t * 9) * 0.45,
+              2.55 + Math.cos(t * 13) * 0.32,
+              0.7,
+            );
+          } else if (act === 'grabbing_prop') {
+            rig.leftHand.position.set(-1.38, 1.42, 0.96);
+            rig.rightHand.position.set(
+              1.42 + Math.sin(t * 11) * 0.18,
+              2.62 + Math.cos(t * 11) * 0.16,
+              1.25,
+            );
+          } else {
+            const handLift =
+              rig.victoryTime > 0
+                ? 0.95
+                : isTurn || act === 'picking_tile'
+                  ? 0.34
+                  : isSpeaking
+                    ? 0.22
+                    : rig.rageLevel >= 3
+                      ? 0.3
+                      : 0;
+            const handFreq =
+              rig.victoryTime > 0 ? 15 : rig.rageLevel >= 3 ? 14 : isSpeaking ? 9.5 : 2.7;
+            const handAmp =
+              rig.victoryTime > 0 ? 0.45 : rig.rageLevel >= 3 ? 0.25 : isSpeaking ? 0.22 : 0.11;
+            rig.leftHand.position.set(
+              -1.38,
+              1.32 + handLift + Math.sin(t * handFreq + rig.phaseOffset) * handAmp,
+              0.96,
+            );
+            rig.rightHand.position.set(
+              1.38,
+              1.32 + handLift + Math.cos(t * handFreq + rig.phaseOffset) * handAmp,
+              0.96,
+            );
+          }
         }
       }
 

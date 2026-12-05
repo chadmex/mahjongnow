@@ -33,11 +33,14 @@ import type {
   RoomStatus,
   RoomWatchState,
   RulesetId,
+  SeatActivityKind,
   SeatIndex,
   SeatParticipant,
+  SeatPresence,
   TileKind,
   VoiceParticipant,
   VrAvatarStyle,
+  WhiteboardStroke,
   WindCode,
 } from '@mahjongnow/engine';
 import { generateDefaultAvatarStyle } from './sessions.js';
@@ -269,6 +272,9 @@ interface RoomRecord {
   voicePeers: Map<string, VoicePeerSlot>;
   chatMessages: ChatMessage[];
   nextChatId: number;
+  whiteboardStrokes: WhiteboardStroke[];
+  lastBotBanterAt: Partial<Record<SeatIndex, number>>;
+  lastBotBanterText: Partial<Record<SeatIndex, string>>;
   /** Applied action IDs to guarantee idempotent retries (no double discard or claim) */
   appliedActionIds: Set<string>;
   /** Connected websockets keyed by socket, storing viewer guestId */
@@ -508,6 +514,9 @@ export class RoomManager {
       voicePeers: new Map(),
       chatMessages: [],
       nextChatId: 1,
+      whiteboardStrokes: [],
+      lastBotBanterAt: {},
+      lastBotBanterText: {},
       appliedActionIds: new Set<string>(),
       sockets: new Map(),
       botTimer: null,
@@ -651,12 +660,24 @@ export class RoomManager {
   ): void {
     const slot = room.seats[seat];
     if (!slot || slot.kind !== 'bot') return;
+    const now = Date.now();
+    // Prevent chat flooding when someone rapid-fires props at a bot (seen in real playtests!)
+    const cooldownMs = category === 'hitByProp' || category === 'revenge' ? 4200 : 1800;
+    const prevAt = room.lastBotBanterAt[seat] ?? 0;
+    if (now - prevAt < cooldownMs) return;
+
     const persona = BOT_PERSONAS[slot.personaId ?? DEFAULT_BOT_PERSONA_ORDER[seat % 4]!];
-    const line = pickRandom(persona.quips[category]);
+    const pool = persona.quips[category];
+    const lastText = room.lastBotBanterText[seat];
+    const freshPool = pool.length > 1 ? pool.filter((q) => q !== lastText) : pool;
+    const line = pickRandom(freshPool);
+    room.lastBotBanterAt[seat] = now;
+    room.lastBotBanterText[seat] = line;
+
     this.pushSystemOrBotChat(room, seat, slot.name, line, `bot:${persona.id}`);
     this.broadcastJson(room, {
       type: 'table_reaction',
-      id: Date.now() + Math.random(),
+      id: now + Math.random(),
       guestId: `bot:${persona.id}`,
       seat,
       name: slot.name,
@@ -2013,6 +2034,157 @@ export class RoomManager {
     }
   }
 
+  /** Append & broadcast a real-time stroke or stamp on the shared 3D back-wall whiteboard */
+  addWhiteboardStroke(
+    code: string,
+    session: GuestSession,
+    input: {
+      id?: string;
+      color?: string;
+      width?: number;
+      points?: unknown;
+      stamp?: string;
+    },
+  ): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || !this.isRoomMemberOrSpectator(room, session.guestId)) return false;
+
+    const cleanColor =
+      typeof input.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(input.color.trim())
+        ? input.color.trim()
+        : '#18181b';
+    const cleanWidth =
+      typeof input.width === 'number' && Number.isFinite(input.width)
+        ? Math.max(1, Math.min(28, input.width))
+        : 4;
+    const cleanStamp =
+      typeof input.stamp === 'string' && input.stamp.trim().length > 0
+        ? input.stamp.trim().slice(0, 8)
+        : undefined;
+
+    const cleanPoints: [number, number][] = [];
+    if (Array.isArray(input.points)) {
+      for (const pt of input.points.slice(0, 140)) {
+        if (
+          Array.isArray(pt) &&
+          pt.length >= 2 &&
+          typeof pt[0] === 'number' &&
+          typeof pt[1] === 'number' &&
+          Number.isFinite(pt[0]) &&
+          Number.isFinite(pt[1])
+        ) {
+          cleanPoints.push([
+            Math.max(0, Math.min(1, Number(pt[0].toFixed(4)))),
+            Math.max(0, Math.min(1, Number(pt[1].toFixed(4)))),
+          ]);
+        }
+      }
+    }
+    if (cleanPoints.length === 0) return false;
+
+    const stroke: WhiteboardStroke = {
+      id:
+        typeof input.id === 'string' && input.id.trim().length > 0
+          ? input.id.trim().slice(0, 48)
+          : `wb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      guestId: session.guestId,
+      name: session.name,
+      color: cleanColor,
+      width: cleanWidth,
+      points: cleanPoints,
+      stamp: cleanStamp,
+    };
+
+    room.whiteboardStrokes =
+      room.whiteboardStrokes.length >= 350
+        ? [...room.whiteboardStrokes.slice(room.whiteboardStrokes.length - 349), stroke]
+        : [...room.whiteboardStrokes, stroke];
+    room.updatedAt = Date.now();
+    this.broadcastJson(room, { type: 'whiteboard_stroke', stroke });
+    return true;
+  }
+
+  /** Clear the shared 3D back-wall whiteboard */
+  clearWhiteboard(code: string, session: GuestSession): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || !this.isRoomMemberOrSpectator(room, session.guestId)) return false;
+    room.whiteboardStrokes = [];
+    room.updatedAt = Date.now();
+    this.broadcastJson(room, {
+      type: 'whiteboard_clear',
+      byGuestId: session.guestId,
+      byName: session.name,
+    });
+    return true;
+  }
+
+  /** Broadcast live ephemeral per-player activity (holding prop, aiming, drawing, typing, peeking) */
+  broadcastPresence(
+    code: string,
+    session: GuestSession,
+    input: {
+      activity?: SeatActivityKind;
+      detail?: string | null;
+      holdingProp?: string | null;
+      aimTargetSeat?: SeatIndex | null;
+      lookX?: number;
+      lookY?: number;
+    },
+  ): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || !this.isRoomMemberOrSpectator(room, session.guestId)) return false;
+    const VALID_ACTIVITIES: SeatActivityKind[] = [
+      'idle',
+      'thinking',
+      'picking_tile',
+      'grabbing_prop',
+      'drawing',
+      'typing',
+      'peeking',
+      'slapping',
+    ];
+    const activity: SeatActivityKind =
+      input.activity && VALID_ACTIVITIES.includes(input.activity) ? input.activity : 'idle';
+    const seat = this.findSeatForGuest(room, session.guestId);
+    const presence: SeatPresence = {
+      guestId: session.guestId,
+      seat,
+      name: session.name,
+      activity,
+      detail: typeof input.detail === 'string' ? input.detail.trim().slice(0, 40) : null,
+      holdingProp:
+        typeof input.holdingProp === 'string' ? input.holdingProp.trim().slice(0, 24) : null,
+      aimTargetSeat:
+        input.aimTargetSeat === 0 ||
+        input.aimTargetSeat === 1 ||
+        input.aimTargetSeat === 2 ||
+        input.aimTargetSeat === 3
+          ? input.aimTargetSeat
+          : null,
+      lookX:
+        typeof input.lookX === 'number' && Number.isFinite(input.lookX)
+          ? Math.max(-1, Math.min(1, Number(input.lookX.toFixed(3))))
+          : undefined,
+      lookY:
+        typeof input.lookY === 'number' && Number.isFinite(input.lookY)
+          ? Math.max(-1, Math.min(1, Number(input.lookY.toFixed(3))))
+          : undefined,
+      updatedAt: Date.now(),
+    };
+
+    const payload = JSON.stringify({ type: 'seat_presence', presence });
+    for (const [sock, gid] of room.sockets.entries()) {
+      if (gid !== session.guestId && sock.readyState === 1) {
+        try {
+          sock.send(payload);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return true;
+  }
+
   private broadcastRoom(room: RoomRecord): void {
     for (const [ws, guestId] of room.sockets.entries()) {
       if (ws.readyState !== 1) continue; // OPEN
@@ -2147,6 +2319,7 @@ export class RoomManager {
       partyModifiers: room.partyModifiers,
       activeRaid: room.activeRaid,
       loanSharkOffer: room.loanSharkOffer,
+      whiteboardStrokes: room.whiteboardStrokes,
     };
   }
 }

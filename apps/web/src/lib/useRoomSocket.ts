@@ -4,9 +4,12 @@ import type {
   BotSpeedMode,
   ClientRoomState,
   PlayerAction,
+  SeatActivityKind,
   SeatIndex,
+  SeatPresence,
   TileKind,
   VrAvatarStyle,
+  WhiteboardStroke,
 } from '@mahjongnow/engine';
 import {
   ApiError,
@@ -103,6 +106,9 @@ export interface RoomMediaHandlers {
   onWatchError?: (error: string) => void;
   onTableReaction?: (reaction: IncomingTableReaction) => void;
   onChaosEvent?: (event: IncomingChaosEvent) => void;
+  onSeatPresence?: (presence: SeatPresence) => void;
+  onWhiteboardStroke?: (stroke: WhiteboardStroke) => void;
+  onWhiteboardClear?: (byName: string) => void;
 }
 
 function makeActionId(): string {
@@ -246,6 +252,9 @@ export function useRoomConnection(roomCode: string | null) {
             signal?: IncomingVoiceSignal['signal'];
             data?: string;
             sr?: number;
+            stroke?: WhiteboardStroke;
+            byName?: string;
+            presence?: SeatPresence;
           };
 
           if (msg.type === 'pong') {
@@ -320,6 +329,25 @@ export function useRoomConnection(roomCode: string | null) {
               comboCount: typeof msg.comboCount === 'number' ? msg.comboCount : undefined,
               timestamp: msg.timestamp ?? Date.now(),
             });
+          } else if (msg.type === 'whiteboard_stroke' && msg.stroke) {
+            const incomingStroke = msg.stroke as WhiteboardStroke;
+            setRoomState((prev) => {
+              if (!prev) return prev;
+              const existing = prev.whiteboardStrokes ?? [];
+              if (existing.some((s) => s.id === incomingStroke.id)) return prev;
+              return {
+                ...prev,
+                whiteboardStrokes: [...existing.slice(-349), incomingStroke],
+              };
+            });
+            mediaHandlersRef.current.onWhiteboardStroke?.(incomingStroke);
+          } else if (msg.type === 'whiteboard_clear') {
+            setRoomState((prev) => (prev ? { ...prev, whiteboardStrokes: [] } : prev));
+            mediaHandlersRef.current.onWhiteboardClear?.(
+              typeof msg.byName === 'string' ? msg.byName : 'Someone',
+            );
+          } else if (msg.type === 'seat_presence' && msg.presence) {
+            mediaHandlersRef.current.onSeatPresence?.(msg.presence as SeatPresence);
           } else if (msg.type === 'error' && msg.reason === 'not_found') {
             setLoadError({ message: msg.error ?? 'Table not found.', reason: 'not_found' });
             setConnectionState('error');
@@ -644,6 +672,29 @@ export function useRoomConnection(roomCode: string | null) {
     [sendRaw],
   );
 
+  const sendWhiteboardStroke = useCallback(
+    (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) =>
+      sendRaw({ type: 'whiteboard_stroke', stroke }),
+    [sendRaw],
+  );
+
+  const sendWhiteboardClear = useCallback(
+    () => sendRaw({ type: 'whiteboard_clear' }),
+    [sendRaw],
+  );
+
+  const sendPresence = useCallback(
+    (payload: {
+      activity: SeatActivityKind;
+      detail?: string | null;
+      holdingProp?: string | null;
+      aimTargetSeat?: SeatIndex | null;
+      lookX?: number;
+      lookY?: number;
+    }) => sendRaw({ type: 'seat_presence', ...payload }),
+    [sendRaw],
+  );
+
   const setMediaHandlers = useCallback((handlers: Partial<RoomMediaHandlers>) => {
     mediaHandlersRef.current = { ...mediaHandlersRef.current, ...handlers };
   }, []);
@@ -685,6 +736,9 @@ export function useRoomConnection(roomCode: string | null) {
     sendRaidHide,
     sendLoanSharkAccept,
     sendBotSpeed,
+    sendWhiteboardStroke,
+    sendWhiteboardClear,
+    sendPresence,
     setMediaHandlers,
   };
 }

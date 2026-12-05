@@ -14,6 +14,7 @@ import type {
   PlayerAction,
   RoomMode,
   RulesetId,
+  SeatActivityKind,
   SeatIndex,
   TileKind,
   VrAvatarStyle,
@@ -489,6 +490,19 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             avatarStyle?: VrAvatarStyle;
             raidKind?: 'police_raid' | 'blackout' | 'musical_chairs';
             botSpeed?: BotSpeedMode;
+            stroke?: {
+              id?: string;
+              color?: string;
+              width?: number;
+              points?: unknown;
+              stamp?: string;
+            };
+            activity?: SeatActivityKind;
+            detail?: string | null;
+            holdingProp?: string | null;
+            aimTargetSeat?: SeatIndex | null;
+            lookX?: number;
+            lookY?: number;
           };
 
           if (parsed.type === 'ping') {
@@ -510,6 +524,11 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             parsed.type === 'music_signal'
           ) {
             if (!checkRate('rtc_signal', 120)) return;
+          } else if (
+            parsed.type === 'seat_presence' ||
+            parsed.type === 'whiteboard_stroke'
+          ) {
+            if (!checkRate('live_canvas', 45)) return;
           } else if (
             parsed.type === 'action' ||
             parsed.type === 'voice_join' ||
@@ -644,6 +663,28 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
 
           if (parsed.type === 'bot_speed_set' && parsed.botSpeed) {
             rooms.updateRoomSettings(roomCode, session, { botSpeed: parsed.botSpeed });
+            return;
+          }
+
+          if (parsed.type === 'whiteboard_stroke' && parsed.stroke) {
+            rooms.addWhiteboardStroke(roomCode, session, parsed.stroke);
+            return;
+          }
+
+          if (parsed.type === 'whiteboard_clear') {
+            rooms.clearWhiteboard(roomCode, session);
+            return;
+          }
+
+          if (parsed.type === 'seat_presence') {
+            rooms.broadcastPresence(roomCode, session, {
+              activity: parsed.activity,
+              detail: parsed.detail,
+              holdingProp: parsed.holdingProp,
+              aimTargetSeat: parsed.aimTargetSeat,
+              lookX: parsed.lookX,
+              lookY: parsed.lookY,
+            });
             return;
           }
 

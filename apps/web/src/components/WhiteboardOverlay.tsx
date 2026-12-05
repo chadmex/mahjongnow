@@ -1,0 +1,310 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Eraser, Trash2, X } from 'lucide-react';
+import type { WhiteboardStroke } from '@mahjongnow/engine';
+import { soundEngine } from '../lib/sound';
+
+interface WhiteboardOverlayProps {
+  open: boolean;
+  strokes: readonly WhiteboardStroke[];
+  localGuestId: string;
+  localName: string;
+  onStroke: (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) => void;
+  onLiveStrokePreview?: (stroke: WhiteboardStroke | null) => void;
+  onClear: () => void;
+  onClose: () => void;
+}
+
+const COLORS = [
+  { hex: '#18181b', label: 'Black' },
+  { hex: '#e03a2d', label: 'Red' },
+  { hex: '#2563eb', label: 'Blue' },
+  { hex: '#16a34a', label: 'Green' },
+  { hex: '#d97706', label: 'Gold' },
+  { hex: '#9333ea', label: 'Purple' },
+  { hex: '#f8fafc', label: 'Eraser' },
+] as const;
+
+const STAMPS = ['中', '發', '🤡', '💀', '🩴', '🔥'] as const;
+
+function drawStrokeToCtx(ctx: CanvasRenderingContext2D, s: WhiteboardStroke, w: number, h: number) {
+  if (s.stamp && s.points[0]) {
+    const [nx, ny] = s.points[0];
+    ctx.save();
+    ctx.font = `900 ${Math.round(36 + s.width * 2.5)}px "Noto Serif TC", "Apple Color Emoji", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = s.color;
+    ctx.fillText(s.stamp, nx * w, ny * h);
+    ctx.restore();
+    return;
+  }
+  if (s.points.length === 0) return;
+  ctx.save();
+  ctx.strokeStyle = s.color;
+  ctx.fillStyle = s.color;
+  ctx.lineWidth = Math.max(2.5, s.width * (w / 700));
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (s.points.length === 1) {
+    const [nx, ny] = s.points[0]!;
+    ctx.beginPath();
+    ctx.arc(nx * w, ny * h, ctx.lineWidth / 2, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(s.points[0]![0] * w, s.points[0]![1] * h);
+    for (let i = 1; i < s.points.length; i += 1) {
+      ctx.lineTo(s.points[i]![0] * w, s.points[i]![1] * h);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+export function WhiteboardOverlay({
+  open,
+  strokes,
+  localGuestId,
+  localName,
+  onStroke,
+  onLiveStrokePreview,
+  onClear,
+  onClose,
+}: WhiteboardOverlayProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [color, setColor] = useState<string>('#e03a2d');
+  const [brushWidth, setBrushWidth] = useState<number>(6);
+  const [activeStamp, setActiveStamp] = useState<string | null>(null);
+  const drawingRef = useRef<WhiteboardStroke | null>(null);
+
+  const repaint = (live: WhiteboardStroke | null = drawingRef.current) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const W = canvas.width;
+    const H = canvas.height;
+
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, '#fcfdfb');
+    grad.addColorStop(1, '#f1f5f9');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = 'rgba(100, 116, 139, 0.14)';
+    for (let y = 28; y < H - 16; y += 28) {
+      for (let x = 28; x < W - 16; x += 28) {
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+
+    for (const s of strokes) drawStrokeToCtx(ctx, s, W, H);
+    if (live) drawStrokeToCtx(ctx, live, W, H);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    repaint();
+  }, [open, strokes]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const getNormPoint = (e: React.PointerEvent<HTMLCanvasElement>): [number, number] => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    return [Number(nx.toFixed(4)), Number(ny.toFixed(4))];
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const pt = getNormPoint(e);
+
+    if (activeStamp) {
+      soundEngine.playSelect();
+      const stampStroke: Omit<WhiteboardStroke, 'guestId' | 'name'> = {
+        id: `wb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        color: color === '#f8fafc' ? '#18181b' : color,
+        width: brushWidth,
+        points: [pt],
+        stamp: activeStamp,
+      };
+      onStroke(stampStroke);
+      return;
+    }
+
+    const stroke: WhiteboardStroke = {
+      id: `wb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      guestId: localGuestId,
+      name: localName,
+      color,
+      width: color === '#f8fafc' ? Math.max(16, brushWidth * 2.4) : brushWidth,
+      points: [pt],
+    };
+    drawingRef.current = stroke;
+    repaint(stroke);
+    onLiveStrokePreview?.(stroke);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const cur = drawingRef.current;
+    if (!cur) return;
+    const pt = getNormPoint(e);
+    const last = cur.points[cur.points.length - 1];
+    if (last && Math.hypot(pt[0] - last[0], pt[1] - last[1]) < 0.004) return;
+    cur.points.push(pt);
+    if (cur.points.length >= 130) {
+      // Flush long strokes seamlessly in chunks so multiplayer sees continuous live drawing!
+      const flush = { ...cur, points: [...cur.points] };
+      onStroke({ id: flush.id, color: flush.color, width: flush.width, points: flush.points });
+      drawingRef.current = {
+        ...cur,
+        id: `wb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        points: [pt],
+      };
+    }
+    repaint(drawingRef.current);
+    onLiveStrokePreview?.(drawingRef.current);
+  };
+
+  const finishStroke = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const cur = drawingRef.current;
+    if (!cur) return;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    drawingRef.current = null;
+    onLiveStrokePreview?.(null);
+    onStroke({
+      id: cur.id,
+      color: cur.color,
+      width: cur.width,
+      points: cur.points,
+    });
+  };
+
+  return (
+    <div
+      className="mj-wb-backdrop"
+      role="dialog"
+      aria-label="Parlor Back-Wall Whiteboard"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="mj-wb-card">
+        <div className="mj-wb-head">
+          <div className="mj-wb-title">
+            <strong>🎨 Parlor Wall Whiteboard</strong>
+            <span>Draws live on the back wall for everyone in the room</span>
+          </div>
+          <button
+            type="button"
+            className="mj-icon-btn"
+            onClick={onClose}
+            aria-label="Close whiteboard"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <canvas
+          ref={canvasRef}
+          width={920}
+          height={460}
+          className="mj-wb-canvas"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={finishStroke}
+          onPointerCancel={finishStroke}
+        />
+
+        <div className="mj-wb-tools">
+          <div className="mj-wb-colors" role="radiogroup" aria-label="Marker colors">
+            {COLORS.map((c) => {
+              const isEraser = c.hex === '#f8fafc';
+              const active = !activeStamp && color === c.hex;
+              return (
+                <button
+                  key={c.hex}
+                  type="button"
+                  className={`mj-wb-swatch ${active ? 'is-active' : ''} ${isEraser ? 'is-eraser' : ''}`}
+                  style={{ backgroundColor: c.hex }}
+                  title={c.label}
+                  aria-label={c.label}
+                  onClick={() => {
+                    setActiveStamp(null);
+                    setColor(c.hex);
+                    soundEngine.playSelect();
+                  }}
+                >
+                  {isEraser && <Eraser size={13} color="#334155" />}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mj-wb-sizes">
+            {[
+              { v: 3, lbl: 'S' },
+              { v: 6, lbl: 'M' },
+              { v: 13, lbl: 'L' },
+            ].map((sz) => (
+              <button
+                key={sz.v}
+                type="button"
+                className={`mj-wb-chip ${brushWidth === sz.v ? 'is-active' : ''}`}
+                onClick={() => setBrushWidth(sz.v)}
+              >
+                {sz.lbl}
+              </button>
+            ))}
+          </div>
+
+          <div className="mj-wb-stamps">
+            {STAMPS.map((st) => (
+              <button
+                key={st}
+                type="button"
+                className={`mj-wb-chip ${activeStamp === st ? 'is-active' : ''}`}
+                onClick={() => {
+                  setActiveStamp((prev) => (prev === st ? null : st));
+                  soundEngine.playSelect();
+                }}
+                title={`Stamp ${st}`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="mj-btn mj-btn--danger mj-btn--sm"
+            onClick={() => {
+              soundEngine.playSelect();
+              onClear();
+            }}
+          >
+            <Trash2 size={13} />
+            <span>Clear</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -777,4 +777,122 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
     expect(cageRoom.seats[3].kind).toBe('bot');
     expect(cageRoom.hand?.players[0].concealedCount).toBe(17);
   });
+
+  it('syncs shared back-wall whiteboard strokes, live seat presence, and throttles bot chaos banter spam', async () => {
+    const built = await buildServer({ roomManagerOptions: { botDelayMs: 5000 } });
+    app = built.app;
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const wsBase = address.replace(/^http/, 'ws');
+
+    const hostCreate = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'private', name: 'BoardHost' },
+    });
+    const hostToken = hostCreate.headers['x-mahjongnow-session'] as string;
+    const hostRoom = hostCreate.json<ClientRoomState>();
+
+    const friendJoin = await app.inject({
+      method: 'POST',
+      url: `/api/rooms/${hostRoom.roomCode}/join`,
+      payload: { name: 'BoardFriend' },
+    });
+    const friendToken = friendJoin.headers['x-mahjongnow-session'] as string;
+
+    const wsA = await openWs(`${wsBase}/ws?room=${hostRoom.roomCode}&wsToken=${encodeURIComponent(hostToken)}`);
+    const wsB = await openWs(`${wsBase}/ws?room=${hostRoom.roomCode}&wsToken=${encodeURIComponent(friendToken)}`);
+    const readA = createWsReader(wsA);
+    const readB = createWsReader(wsB);
+
+    try {
+      // 1. Drawing a stroke on the back-wall whiteboard broadcasts live and persists in room state
+      wsA.send(
+        JSON.stringify({
+          type: 'whiteboard_stroke',
+          stroke: {
+            id: 'stroke-1',
+            color: '#e03a2d',
+            width: 6,
+            points: [
+              [0.12, 0.25],
+              [0.45, 0.62],
+            ],
+          },
+        }),
+      );
+      const wbMsgOnB = await readB.waitFor((m) => m.type === 'whiteboard_stroke');
+      const stroke = wbMsgOnB.stroke as { id: string; color: string; name: string; points: [number, number][] };
+      expect(stroke.id).toBe('stroke-1');
+      expect(stroke.color).toBe('#e03a2d');
+      expect(stroke.name).toBe('BoardHost');
+      expect(stroke.points).toHaveLength(2);
+
+      const persistedRes = await app.inject({
+        method: 'GET',
+        url: `/api/rooms/${hostRoom.roomCode}`,
+        headers: { 'x-mahjongnow-session': friendToken },
+      });
+      const persistedRoom = persistedRes.json<ClientRoomState>();
+      expect(persistedRoom.whiteboardStrokes?.length).toBe(1);
+      expect(persistedRoom.whiteboardStrokes?.[0]?.id).toBe('stroke-1');
+
+      // 2. Clearing the whiteboard wipes stored strokes & broadcasts whiteboard_clear
+      wsB.send(JSON.stringify({ type: 'whiteboard_clear' }));
+      const clearOnA = await readA.waitFor((m) => m.type === 'whiteboard_clear');
+      expect(clearOnA.byName).toBe('BoardFriend');
+
+      const clearedRes = await app.inject({
+        method: 'GET',
+        url: `/api/rooms/${hostRoom.roomCode}`,
+        headers: { 'x-mahjongnow-session': hostToken },
+      });
+      expect(clearedRes.json<ClientRoomState>().whiteboardStrokes).toEqual([]);
+
+      // 3. Live peer presence relays grabbing_prop / aiming / drawing to other peers in the room
+      wsA.send(
+        JSON.stringify({
+          type: 'seat_presence',
+          activity: 'grabbing_prop',
+          detail: 'Holding 🥧 Cream Pie',
+          holdingProp: 'pie',
+          aimTargetSeat: 1,
+          lookX: 0.35,
+          lookY: 0.15,
+        }),
+      );
+      const presOnB = await readB.waitFor((m) => m.type === 'seat_presence');
+      const pres = presOnB.presence as {
+        guestId: string;
+        activity: string;
+        holdingProp: string | null;
+        aimTargetSeat: number | null;
+      };
+      expect(pres.guestId).toBe(hostRoom.viewerGuestId);
+      expect(pres.activity).toBe('grabbing_prop');
+      expect(pres.holdingProp).toBe('pie');
+      expect(pres.aimTargetSeat).toBe(1);
+    } finally {
+      wsA.close();
+      wsB.close();
+    }
+
+    // 4. Rapidly pelting a bot in solo mode does NOT spam duplicate chat messages back-to-back
+    const soloRes = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'solo', name: 'SpamTester' },
+    });
+    const soloToken = soloRes.headers['x-mahjongnow-session'] as string;
+    const soloRoom = soloRes.json<ClientRoomState>();
+    const soloSession = built.sessions.getByToken(soloToken)!;
+    for (let i = 0; i < 6; i += 1) {
+      built.rooms.broadcastChaosEvent(soloRoom.roomCode, soloSession, {
+        kind: 'pie',
+        targetSeat: 1,
+      });
+    }
+    const afterPelting = built.rooms.getRoomState(soloRoom.roomCode, soloSession)!;
+    const botMsgs = afterPelting.chatMessages.filter((m) => m.seat === 1);
+    expect(botMsgs.length).toBeLessThanOrEqual(1);
+  });
 });

@@ -43,9 +43,12 @@ import type {
   Meld,
   PlayerAction,
   RulesetId,
+  SeatActivityKind,
   SeatIndex,
+  SeatPresence,
   TileKind,
   VrAvatarStyle,
+  WhiteboardStroke,
 } from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
 import { soundEngine } from '../lib/sound';
@@ -74,6 +77,7 @@ interface GameTableProps {
   mediaControls?: React.ReactNode;
   speakingGuestIds?: Set<string>;
   seatReactions?: Record<string, IncomingTableReaction>;
+  seatPresences?: Record<string, SeatPresence>;
   chaosEvents?: IncomingChaosEvent[];
   avatarStyle?: VrAvatarStyle;
   onUpdateAvatarStyle?: (style: VrAvatarStyle) => Promise<void>;
@@ -85,6 +89,16 @@ interface GameTableProps {
     tileKind?: TileKind,
     extra?: { stingerId?: string; comboCount?: number },
   ) => void;
+  onSendPresence?: (payload: {
+    activity: SeatActivityKind;
+    detail?: string | null;
+    holdingProp?: string | null;
+    aimTargetSeat?: SeatIndex | null;
+    lookX?: number;
+    lookY?: number;
+  }) => void;
+  onSendWhiteboardStroke?: (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) => void;
+  onSendWhiteboardClear?: () => void;
   onTakeOverBotSeat?: (seat?: SeatIndex) => Promise<void>;
   onTriggerRaid?: (kind: 'police_raid' | 'blackout' | 'musical_chairs') => void;
   onRaidHide?: () => void;
@@ -182,12 +196,16 @@ export function GameTable({
   mediaControls,
   speakingGuestIds,
   seatReactions,
+  seatPresences,
   chaosEvents = [],
   avatarStyle,
   onUpdateAvatarStyle,
   onSendChat,
   onSendReaction,
   onSendChaos,
+  onSendPresence,
+  onSendWhiteboardStroke,
+  onSendWhiteboardClear,
   onTakeOverBotSeat,
   onTriggerRaid,
   onRaidHide,
@@ -218,8 +236,13 @@ export function GameTable({
   const [celebratingHandNum, setCelebratingHandNum] = useState<number | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [externalFlipNonce, setExternalFlipNonce] = useState(0);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  // Open live table Chat sidebar by default on desktop (>= 1024px)
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
   const [drawerTab, setDrawerTab] = useState<'chat' | 'scores' | 'log'>('chat');
+  const typingPresenceTimerRef = useRef<number | null>(null);
+  const lastTypingSentAtRef = useRef<number>(0);
   const [chatInput, setChatInput] = useState('');
   const [seenLastChatId, setSeenLastChatId] = useState<number>(
     () => room.chatMessages[room.chatMessages.length - 1]?.id ?? 0,
@@ -366,6 +389,23 @@ export function GameTable({
       setSelectedTileId(null);
     }
   }, [myTiles, selectedTileId]);
+
+  // Broadcast live presence when selecting a tile on your turn so peers see you mulling over your discard!
+  useEffect(() => {
+    if (!onSendPresence || room.viewerSeat === null) return;
+    if (hand?.phase === 'discard' && hand.activeSeat === room.viewerSeat && selectedTileId !== null) {
+      onSendPresence({ activity: 'picking_tile', detail: 'Picking a tile…' });
+    }
+  }, [selectedTileId, hand?.phase, hand?.activeSeat, room.viewerSeat, onSendPresence]);
+
+  // Clean up typing-indicator presence timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (typingPresenceTimerRef.current) {
+        window.clearTimeout(typingPresenceTimerRef.current);
+      }
+    };
+  }, []);
 
   // Scan EVERY new history entry (not just the last one!) so KONG banners aren't skipped by immediate replacement draws!
   useEffect(() => {
@@ -1235,159 +1275,462 @@ export function GameTable({
 
       {/* Main Play Stage */}
       <div className="mj-stage-layout">
-        <main className="mj-table-viewport">
-          {isWebGl3D ? (
-            <div className="mj-table-3d-wrap">
-              <MahjongTable3D
-                room={room}
-                selectedTileId={selectedTileId}
-                canDiscard={categorizedLegal.canDiscard}
-                chaosMode={themeId === 'vr-chaos'}
-                chaosEvents={chaosEvents}
-                externalFlipNonce={externalFlipNonce}
-                avatarStyle={avatarStyle}
-                onUpdateAvatarStyle={onUpdateAvatarStyle}
-                riichiAllowedTileIds={riichiAllowedTileIds}
-                lockedTileId={lockedTileId}
-                highlightedTileKind={activeHighlightKind}
-                speakingGuestIds={speakingGuestIds}
-                seatReactions={seatReactions}
-                onSelectTile={setSelectedTileId}
-                onDiscardTile={handleDiscardOrRiichi}
-                onSendChaos={onSendChaos}
-                onSendReaction={onSendReaction}
-                onTriggerRaid={onTriggerRaid}
-                onRaidHide={onRaidHide}
-                onVoiceEffect={onVoiceEffect}
-                onEnterChaos={() => {
-                  setThemeId('vr-chaos');
-                  soundEngine.playSlap();
-                }}
-                onExitChaos={() => setThemeId('table-3d')}
-                onFallbackToClub={() => setThemeId('club')}
-              />
-              {callBanner && (
-                <div
-                  key={callBanner.id}
-                  className={`mj-call-stamp is-${callBanner.tone}`}
-                  aria-live="polite"
-                >
-                  <span className="mj-call-stamp__zh">{callBanner.zh}</span>
-                  <span className="mj-call-stamp__meta">
-                    <strong>{callBanner.en}</strong>
-                    {callBanner.actor && <span>{callBanner.actor}</span>}
-                  </span>
-                </div>
-              )}
-
-              {/* Stephen Chow-Style Live Commentator Caption (only big dramatic moments!) */}
-              {commentatorLine && (
-                <div key={commentatorLine.id} className="mj-commentator-bar" aria-live="polite">
-                  {commentatorLine.text}
-                </div>
-              )}
-
-              {/* Roaming 5th NPC Boss Ah Fatt Loan Shark Offer Toast */}
-              {room.loanSharkOffer &&
-                !room.loanSharkOffer.accepted &&
-                room.loanSharkOffer.targetSeat === room.viewerSeat &&
-                dismissedLoanId !== room.loanSharkOffer.id && (
-                  <div className="mj-loanshark-toast" role="alert">
-                    <div className="mj-loanshark-toast__body">
-                      <strong>🍲 Boss Ah Fatt (Parlor Loan Shark)</strong>
-                      <span>
-                        Need bailout chips? Take <strong>+{room.loanSharkOffer.amount} pts</strong> now
-                        (wear the Metal Pot of Shame!).
-                      </span>
-                    </div>
-                    <div className="mj-loanshark-toast__actions">
-                      <button
-                        type="button"
-                        className="mj-btn mj-btn--primary mj-btn--sm"
-                        onClick={() => {
-                          soundEngine.playLuckyCatBell();
-                          onAcceptLoanShark?.();
-                        }}
-                      >
-                        Take +{room.loanSharkOffer.amount}
-                      </button>
-                      <button
-                        type="button"
-                        className="mj-icon-btn"
-                        aria-label="Decline loan offer"
-                        onClick={() => setDismissedLoanId(room.loanSharkOffer?.id ?? null)}
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-              {/* 1.6s Celebration Cut-In Beat before RoundResultModal opens (tap to skip!) */}
-              {celebratingHandNum === hand.handNumber &&
-                hand.phase === 'finished' &&
-                hand.result?.type === 'win' && (
-                  <button
-                    type="button"
-                    className="mj-win-cutin"
-                    onClick={() => setCelebratingHandNum(null)}
-                    aria-label="Skip celebration"
-                  >
-                    <div className="mj-win-cutin__badge">
-                      {hand.result.winMethod === 'tsumo' ? '自摸 · TSUMO!' : '榮和 · RON!'}
-                    </div>
-                    <div className="mj-win-cutin__winner">
-                      {room.seats[hand.result.winner].name} WINS!
-                    </div>
-                    <div className="mj-win-cutin__score">
-                      {hand.result.cappedFan} {hand.result.unitLabel} · {hand.result.basePoints} PTS
-                      {hand.result.tierLabel ? ` · ${hand.result.tierLabel}` : ''}
-                    </div>
-                    <span className="mj-win-cutin__skip">Tap or Space for breakdown</span>
-                  </button>
-                )}
-            </div>
-          ) : (
-            <div className="mj-table-perspective">
-              <div className="mj-table-frame">
-                <div className="mj-table-felt">
-                  {renderSeatZone(topSeat, 'top')}
-                  {renderSeatZone(leftSeat, 'left')}
-
-                  <div className="mj-center-hub">
-                    <div className="mj-compass-ring">
-                      <span className={`mj-compass-dir is-top ${hand.activeSeat === topSeat ? 'is-active' : ''}`}>
-                        {WIND_LABELS[SEAT_WINDS[topSeat]].zh}
-                      </span>
-                      <span className={`mj-compass-dir is-right ${hand.activeSeat === rightSeat ? 'is-active' : ''}`}>
-                        {WIND_LABELS[SEAT_WINDS[rightSeat]].zh}
-                      </span>
-                      <span className={`mj-compass-dir is-bottom ${hand.activeSeat === bottomSeat ? 'is-active' : ''}`}>
-                        {WIND_LABELS[SEAT_WINDS[bottomSeat]].zh}
-                      </span>
-                      <span className={`mj-compass-dir is-left ${hand.activeSeat === leftSeat ? 'is-active' : ''}`}>
-                        {WIND_LABELS[SEAT_WINDS[leftSeat]].zh}
-                      </span>
-
-                      <div className="mj-center-core">
-                        <div className="mj-center-wall-num">{hand.wallRemaining}</div>
-                        <div className="mj-center-wall-label">WALL LEFT</div>
-                        <div className="mj-center-turn-pill">
-                          {hand.phase === 'finished'
-                            ? 'Hand Complete'
-                            : hand.phase === 'claim'
-                              ? 'Claim Open'
-                              : isMyTurn
-                                ? 'Your Turn'
-                                : `${activeParticipant.name}`}
+        {(() => {
+          const bottomHudContent = (
+            <>
+              {/* Contextual Legal Action Bar */}
+              <div className="mj-action-dock">
+                {isClaimWindowForMe && hand.pendingClaim ? (
+                  <div className="mj-claim-bar" role="region" aria-label="Claim discard actions">
+                    <div className="mj-claim-bar__info">
+                      <MahjongTile kind={hand.pendingClaim.tile.kind} size="xs" highlighted />
+                      <div>
+                        <div className="mj-claim-bar__title">
+                          {hand.pendingClaim.kind === 'robbing_kong'
+                            ? `Rob ${room.seats[hand.pendingClaim.fromSeat].name}’s Kong?`
+                            : `${room.seats[hand.pendingClaim.fromSeat].name} discarded ${formatTileName(hand.pendingClaim.tile.kind)}`}
+                        </div>
+                        <div className="mj-claim-timer-track">
+                          <div
+                            className="mj-claim-timer-fill"
+                            style={{ width: `${claimProgressPct}%` }}
+                          />
                         </div>
                       </div>
+                      <span className="mj-claim-sec">{claimRemainingSec}s</span>
+                    </div>
+
+                    <div className="mj-claim-bar__buttons">
+                      {categorizedLegal.winOption &&
+                        renderActionOptionBtn(categorizedLegal.winOption, 'mj-btn--win', 'W')}
+                      {categorizedLegal.kongOptions.map((opt) =>
+                        renderActionOptionBtn(opt, 'mj-btn--gold', 'K'),
+                      )}
+                      {categorizedLegal.pongOption &&
+                        renderActionOptionBtn(categorizedLegal.pongOption, 'mj-btn--primary', 'P')}
+                      {categorizedLegal.chowOptions.map((opt) =>
+                        renderActionOptionBtn(opt, 'mj-btn--secondary', 'C'),
+                      )}
+                      {categorizedLegal.passOption &&
+                        renderActionOptionBtn(categorizedLegal.passOption, 'mj-btn--ghost', 'X')}
                     </div>
                   </div>
+                ) : (
+                  <div className="mj-turn-bar" role="region" aria-label="Turn actions">
+                    <div className="mj-turn-bar__status">
+                      {riichiArmed ? (
+                        <span className="mj-riichi-prompt">
+                          <Flame size={14} />
+                          <span>Pick a highlighted tile to declare Riichi (立直)</span>
+                        </span>
+                      ) : isMyTurn ? (
+                        <>
+                          <span className="mj-live-dot" />
+                          <span>
+                            {isRiichiLocked
+                              ? 'In Riichi — tap newly drawn tile, then Discard or flick up'
+                              : selectedTile
+                                ? `${formatTileName(selectedTile.kind)} selected`
+                                : 'Your turn — tap tile then Discard, or flick up'}
+                          </span>
+                        </>
+                      ) : hand.phase === 'claim' && hand.pendingClaim?.viewerSubmitted ? (
+                        <span>Choice locked in — resolving…</span>
+                      ) : hand.phase === 'claim' ? (
+                        <span>Checking table…</span>
+                      ) : hand.phase === 'finished' ? (
+                        <span>Hand complete — view results.</span>
+                      ) : (
+                        <span>
+                          Waiting for <strong>{activeParticipant.name}</strong> ({WIND_LABELS[SEAT_WINDS[hand.activeSeat]].en})…
+                        </span>
+                      )}
 
-                  {renderSeatZone(rightSeat, 'right')}
-                  {renderSeatZone(bottomSeat, 'bottom')}
+                      {previewTile && (
+                        <span className="mj-seen-inline" title="Copies visible across table discards, melds, and your hand">
+                          {formatTileShort(previewTile.kind)} · {visibleTileCounts.get(previewTile.kind) ?? 0}/4 seen
+                        </span>
+                      )}
 
+                      {myHandView?.isFuriten && room.rulesetId === 'riichi' && (
+                        <span
+                          className="mj-furiten-pill"
+                          title="Furiten: you cannot Ron off discards; win by Self-Draw (Tsumo) instead!"
+                        >
+                          <AlertTriangle size={12} />
+                          <strong>振聴 Furiten</strong>
+                        </span>
+                      )}
+
+                      {tenpaiWaits.mode !== 'none' && (
+                        <span className="mj-tenpai-pill" title="1 tile away from a complete hand — hover/tap a wait to highlight discards!">
+                          <strong>{room.rulesetId === 'riichi' ? '聴牌' : '叫糊'}</strong>
+                          <span className="mj-wait-chips">
+                            {tenpaiWaits.items.slice(0, 5).map((item) => {
+                              const rem = Math.max(0, 4 - (visibleTileCounts.get(item.kind) ?? 0));
+                              const noYaku = !item.validRon && !item.validTsumo;
+                              const tsumoOnly = !item.validRon && item.validTsumo;
+                              return (
+                                <button
+                                  key={item.kind}
+                                  type="button"
+                                  className={`mj-wait-chip ${noYaku ? 'is-warn' : tsumoOnly ? 'is-tsumo-only' : ''} ${highlightedWaitKind === item.kind ? 'is-active' : ''}`}
+                                  onMouseEnter={() => setHighlightedWaitKind(item.kind)}
+                                  onMouseLeave={() => setHighlightedWaitKind(null)}
+                                  onClick={() =>
+                                    setHighlightedWaitKind((prev) => (prev === item.kind ? null : item.kind))
+                                  }
+                                  title={
+                                    noYaku
+                                      ? `${formatTileName(item.kind)}: ${rem} left — Warning: No Yaku / below minimum Fan!`
+                                      : tsumoOnly
+                                        ? `${formatTileName(item.kind)}: ${rem} left — Tsumo (self-draw) only!`
+                                        : `${formatTileName(item.kind)}: ${rem} left — Tap to highlight matching discards`
+                                  }
+                                >
+                                  {formatTileShort(item.kind)}({rem})
+                                  {noYaku ? '⚠' : tsumoOnly ? '*' : ''}
+                                </button>
+                              );
+                            })}
+                            {tenpaiWaits.items.length > 5 ? '…' : ''}
+                          </span>
+                        </span>
+                      )}
+
+                      {/* Compact Pro Table Automation, Bot Speed & AI Coach Controls */}
+                      {room.viewerSeat !== null && hand.phase !== 'finished' && (
+                        <span className="mj-auto-toggles" role="group" aria-label="Quick table tools">
+                          {/* Toggleable Zero-Cost AI Coach: Off -> Pro Sensei -> Shoulder Devil */}
+                          <button
+                            type="button"
+                            className={`mj-auto-pill ${coachMode !== 'off' ? 'is-on' : ''} ${coachMode === 'devil' ? 'is-devil' : ''}`}
+                            onClick={() => {
+                              setCoachMode((prev) =>
+                                prev === 'off' ? 'sensei' : prev === 'sensei' ? 'devil' : 'off',
+                              );
+                              soundEngine.playSelect();
+                            }}
+                            title="Toggle Local AI Hand Coach: Pro Sensei (efficiency) vs Shoulder Devil (chaos)"
+                          >
+                            <Sparkles size={11} />
+                            <span>
+                              {coachMode === 'off'
+                                ? 'Coach'
+                                : coachMode === 'sensei'
+                                  ? '🥋 Sensei'
+                                  : '😈 Devil'}
+                            </span>
+                          </button>
+
+                          <div ref={autoMenuRef} className="mj-auto-menu-anchor">
+                            <button
+                              type="button"
+                              className={`mj-auto-pill ${autoPassClaims || autoWin || autoRiichiDiscard || !showWaitHints ? 'is-on' : ''}`}
+                              onClick={() => setAutoPopoverOpen((v) => !v)}
+                              aria-expanded={autoPopoverOpen}
+                              title="Automations, Bot Pace, Pro Wait Toggle & Voice Callouts"
+                            >
+                              <Zap size={11} />
+                              <span>Auto</span>
+                            </button>
+
+                            {autoPopoverOpen && (
+                              <div className="mj-auto-popover" role="menu">
+                                <div className="mj-auto-popover__section">Table Automations</div>
+                                <button
+                                  type="button"
+                                  className={`mj-auto-row ${autoPassClaims ? 'is-on' : ''}`}
+                                  onClick={() => setAutoPassClaims((v) => !v)}
+                                >
+                                  <span>No Call (Auto-Pass)</span>
+                                  <strong>{autoPassClaims ? 'ON' : 'OFF'}</strong>
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`mj-auto-row ${autoWin ? 'is-on' : ''}`}
+                                  onClick={() => setAutoWin((v) => !v)}
+                                >
+                                  <span>Auto-Win (Ron / Tsumo)</span>
+                                  <strong>{autoWin ? 'ON' : 'OFF'}</strong>
+                                </button>
+                                {myHandView?.isRiichi && (
+                                  <button
+                                    type="button"
+                                    className={`mj-auto-row ${autoRiichiDiscard ? 'is-on' : ''}`}
+                                    onClick={() => setAutoRiichiDiscard((v) => !v)}
+                                  >
+                                    <span>Auto-Draw (Riichi)</span>
+                                    <strong>{autoRiichiDiscard ? 'ON' : 'OFF'}</strong>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className={`mj-auto-row ${showWaitHints ? 'is-on' : ''}`}
+                                  onClick={() => setShowWaitHints((v) => !v)}
+                                >
+                                  <span>Tenpai Wait Hints</span>
+                                  <strong>{showWaitHints ? 'ON' : 'PRO'}</strong>
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`mj-auto-row ${voiceCallouts ? 'is-on' : ''}`}
+                                  onClick={() => {
+                                    const next = !voiceCallouts;
+                                    setVoiceCallouts(next);
+                                    soundEngine.setVoiceCalloutsEnabled(next);
+                                    if (next) soundEngine.speakCallout('pong');
+                                  }}
+                                >
+                                  <span>Voice Callouts (“Pong!”)</span>
+                                  <strong>{voiceCallouts ? 'ON' : 'OFF'}</strong>
+                                </button>
+                                {onChangeBotSpeed && (
+                                  <>
+                                    <div className="mj-auto-popover__section">Bot Speed</div>
+                                    <div className="mj-speed-pills">
+                                      {(['chill', 'snappy', 'turbo'] as BotSpeedMode[]).map((spd) => (
+                                        <button
+                                          key={spd}
+                                          type="button"
+                                          className={`mj-speed-pill ${(room.botSpeed ?? 'snappy') === spd ? 'is-active' : ''}`}
+                                          onClick={() => onChangeBotSpeed(spd)}
+                                        >
+                                          {spd === 'chill' ? '🐢 Chill' : spd === 'snappy' ? '⚡ Snappy' : '🚀 Turbo'}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mj-turn-bar__buttons">
+                      {categorizedLegal.winOption && (
+                        <button
+                          type="button"
+                          className="mj-btn mj-btn--win"
+                          onClick={() => void onAction(categorizedLegal.winOption!.action)}
+                        >
+                          <span>{categorizedLegal.winOption.label}</span>
+                          <kbd className="mj-kbd-hint">W</kbd>
+                        </button>
+                      )}
+
+                      {categorizedLegal.riichiOptions.length > 0 && (
+                        <button
+                          type="button"
+                          className={`mj-btn ${riichiArmed ? 'mj-btn--ghost' : 'mj-btn--win'}`}
+                          onClick={() => {
+                            if (riichiArmed) {
+                              setRiichiArmed(false);
+                            } else if (
+                              selectedTile &&
+                              categorizedLegal.riichiOptions.some(
+                                (o) => o.action.type === 'riichi' && o.action.tileId === selectedTile.id,
+                              )
+                            ) {
+                              setSelectedTileId(null);
+                              soundEngine.playRiichi();
+                              void onAction({ type: 'riichi', tileId: selectedTile.id });
+                            } else {
+                              setSelectedTileId(null);
+                              setRiichiArmed(true);
+                              soundEngine.playSelect();
+                            }
+                          }}
+                        >
+                          <Flame size={14} />
+                          <span>{riichiArmed ? 'Cancel Riichi' : 'Riichi (立直)'}</span>
+                          <kbd className="mj-kbd-hint">R</kbd>
+                        </button>
+                      )}
+
+                      {categorizedLegal.kongOptions.map((opt) => (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          className="mj-btn mj-btn--gold"
+                          onClick={() => void onAction(opt.action)}
+                        >
+                          <span>{opt.label}</span>
+                          <kbd className="mj-kbd-hint">K</kbd>
+                        </button>
+                      ))}
+
+                      {categorizedLegal.canDiscard && (
+                        <button
+                          type="button"
+                          className={`mj-btn ${riichiArmed ? 'mj-btn--win' : 'mj-btn--primary'} mj-discard-confirm-btn`}
+                          disabled={
+                            !selectedTile ||
+                            (riichiArmed && !riichiAllowedTileIds?.has(selectedTile.id))
+                          }
+                          data-testid="confirm-discard-btn"
+                          onClick={() => {
+                            if (selectedTile) handleDiscardOrRiichi(selectedTile.id);
+                          }}
+                        >
+                          <Send size={14} />
+                          <span>
+                            {selectedTile
+                              ? riichiArmed
+                                ? `Riichi ${formatTileShort(selectedTile.kind)}`
+                                : `Discard ${formatTileName(selectedTile.kind)}`
+                              : riichiArmed
+                                ? 'Select Riichi Tile'
+                                : 'Select Tile'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Local AI Hand Coach Floating Advice Bar ("Pro Sensei" vs "Shoulder Devil") */}
+              {coachSuggestion && room.viewerSeat !== null && (
+                <div className={`mj-coach-banner is-${coachSuggestion.mode}`} role="status">
+                  <div className="mj-coach-banner__main">
+                    <strong>{coachSuggestion.headline}</strong>
+                    <span>{coachSuggestion.advice}</span>
+                  </div>
+                  <div className="mj-coach-banner__actions">
+                    <button
+                      type="button"
+                      className="mj-coach-switch-btn"
+                      onClick={() => setCoachMode((m) => (m === 'sensei' ? 'devil' : 'sensei'))}
+                    >
+                      {coachSuggestion.mode === 'sensei' ? '😈 Switch Devil' : '🥋 Switch Sensei'}
+                    </button>
+                    <button
+                      type="button"
+                      className="mj-icon-btn"
+                      aria-label="Hide AI coach"
+                      onClick={() => setCoachMode('off')}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Player's Concealed Hand Rack OR 5th-Friend Spectator Hot-Swap Rail */}
+              {room.viewerSeat !== null ? (
+                <PlayerRack
+                  tiles={myTiles}
+                  drawnTileId={myHandView?.drawnTileId ?? null}
+                  selectedTileId={selectedTileId}
+                  canDiscard={categorizedLegal.canDiscard}
+                  riichiAllowedTileIds={riichiAllowedTileIds}
+                  lockedTileId={lockedTileId}
+                  safeTileKinds={safeTileKinds}
+                  coachRecommendedTileId={coachSuggestion?.recommendedTileId ?? null}
+                  coachMode={coachMode === 'off' ? null : coachMode}
+                  visibleTileCounts={visibleTileCounts}
+                  isSixteenTile={room.rulesetId === 'tw-16'}
+                  onSelectTile={setSelectedTileId}
+                  onHoverTile={setHoveredTileId}
+                  onDiscardTile={handleDiscardOrRiichi}
+                />
+              ) : (
+                <div className="mj-spectator-bar">
+                  <div className="mj-spectator-bar__info">
+                    <strong>
+                      {room.mode === 'cage'
+                        ? '🤖 AI Chaos Cage Match — Live!'
+                        : `👁️ Spectating Room ${room.roomCode}`}
+                    </strong>
+                    <span>
+                      {room.spectatorCount && room.spectatorCount > 1
+                        ? `${room.spectatorCount} watching · `
+                        : ''}
+                      Concealed hands stay hidden for fair play.
+                    </span>
+                  </div>
+                  <div className="mj-spectator-bar__actions">
+                    {onSendReaction && (
+                      <button
+                        type="button"
+                        className="mj-btn mj-btn--secondary mj-btn--sm"
+                        onClick={() => onSendReaction('🍅', 'Heckle!')}
+                        title="Heckle the table from the rail!"
+                      >
+                        🍅 Heckle
+                      </button>
+                    )}
+                    {onChangeBotSpeed && room.mode === 'cage' && (
+                      <button
+                        type="button"
+                        className="mj-btn mj-btn--secondary mj-btn--sm"
+                        onClick={() =>
+                          onChangeBotSpeed(room.botSpeed === 'turbo' ? 'snappy' : 'turbo')
+                        }
+                      >
+                        {room.botSpeed === 'turbo' ? '⚡ Normal Pace' : '🚀 Turbo Cage'}
+                      </button>
+                    )}
+                    {onTakeOverBotSeat &&
+                      (room.canTakeOverBotSeats ?? []).slice(0, 2).map((botSeat) => (
+                        <button
+                          key={botSeat}
+                          type="button"
+                          disabled={takingSeat}
+                          className="mj-btn mj-btn--primary mj-btn--sm"
+                          onClick={() => void onTakeOverBotSeat(botSeat)}
+                          title={`Hot-swap into ${room.seats[botSeat].name}'s seat mid-hand!`}
+                        >
+                          <UserPlus size={13} />
+                          <span>Take Over {room.seats[botSeat].name.split(' ')[0]}</span>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </>
+          );
+
+          return (
+            <main className={`mj-table-viewport ${isWebGl3D ? 'is-full-room-stage' : ''}`}>
+              {isWebGl3D ? (
+                <div className="mj-table-3d-wrap">
+                  <MahjongTable3D
+                    room={room}
+                    selectedTileId={selectedTileId}
+                    canDiscard={categorizedLegal.canDiscard}
+                    chaosMode={themeId === 'vr-chaos'}
+                    chaosEvents={chaosEvents}
+                    externalFlipNonce={externalFlipNonce}
+                    avatarStyle={avatarStyle}
+                    onUpdateAvatarStyle={onUpdateAvatarStyle}
+                    riichiAllowedTileIds={riichiAllowedTileIds}
+                    lockedTileId={lockedTileId}
+                    highlightedTileKind={activeHighlightKind}
+                    speakingGuestIds={speakingGuestIds}
+                    seatReactions={seatReactions}
+                    seatPresences={seatPresences}
+                    onSelectTile={setSelectedTileId}
+                    onDiscardTile={handleDiscardOrRiichi}
+                    onSendChaos={onSendChaos}
+                    onSendPresence={onSendPresence}
+                    onSendWhiteboardStroke={onSendWhiteboardStroke}
+                    onSendWhiteboardClear={onSendWhiteboardClear}
+                    onSendReaction={onSendReaction}
+                    onTriggerRaid={onTriggerRaid}
+                    onRaidHide={onRaidHide}
+                    onVoiceEffect={onVoiceEffect}
+                    onEnterChaos={() => {
+                      setThemeId('vr-chaos');
+                      soundEngine.playSlap();
+                    }}
+                    onExitChaos={() => setThemeId('table-3d')}
+                    onFallbackToClub={() => setThemeId('club')}
+                    bottomHud={bottomHudContent}
+                  />
                   {callBanner && (
                     <div
                       key={callBanner.id}
@@ -1401,457 +1744,169 @@ export function GameTable({
                       </span>
                     </div>
                   )}
-                </div>
-              </div>
-            </div>
-          )}
 
-          {chatToast && !drawerOpen && (
-            <button
-              type="button"
-              key={chatToast.id}
-              className="mj-chat-toast"
-              onClick={() => {
-                setDrawerTab('chat');
-                setDrawerOpen(true);
-                setChatToast(null);
-              }}
-              aria-live="polite"
-            >
-              <MessageSquare size={13} />
-              <strong>{chatToast.author}:</strong>
-              <span>{chatToast.text}</span>
-            </button>
-          )}
-
-          {actionError && (
-            <div className="mj-floating-toast" role="alert">
-              <span>{actionError}</span>
-              <button
-                type="button"
-                className="mj-toast-close"
-                onClick={onClearActionError}
-                aria-label="Dismiss message"
-              >
-                <X size={14} />
-              </button>
-            </div>
-          )}
-
-          {/* Contextual Legal Action Bar */}
-          <div className="mj-action-dock">
-            {isClaimWindowForMe && hand.pendingClaim ? (
-              <div className="mj-claim-bar" role="region" aria-label="Claim discard actions">
-                <div className="mj-claim-bar__info">
-                  <MahjongTile kind={hand.pendingClaim.tile.kind} size="xs" highlighted />
-                  <div>
-                    <div className="mj-claim-bar__title">
-                      {hand.pendingClaim.kind === 'robbing_kong'
-                        ? `Rob ${room.seats[hand.pendingClaim.fromSeat].name}’s Kong?`
-                        : `${room.seats[hand.pendingClaim.fromSeat].name} discarded ${formatTileName(hand.pendingClaim.tile.kind)}`}
+                  {/* Stephen Chow-Style Live Commentator Caption (only big dramatic moments!) */}
+                  {commentatorLine && (
+                    <div key={commentatorLine.id} className="mj-commentator-bar" aria-live="polite">
+                      {commentatorLine.text}
                     </div>
-                    <div className="mj-claim-timer-track">
-                      <div
-                        className="mj-claim-timer-fill"
-                        style={{ width: `${claimProgressPct}%` }}
-                      />
-                    </div>
-                  </div>
-                  <span className="mj-claim-sec">{claimRemainingSec}s</span>
-                </div>
-
-                <div className="mj-claim-bar__buttons">
-                  {categorizedLegal.winOption &&
-                    renderActionOptionBtn(categorizedLegal.winOption, 'mj-btn--win', 'W')}
-                  {categorizedLegal.kongOptions.map((opt) =>
-                    renderActionOptionBtn(opt, 'mj-btn--gold', 'K'),
-                  )}
-                  {categorizedLegal.pongOption &&
-                    renderActionOptionBtn(categorizedLegal.pongOption, 'mj-btn--primary', 'P')}
-                  {categorizedLegal.chowOptions.map((opt) =>
-                    renderActionOptionBtn(opt, 'mj-btn--secondary', 'C'),
-                  )}
-                  {categorizedLegal.passOption &&
-                    renderActionOptionBtn(categorizedLegal.passOption, 'mj-btn--ghost', 'X')}
-                </div>
-              </div>
-            ) : (
-              <div className="mj-turn-bar" role="region" aria-label="Turn actions">
-                <div className="mj-turn-bar__status">
-                  {riichiArmed ? (
-                    <span className="mj-riichi-prompt">
-                      <Flame size={14} />
-                      <span>Pick a highlighted tile to declare Riichi (立直)</span>
-                    </span>
-                  ) : isMyTurn ? (
-                    <>
-                      <span className="mj-live-dot" />
-                      <span>
-                        {isRiichiLocked
-                          ? 'In Riichi — tap newly drawn tile, then Discard or flick up'
-                          : selectedTile
-                            ? `${formatTileName(selectedTile.kind)} selected`
-                            : 'Your turn — tap tile then Discard, or flick up'}
-                      </span>
-                    </>
-                  ) : hand.phase === 'claim' && hand.pendingClaim?.viewerSubmitted ? (
-                    <span>Choice locked in — resolving…</span>
-                  ) : hand.phase === 'claim' ? (
-                    <span>Checking table…</span>
-                  ) : hand.phase === 'finished' ? (
-                    <span>Hand complete — view results.</span>
-                  ) : (
-                    <span>
-                      Waiting for <strong>{activeParticipant.name}</strong> ({WIND_LABELS[SEAT_WINDS[hand.activeSeat]].en})…
-                    </span>
                   )}
 
-                  {previewTile && (
-                    <span className="mj-seen-inline" title="Copies visible across table discards, melds, and your hand">
-                      {formatTileShort(previewTile.kind)} · {visibleTileCounts.get(previewTile.kind) ?? 0}/4 seen
-                    </span>
-                  )}
+                  {/* Roaming 5th NPC Boss Ah Fatt Loan Shark Offer Toast */}
+                  {room.loanSharkOffer &&
+                    !room.loanSharkOffer.accepted &&
+                    room.loanSharkOffer.targetSeat === room.viewerSeat &&
+                    dismissedLoanId !== room.loanSharkOffer.id && (
+                      <div className="mj-loanshark-toast" role="alert">
+                        <div className="mj-loanshark-toast__body">
+                          <strong>🍲 Boss Ah Fatt (Parlor Loan Shark)</strong>
+                          <span>
+                            Need bailout chips? Take <strong>+{room.loanSharkOffer.amount} pts</strong> now
+                            (wear the Metal Pot of Shame!).
+                          </span>
+                        </div>
+                        <div className="mj-loanshark-toast__actions">
+                          <button
+                            type="button"
+                            className="mj-btn mj-btn--primary mj-btn--sm"
+                            onClick={() => {
+                              soundEngine.playLuckyCatBell();
+                              onAcceptLoanShark?.();
+                            }}
+                          >
+                            Take +{room.loanSharkOffer.amount}
+                          </button>
+                          <button
+                            type="button"
+                            className="mj-icon-btn"
+                            aria-label="Decline loan offer"
+                            onClick={() => setDismissedLoanId(room.loanSharkOffer?.id ?? null)}
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
-                  {myHandView?.isFuriten && room.rulesetId === 'riichi' && (
-                    <span
-                      className="mj-furiten-pill"
-                      title="Furiten: you cannot Ron off discards; win by Self-Draw (Tsumo) instead!"
-                    >
-                      <AlertTriangle size={12} />
-                      <strong>振聴 Furiten</strong>
-                    </span>
-                  )}
-
-                  {tenpaiWaits.mode !== 'none' && (
-                    <span className="mj-tenpai-pill" title="1 tile away from a complete hand — hover/tap a wait to highlight discards!">
-                      <strong>{room.rulesetId === 'riichi' ? '聴牌' : '叫糊'}</strong>
-                      <span className="mj-wait-chips">
-                        {tenpaiWaits.items.slice(0, 5).map((item) => {
-                          const rem = Math.max(0, 4 - (visibleTileCounts.get(item.kind) ?? 0));
-                          const noYaku = !item.validRon && !item.validTsumo;
-                          const tsumoOnly = !item.validRon && item.validTsumo;
-                          return (
-                            <button
-                              key={item.kind}
-                              type="button"
-                              className={`mj-wait-chip ${noYaku ? 'is-warn' : tsumoOnly ? 'is-tsumo-only' : ''} ${highlightedWaitKind === item.kind ? 'is-active' : ''}`}
-                              onMouseEnter={() => setHighlightedWaitKind(item.kind)}
-                              onMouseLeave={() => setHighlightedWaitKind(null)}
-                              onClick={() =>
-                                setHighlightedWaitKind((prev) => (prev === item.kind ? null : item.kind))
-                              }
-                              title={
-                                noYaku
-                                  ? `${formatTileName(item.kind)}: ${rem} left — Warning: No Yaku / below minimum Fan!`
-                                  : tsumoOnly
-                                    ? `${formatTileName(item.kind)}: ${rem} left — Tsumo (self-draw) only!`
-                                    : `${formatTileName(item.kind)}: ${rem} left — Tap to highlight matching discards`
-                              }
-                            >
-                              {formatTileShort(item.kind)}({rem})
-                              {noYaku ? '⚠' : tsumoOnly ? '*' : ''}
-                            </button>
-                          );
-                        })}
-                        {tenpaiWaits.items.length > 5 ? '…' : ''}
-                      </span>
-                    </span>
-                  )}
-
-                  {/* Compact Pro Table Automation, Bot Speed & AI Coach Controls */}
-                  {room.viewerSeat !== null && hand.phase !== 'finished' && (
-                    <span className="mj-auto-toggles" role="group" aria-label="Quick table tools">
-                      {/* Toggleable Zero-Cost AI Coach: Off -> Pro Sensei -> Shoulder Devil */}
+                  {/* 1.6s Celebration Cut-In Beat before RoundResultModal opens (tap to skip!) */}
+                  {celebratingHandNum === hand.handNumber &&
+                    hand.phase === 'finished' &&
+                    hand.result?.type === 'win' && (
                       <button
                         type="button"
-                        className={`mj-auto-pill ${coachMode !== 'off' ? 'is-on' : ''} ${coachMode === 'devil' ? 'is-devil' : ''}`}
-                        onClick={() => {
-                          setCoachMode((prev) =>
-                            prev === 'off' ? 'sensei' : prev === 'sensei' ? 'devil' : 'off',
-                          );
-                          soundEngine.playSelect();
-                        }}
-                        title="Toggle Local AI Hand Coach: Pro Sensei (efficiency) vs Shoulder Devil (chaos)"
+                        className="mj-win-cutin"
+                        onClick={() => setCelebratingHandNum(null)}
+                        aria-label="Skip celebration"
                       >
-                        <Sparkles size={11} />
-                        <span>
-                          {coachMode === 'off'
-                            ? 'Coach'
-                            : coachMode === 'sensei'
-                              ? '🥋 Sensei'
-                              : '😈 Devil'}
-                        </span>
+                        <div className="mj-win-cutin__badge">
+                          {hand.result.winMethod === 'tsumo' ? '自摸 · TSUMO!' : '榮和 · RON!'}
+                        </div>
+                        <div className="mj-win-cutin__winner">
+                          {room.seats[hand.result.winner].name} WINS!
+                        </div>
+                        <div className="mj-win-cutin__score">
+                          {hand.result.cappedFan} {hand.result.unitLabel} · {hand.result.basePoints} PTS
+                          {hand.result.tierLabel ? ` · ${hand.result.tierLabel}` : ''}
+                        </div>
+                        <span className="mj-win-cutin__skip">Tap or Space for breakdown</span>
                       </button>
+                    )}
+                </div>
+              ) : (
+                <div className="mj-table-perspective">
+                  <div className="mj-table-frame">
+                    <div className="mj-table-felt">
+                      {renderSeatZone(topSeat, 'top')}
+                      {renderSeatZone(leftSeat, 'left')}
 
-                      <div ref={autoMenuRef} className="mj-auto-menu-anchor">
-                        <button
-                          type="button"
-                          className={`mj-auto-pill ${autoPassClaims || autoWin || autoRiichiDiscard || !showWaitHints ? 'is-on' : ''}`}
-                          onClick={() => setAutoPopoverOpen((v) => !v)}
-                          aria-expanded={autoPopoverOpen}
-                          title="Automations, Bot Pace, Pro Wait Toggle & Voice Callouts"
-                        >
-                          <Zap size={11} />
-                          <span>Auto</span>
-                        </button>
+                      <div className="mj-center-hub">
+                        <div className="mj-compass-ring">
+                          <span className={`mj-compass-dir is-top ${hand.activeSeat === topSeat ? 'is-active' : ''}`}>
+                            {WIND_LABELS[SEAT_WINDS[topSeat]].zh}
+                          </span>
+                          <span className={`mj-compass-dir is-right ${hand.activeSeat === rightSeat ? 'is-active' : ''}`}>
+                            {WIND_LABELS[SEAT_WINDS[rightSeat]].zh}
+                          </span>
+                          <span className={`mj-compass-dir is-bottom ${hand.activeSeat === bottomSeat ? 'is-active' : ''}`}>
+                            {WIND_LABELS[SEAT_WINDS[bottomSeat]].zh}
+                          </span>
+                          <span className={`mj-compass-dir is-left ${hand.activeSeat === leftSeat ? 'is-active' : ''}`}>
+                            {WIND_LABELS[SEAT_WINDS[leftSeat]].zh}
+                          </span>
 
-                        {autoPopoverOpen && (
-                          <div className="mj-auto-popover" role="menu">
-                            <div className="mj-auto-popover__section">Table Automations</div>
-                            <button
-                              type="button"
-                              className={`mj-auto-row ${autoPassClaims ? 'is-on' : ''}`}
-                              onClick={() => setAutoPassClaims((v) => !v)}
-                            >
-                              <span>No Call (Auto-Pass)</span>
-                              <strong>{autoPassClaims ? 'ON' : 'OFF'}</strong>
-                            </button>
-                            <button
-                              type="button"
-                              className={`mj-auto-row ${autoWin ? 'is-on' : ''}`}
-                              onClick={() => setAutoWin((v) => !v)}
-                            >
-                              <span>Auto-Win (Ron / Tsumo)</span>
-                              <strong>{autoWin ? 'ON' : 'OFF'}</strong>
-                            </button>
-                            {myHandView?.isRiichi && (
-                              <button
-                                type="button"
-                                className={`mj-auto-row ${autoRiichiDiscard ? 'is-on' : ''}`}
-                                onClick={() => setAutoRiichiDiscard((v) => !v)}
-                              >
-                                <span>Auto-Draw (Riichi)</span>
-                                <strong>{autoRiichiDiscard ? 'ON' : 'OFF'}</strong>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className={`mj-auto-row ${showWaitHints ? 'is-on' : ''}`}
-                              onClick={() => setShowWaitHints((v) => !v)}
-                            >
-                              <span>Tenpai Wait Hints</span>
-                              <strong>{showWaitHints ? 'ON' : 'PRO'}</strong>
-                            </button>
-                            <button
-                              type="button"
-                              className={`mj-auto-row ${voiceCallouts ? 'is-on' : ''}`}
-                              onClick={() => {
-                                const next = !voiceCallouts;
-                                setVoiceCallouts(next);
-                                soundEngine.setVoiceCalloutsEnabled(next);
-                                if (next) soundEngine.speakCallout('pong');
-                              }}
-                            >
-                              <span>Voice Callouts (“Pong!”)</span>
-                              <strong>{voiceCallouts ? 'ON' : 'OFF'}</strong>
-                            </button>
-                            {onChangeBotSpeed && (
-                              <>
-                                <div className="mj-auto-popover__section">Bot Speed</div>
-                                <div className="mj-speed-pills">
-                                  {(['chill', 'snappy', 'turbo'] as BotSpeedMode[]).map((spd) => (
-                                    <button
-                                      key={spd}
-                                      type="button"
-                                      className={`mj-speed-pill ${(room.botSpeed ?? 'snappy') === spd ? 'is-active' : ''}`}
-                                      onClick={() => onChangeBotSpeed(spd)}
-                                    >
-                                      {spd === 'chill' ? '🐢 Chill' : spd === 'snappy' ? '⚡ Snappy' : '🚀 Turbo'}
-                                    </button>
-                                  ))}
-                                </div>
-                              </>
-                            )}
+                          <div className="mj-center-core">
+                            <div className="mj-center-wall-num">{hand.wallRemaining}</div>
+                            <div className="mj-center-wall-label">WALL LEFT</div>
+                            <div className="mj-center-turn-pill">
+                              {hand.phase === 'finished'
+                                ? 'Hand Complete'
+                                : hand.phase === 'claim'
+                                  ? 'Claim Open'
+                                  : isMyTurn
+                                    ? 'Your Turn'
+                                    : `${activeParticipant.name}`}
+                            </div>
                           </div>
-                        )}
+                        </div>
                       </div>
-                    </span>
-                  )}
+
+                      {renderSeatZone(rightSeat, 'right')}
+                      {renderSeatZone(bottomSeat, 'bottom')}
+
+                      {callBanner && (
+                        <div
+                          key={callBanner.id}
+                          className={`mj-call-stamp is-${callBanner.tone}`}
+                          aria-live="polite"
+                        >
+                          <span className="mj-call-stamp__zh">{callBanner.zh}</span>
+                          <span className="mj-call-stamp__meta">
+                            <strong>{callBanner.en}</strong>
+                            {callBanner.actor && <span>{callBanner.actor}</span>}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
+              )}
 
-                <div className="mj-turn-bar__buttons">
-                  {categorizedLegal.winOption && (
-                    <button
-                      type="button"
-                      className="mj-btn mj-btn--win"
-                      onClick={() => void onAction(categorizedLegal.winOption!.action)}
-                    >
-                      <span>{categorizedLegal.winOption.label}</span>
-                      <kbd className="mj-kbd-hint">W</kbd>
-                    </button>
-                  )}
-
-                  {categorizedLegal.riichiOptions.length > 0 && (
-                    <button
-                      type="button"
-                      className={`mj-btn ${riichiArmed ? 'mj-btn--ghost' : 'mj-btn--win'}`}
-                      onClick={() => {
-                        if (riichiArmed) {
-                          setRiichiArmed(false);
-                        } else if (
-                          selectedTile &&
-                          categorizedLegal.riichiOptions.some(
-                            (o) => o.action.type === 'riichi' && o.action.tileId === selectedTile.id,
-                          )
-                        ) {
-                          setSelectedTileId(null);
-                          soundEngine.playRiichi();
-                          void onAction({ type: 'riichi', tileId: selectedTile.id });
-                        } else {
-                          setSelectedTileId(null);
-                          setRiichiArmed(true);
-                          soundEngine.playSelect();
-                        }
-                      }}
-                    >
-                      <Flame size={14} />
-                      <span>{riichiArmed ? 'Cancel Riichi' : 'Riichi (立直)'}</span>
-                      <kbd className="mj-kbd-hint">R</kbd>
-                    </button>
-                  )}
-
-                  {categorizedLegal.kongOptions.map((opt) => (
-                    <button
-                      key={opt.label}
-                      type="button"
-                      className="mj-btn mj-btn--gold"
-                      onClick={() => void onAction(opt.action)}
-                    >
-                      <span>{opt.label}</span>
-                      <kbd className="mj-kbd-hint">K</kbd>
-                    </button>
-                  ))}
-
-                  {categorizedLegal.canDiscard && (
-                    <button
-                      type="button"
-                      className={`mj-btn ${riichiArmed ? 'mj-btn--win' : 'mj-btn--primary'} mj-discard-confirm-btn`}
-                      disabled={
-                        !selectedTile ||
-                        (riichiArmed && !riichiAllowedTileIds?.has(selectedTile.id))
-                      }
-                      data-testid="confirm-discard-btn"
-                      onClick={() => {
-                        if (selectedTile) handleDiscardOrRiichi(selectedTile.id);
-                      }}
-                    >
-                      <Send size={14} />
-                      <span>
-                        {selectedTile
-                          ? riichiArmed
-                            ? `Riichi ${formatTileShort(selectedTile.kind)}`
-                            : `Discard ${formatTileName(selectedTile.kind)}`
-                          : riichiArmed
-                            ? 'Select Riichi Tile'
-                            : 'Select Tile'}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Local AI Hand Coach Floating Advice Bar ("Pro Sensei" vs "Shoulder Devil") */}
-          {coachSuggestion && room.viewerSeat !== null && (
-            <div className={`mj-coach-banner is-${coachSuggestion.mode}`} role="status">
-              <div className="mj-coach-banner__main">
-                <strong>{coachSuggestion.headline}</strong>
-                <span>{coachSuggestion.advice}</span>
-              </div>
-              <div className="mj-coach-banner__actions">
+              {chatToast && !drawerOpen && (
                 <button
                   type="button"
-                  className="mj-coach-switch-btn"
-                  onClick={() => setCoachMode((m) => (m === 'sensei' ? 'devil' : 'sensei'))}
+                  key={chatToast.id}
+                  className="mj-chat-toast"
+                  onClick={() => {
+                    setDrawerTab('chat');
+                    setDrawerOpen(true);
+                    setChatToast(null);
+                  }}
+                  aria-live="polite"
                 >
-                  {coachSuggestion.mode === 'sensei' ? '😈 Switch Devil' : '🥋 Switch Sensei'}
+                  <MessageSquare size={13} />
+                  <strong>{chatToast.author}:</strong>
+                  <span>{chatToast.text}</span>
                 </button>
-                <button
-                  type="button"
-                  className="mj-icon-btn"
-                  aria-label="Hide AI coach"
-                  onClick={() => setCoachMode('off')}
-                >
-                  <X size={13} />
-                </button>
-              </div>
-            </div>
-          )}
+              )}
 
-          {/* Player's Concealed Hand Rack OR 5th-Friend Spectator Hot-Swap Rail */}
-          {room.viewerSeat !== null ? (
-            <PlayerRack
-              tiles={myTiles}
-              drawnTileId={myHandView?.drawnTileId ?? null}
-              selectedTileId={selectedTileId}
-              canDiscard={categorizedLegal.canDiscard}
-              riichiAllowedTileIds={riichiAllowedTileIds}
-              lockedTileId={lockedTileId}
-              safeTileKinds={safeTileKinds}
-              coachRecommendedTileId={coachSuggestion?.recommendedTileId ?? null}
-              coachMode={coachMode === 'off' ? null : coachMode}
-              visibleTileCounts={visibleTileCounts}
-              isSixteenTile={room.rulesetId === 'tw-16'}
-              onSelectTile={setSelectedTileId}
-              onHoverTile={setHoveredTileId}
-              onDiscardTile={handleDiscardOrRiichi}
-            />
-          ) : (
-            <div className="mj-spectator-bar">
-              <div className="mj-spectator-bar__info">
-                <strong>
-                  {room.mode === 'cage'
-                    ? '🤖 AI Chaos Cage Match — Live!'
-                    : `👁️ Spectating Room ${room.roomCode}`}
-                </strong>
-                <span>
-                  {room.spectatorCount && room.spectatorCount > 1
-                    ? `${room.spectatorCount} watching · `
-                    : ''}
-                  Concealed hands stay hidden for fair play.
-                </span>
-              </div>
-              <div className="mj-spectator-bar__actions">
-                {onSendReaction && (
+              {actionError && (
+                <div className="mj-floating-toast" role="alert">
+                  <span>{actionError}</span>
                   <button
                     type="button"
-                    className="mj-btn mj-btn--secondary mj-btn--sm"
-                    onClick={() => onSendReaction('🍅', 'Heckle!')}
-                    title="Heckle the table from the rail!"
+                    className="mj-toast-close"
+                    onClick={onClearActionError}
+                    aria-label="Dismiss message"
                   >
-                    🍅 Heckle
+                    <X size={14} />
                   </button>
-                )}
-                {onChangeBotSpeed && room.mode === 'cage' && (
-                  <button
-                    type="button"
-                    className="mj-btn mj-btn--secondary mj-btn--sm"
-                    onClick={() =>
-                      onChangeBotSpeed(room.botSpeed === 'turbo' ? 'snappy' : 'turbo')
-                    }
-                  >
-                    {room.botSpeed === 'turbo' ? '⚡ Normal Pace' : '🚀 Turbo Cage'}
-                  </button>
-                )}
-                {onTakeOverBotSeat &&
-                  (room.canTakeOverBotSeats ?? []).slice(0, 2).map((botSeat) => (
-                    <button
-                      key={botSeat}
-                      type="button"
-                      disabled={takingSeat}
-                      className="mj-btn mj-btn--primary mj-btn--sm"
-                      onClick={() => void onTakeOverBotSeat(botSeat)}
-                      title={`Hot-swap into ${room.seats[botSeat].name}'s seat mid-hand!`}
-                    >
-                      <UserPlus size={13} />
-                      <span>Take Over {room.seats[botSeat].name.split(' ')[0]}</span>
-                    </button>
-                  ))}
-              </div>
-            </div>
-          )}
-        </main>
+                </div>
+              )}
+
+              {!isWebGl3D && bottomHudContent}
+            </main>
+          );
+        })()}
 
         {/* Collapsible Table Chat, Quick Banter Reactions & Hand Log Drawer */}
         <aside className={`mj-history-drawer ${drawerOpen ? 'is-open' : ''}`} aria-label="Table Chat and Hand Log">
@@ -1946,6 +2001,11 @@ export function GameTable({
                     const trimmed = chatInput.trim();
                     if (!trimmed) return;
                     setChatInput('');
+                    if (typingPresenceTimerRef.current) {
+                      window.clearTimeout(typingPresenceTimerRef.current);
+                      typingPresenceTimerRef.current = null;
+                    }
+                    onSendPresence?.({ activity: 'idle' });
                     void onSendChat(trimmed);
                   }}
                 >
@@ -1955,7 +2015,27 @@ export function GameTable({
                     placeholder="Message the table…"
                     value={chatInput}
                     maxLength={200}
-                    onChange={(e) => setChatInput(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setChatInput(val);
+                      if (onSendPresence) {
+                        if (typingPresenceTimerRef.current) {
+                          window.clearTimeout(typingPresenceTimerRef.current);
+                        }
+                        if (val.trim().length > 0) {
+                          const now = Date.now();
+                          if (now - lastTypingSentAtRef.current > 1200) {
+                            lastTypingSentAtRef.current = now;
+                            onSendPresence({ activity: 'typing', detail: 'Typing…' });
+                          }
+                          typingPresenceTimerRef.current = window.setTimeout(() => {
+                            onSendPresence({ activity: 'idle' });
+                          }, 2400);
+                        } else {
+                          onSendPresence({ activity: 'idle' });
+                        }
+                      }
+                    }}
                     aria-label="Table chat message"
                   />
                   <button type="submit" className="mj-btn mj-btn--primary mj-btn--sm" aria-label="Send chat">

@@ -407,6 +407,41 @@ export interface ChatMessage {
   timestamp: number;
 }
 
+export interface WhiteboardStroke {
+  id: string;
+  guestId: string;
+  name: string;
+  color: string;
+  width: number;
+  /** Normalized 0..1 coordinates on the 2:1 back-wall whiteboard */
+  points: [number, number][];
+  /** Optional stamp character/emoji instead of freehand line */
+  stamp?: string;
+}
+
+export type SeatActivityKind =
+  | 'idle'
+  | 'thinking'
+  | 'picking_tile'
+  | 'grabbing_prop'
+  | 'drawing'
+  | 'typing'
+  | 'peeking'
+  | 'slapping';
+
+export interface SeatPresence {
+  guestId: string;
+  seat: SeatIndex | null;
+  name: string;
+  activity: SeatActivityKind;
+  detail?: string | null;
+  holdingProp?: string | null;
+  aimTargetSeat?: SeatIndex | null;
+  lookX?: number;
+  lookY?: number;
+  updatedAt: number;
+}
+
 export interface ClientRoomState {
   roomCode: string;
   mode: RoomMode;
@@ -438,4 +473,5 @@ export interface ClientRoomState {
   partyModifiers?: PartyModifiers;
   activeRaid?: ParlorRaidState | null;
   loanSharkOffer?: LoanSharkOffer | null;
+  whiteboardStrokes?: WhiteboardStroke[];
 }

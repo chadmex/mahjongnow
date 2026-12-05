@@ -14,7 +14,7 @@ export interface TablePreferences {
   soundEnabled: boolean;
 }
 
-export const DEFAULT_THEME_ID: ThemeId = 'table-3d';
+export const DEFAULT_THEME_ID: ThemeId = 'vr-chaos';
 
 export const DEFAULT_TABLE_PREFERENCES: TablePreferences = {
   tileStyle: 'sculpted-3d',

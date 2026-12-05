@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, ArrowLeft } from 'lucide-react';
 import { isValidRulesetId } from '@mahjongnow/engine';
-import type { BotSpeedMode, RulesetId, SeatIndex, VrAvatarStyle } from '@mahjongnow/engine';
+import type { BotSpeedMode, RulesetId, SeatIndex, SeatPresence, VrAvatarStyle } from '@mahjongnow/engine';
 import {
   ApiError,
   createRoom,
@@ -84,6 +84,7 @@ function MahjongNowApp() {
   const [roomActionErr, setRoomActionErr] = useState<string | null>(null);
   const [loadingNext, setLoadingNext] = useState(false);
   const [seatReactions, setSeatReactions] = useState<Record<string, IncomingTableReaction>>({});
+  const [seatPresences, setSeatPresences] = useState<Record<string, SeatPresence>>({});
   const [chaosEvents, setChaosEvents] = useState<IncomingChaosEvent[]>([]);
 
   const setSelectedRuleset = useCallback((id: RulesetId) => {
@@ -128,13 +129,17 @@ function MahjongNowApp() {
     sendRaidHide,
     sendLoanSharkAccept,
     sendBotSpeed,
+    sendWhiteboardStroke,
+    sendWhiteboardClear,
+    sendPresence,
     setMediaHandlers,
   } = useRoomConnection(roomCode);
 
-  // Clear per-room ephemeral chaos/reaction state when navigating to a different table!
+  // Clear per-room ephemeral chaos/reaction/presence state when navigating to a different table!
   useEffect(() => {
     setChaosEvents([]);
     setSeatReactions({});
+    setSeatPresences({});
   }, [roomCode]);
 
   const voice = useVoiceChat({
@@ -191,8 +196,39 @@ function MahjongNowApp() {
       onChaosEvent: (event) => {
         setChaosEvents((prev) => [...prev.slice(-15), event]);
       },
+      onSeatPresence: (presence) => {
+        setSeatPresences((prev) => {
+          if (presence.activity === 'idle') {
+            if (!(presence.guestId in prev)) return prev;
+            const copy = { ...prev };
+            delete copy[presence.guestId];
+            return copy;
+          }
+          return { ...prev, [presence.guestId]: presence };
+        });
+      },
     });
   }, [setMediaHandlers]);
+
+  // Auto-expire stale peer presence states (> 9s without refresh)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const cutoff = Date.now() - 9000;
+      setSeatPresences((prev) => {
+        let changed = false;
+        const next: Record<string, SeatPresence> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (v.updatedAt >= cutoff) {
+            next[k] = v;
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 2000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Sync browser back/forward navigation
   useEffect(() => {
@@ -545,12 +581,16 @@ function MahjongNowApp() {
           mediaControls={roomMediaControls}
           speakingGuestIds={voice.speakingGuestIds}
           seatReactions={seatReactions}
+          seatPresences={seatPresences}
           chaosEvents={chaosEvents}
           avatarStyle={avatarStyle}
           onUpdateAvatarStyle={handleUpdateAvatarStyle}
           onSendChat={sendChatMessage}
           onSendReaction={sendReaction}
           onSendChaos={sendChaosEvent}
+          onSendPresence={sendPresence}
+          onSendWhiteboardStroke={sendWhiteboardStroke}
+          onSendWhiteboardClear={sendWhiteboardClear}
           onTakeOverBotSeat={handleTakeOverBotSeat}
           onTriggerRaid={sendRaidTrigger}
           onRaidHide={sendRaidHide}

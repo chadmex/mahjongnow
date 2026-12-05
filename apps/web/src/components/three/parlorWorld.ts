@@ -1,5 +1,20 @@
 import * as THREE from 'three';
-import type { ChaosSide } from './vrChaosScene';
+import type { WhiteboardStroke } from '@mahjongnow/engine';
+import { createChaosPropMesh } from './vrChaosScene';
+import type { ChaosSide, VrChaosPropKind } from './vrChaosScene';
+
+export interface GrabbableRoomProp {
+  id: string;
+  kind: VrChaosPropKind;
+  label: string;
+  emoji: string;
+  mesh: THREE.Group;
+  homePos: THREE.Vector3;
+  homeRotY: number;
+  baseScale: number;
+  held: boolean;
+  respawnAt: number;
+}
 
 export interface ParlorWorldState {
   chaosMode: boolean;
@@ -18,6 +33,17 @@ export interface ParlorWorldState {
 export interface ParlorWorld {
   group: THREE.Group;
   clickablesGroup: THREE.Group;
+  grabbablesGroup: THREE.Group;
+  whiteboardMesh: THREE.Mesh;
+  getGrabbableProp: (id: string) => GrabbableRoomProp | null;
+  setHoveredProp: (id: string | null) => void;
+  pickUpProp: (id: string) => GrabbableRoomProp | null;
+  moveHeldProp: (id: string, worldPos: THREE.Vector3) => void;
+  releaseHeldProp: (id: string, thrown: boolean) => void;
+  redrawWhiteboard: (
+    strokes: readonly WhiteboardStroke[],
+    liveStroke?: WhiteboardStroke | null,
+  ) => void;
   triggerLuckyCat: () => void;
   triggerDimSumSteam: () => void;
   triggerRiichiExcalibur: (side: ChaosSide | 'bottom') => void;
@@ -178,7 +204,8 @@ function makeChairPair(): {
 export function createParlorWorld(): ParlorWorld {
   const group = new THREE.Group();
   const clickablesGroup = new THREE.Group();
-  group.add(clickablesGroup);
+  const grabbablesGroup = new THREE.Group();
+  group.add(clickablesGroup, grabbablesGroup);
 
   const disposableTextures: THREE.Texture[] = [];
 
@@ -213,7 +240,7 @@ export function createParlorWorld(): ParlorWorld {
   wainscotBack.position.set(0, -1.5, -15.2);
   group.add(wallBack, wallLeft, wallRight, wainscotBack);
 
-  // 3. Glowing Kowloon Neon Sign ("九龍雀館 · MAHJONG NOW 24H")
+  // 3. Glowing Kowloon Neon Sign ("九龍雀館 · MAHJONG NOW 24H") mounted high above the Whiteboard!
   const neonTex = createNeonSignTexture();
   disposableTextures.push(neonTex);
   const neonMat = new THREE.MeshStandardMaterial({
@@ -223,13 +250,220 @@ export function createParlorWorld(): ParlorWorld {
     emissiveIntensity: 1.15,
     roughness: 0.3,
   });
-  const neonSign = new THREE.Mesh(new THREE.PlaneGeometry(9.2, 3.45), neonMat);
-  neonSign.position.set(0, 5.8, -15.05);
+  const neonSign = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 2.55), neonMat);
+  neonSign.position.set(0, 9.1, -15.05);
   group.add(neonSign);
 
   const neonGlowLight = new THREE.PointLight(0xff4f8b, 1.35, 22, 1.6);
-  neonGlowLight.position.set(0, 5.6, -12.5);
+  neonGlowLight.position.set(0, 8.2, -12.5);
   group.add(neonGlowLight);
+
+  // 3B. BIG SHARED INTERACTIVE WHITEBOARD ON BACK WALL (Draw live in 3D or pop-out canvas!)
+  const wbCanvas = document.createElement('canvas');
+  wbCanvas.width = 1024;
+  wbCanvas.height = 512;
+  const wbCtx = wbCanvas.getContext('2d')!;
+  const wbTex = new THREE.CanvasTexture(wbCanvas);
+  wbTex.colorSpace = THREE.SRGBColorSpace;
+  disposableTextures.push(wbTex);
+
+  const drawSingleStroke = (s: WhiteboardStroke) => {
+    if (s.stamp && s.points[0]) {
+      const [nx, ny] = s.points[0];
+      wbCtx.save();
+      wbCtx.font = `900 ${Math.round(44 + s.width * 3)}px "Noto Serif TC", "Apple Color Emoji", sans-serif`;
+      wbCtx.textAlign = 'center';
+      wbCtx.textBaseline = 'middle';
+      wbCtx.fillStyle = s.color;
+      wbCtx.fillText(s.stamp, nx * 1024, ny * 512);
+      wbCtx.restore();
+      return;
+    }
+    if (s.points.length === 0) return;
+    wbCtx.save();
+    wbCtx.strokeStyle = s.color;
+    wbCtx.fillStyle = s.color;
+    wbCtx.lineWidth = Math.max(3, s.width * 1.45);
+    wbCtx.lineCap = 'round';
+    wbCtx.lineJoin = 'round';
+    if (s.points.length === 1) {
+      const [nx, ny] = s.points[0]!;
+      wbCtx.beginPath();
+      wbCtx.arc(nx * 1024, ny * 512, wbCtx.lineWidth / 2, 0, Math.PI * 2);
+      wbCtx.fill();
+    } else {
+      wbCtx.beginPath();
+      wbCtx.moveTo(s.points[0]![0] * 1024, s.points[0]![1] * 512);
+      for (let i = 1; i < s.points.length; i += 1) {
+        wbCtx.lineTo(s.points[i]![0] * 1024, s.points[i]![1] * 512);
+      }
+      wbCtx.stroke();
+    }
+    wbCtx.restore();
+  };
+
+  const paintWhiteboard = (
+    strokes: readonly WhiteboardStroke[],
+    liveStroke?: WhiteboardStroke | null,
+  ) => {
+    // Crisp glossy dry-erase whiteboard surface
+    const grad = wbCtx.createLinearGradient(0, 0, 0, 512);
+    grad.addColorStop(0, '#fcfdfb');
+    grad.addColorStop(1, '#f1f5f9');
+    wbCtx.fillStyle = grad;
+    wbCtx.fillRect(0, 0, 1024, 512);
+
+    // Subtle faint dot grid like a real studio whiteboard
+    wbCtx.fillStyle = 'rgba(100, 116, 139, 0.14)';
+    for (let y = 36; y < 490; y += 36) {
+      for (let x = 36; x < 1000; x += 36) {
+        wbCtx.fillRect(x, y, 2, 2);
+      }
+    }
+
+    // Top-left header scribble
+    wbCtx.fillStyle = 'rgba(71, 85, 105, 0.42)';
+    wbCtx.font = '800 22px system-ui, sans-serif';
+    wbCtx.textAlign = 'left';
+    wbCtx.textBaseline = 'top';
+    wbCtx.fillText('PARLOR WHITEBOARD', 26, 18);
+
+    if (strokes.length === 0 && !liveStroke) {
+      wbCtx.fillStyle = 'rgba(100, 116, 139, 0.36)';
+      wbCtx.font = '800 42px system-ui, sans-serif';
+      wbCtx.textAlign = 'center';
+      wbCtx.textBaseline = 'middle';
+      wbCtx.fillText('🎨 Click to Draw / Doodle Together!', 512, 260);
+    } else {
+      for (const st of strokes) drawSingleStroke(st);
+      if (liveStroke) drawSingleStroke(liveStroke);
+    }
+    wbTex.needsUpdate = true;
+  };
+  paintWhiteboard([]);
+
+  const wbGroup = new THREE.Group();
+  wbGroup.position.set(0, 4.72, -14.82);
+
+  const wbFrameMat = new THREE.MeshStandardMaterial({
+    color: 0xd4dae2,
+    roughness: 0.32,
+    metalness: 0.72,
+  });
+  const wbBackFrame = new THREE.Mesh(new THREE.BoxGeometry(11.6, 5.4, 0.22), wbFrameMat);
+  wbBackFrame.position.z = -0.06;
+  const whiteboardMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(11.1, 4.95),
+    new THREE.MeshStandardMaterial({
+      map: wbTex,
+      roughness: 0.24,
+      metalness: 0.04,
+      emissive: 0xffffff,
+      emissiveMap: wbTex,
+      emissiveIntensity: 0.24,
+    }),
+  );
+  whiteboardMesh.position.z = 0.07;
+  whiteboardMesh.userData.parlorAction = 'whiteboard';
+  wbBackFrame.userData.parlorAction = 'whiteboard';
+
+  // Aluminum marker tray + 4 colorful markers & felt eraser
+  const wbTray = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.16, 0.45), wbFrameMat);
+  wbTray.position.set(0, -2.66, 0.22);
+  wbGroup.add(wbBackFrame, whiteboardMesh, wbTray);
+
+  const markerColors = [0x18181b, 0xe03a2d, 0x2563eb, 0x16a34a];
+  markerColors.forEach((hex, idx) => {
+    const mk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.06, 0.75, 8),
+      new THREE.MeshStandardMaterial({ color: hex, roughness: 0.35 }),
+    );
+    mk.rotation.z = Math.PI / 2;
+    mk.position.set(-2.2 + idx * 1.05, -2.53, 0.28);
+    mk.userData.parlorAction = 'whiteboard';
+    wbGroup.add(mk);
+  });
+  const eraser = new THREE.Mesh(
+    new THREE.BoxGeometry(0.7, 0.18, 0.26),
+    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.75 }),
+  );
+  eraser.position.set(2.4, -2.52, 0.26);
+  eraser.userData.parlorAction = 'whiteboard';
+  wbGroup.add(eraser);
+  clickablesGroup.add(wbGroup);
+
+  // Soft overhead whiteboard lamp so drawings stay super bright & readable
+  const wbLamp = new THREE.PointLight(0xfffbeb, 1.4, 16, 1.4);
+  wbLamp.position.set(0, 6.4, -12.4);
+  group.add(wbLamp);
+
+  // 3C. Two Parlor Side Tables + Physical Draggable & Throwable Room Props!
+  const sideTableMat = new THREE.MeshStandardMaterial({ color: 0x4b2b18, roughness: 0.56 });
+  for (const sx of [-10.2, 10.2]) {
+    const stGroup = new THREE.Group();
+    stGroup.position.set(sx, -1.6, -3.8);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.26, 4.4), sideTableMat);
+    top.position.y = 1.65;
+    stGroup.add(top);
+    for (const [lx, lz] of [
+      [-1.3, -1.9],
+      [1.3, -1.9],
+      [-1.3, 1.9],
+      [1.3, 1.9],
+    ] as [number, number][]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.08, 4.1, 8), sideTableMat);
+      leg.position.set(lx, -0.45, lz);
+      stGroup.add(leg);
+    }
+    group.add(stGroup);
+  }
+
+  const grabbableProps: GrabbableRoomProp[] = [];
+  const propSpecs: ReadonlyArray<{
+    id: string;
+    kind: VrChaosPropKind;
+    label: string;
+    emoji: string;
+    pos: [number, number, number];
+    rotY: number;
+    scale: number;
+  }> = [
+    { id: 'room_slipper', kind: 'slipper', label: 'Blue Slipper', emoji: '🩴', pos: [-6.15, 0.48, 2.75], rotY: 0.5, scale: 0.92 },
+    { id: 'room_coffee', kind: 'coffee', label: 'Hot Coffee', emoji: '☕', pos: [6.15, 0.66, 2.55], rotY: -0.4, scale: 0.88 },
+    { id: 'room_cash', kind: 'cash', label: 'Cash Stack', emoji: '💵', pos: [-5.1, 0.46, 5.75], rotY: 0.25, scale: 0.9 },
+    { id: 'room_duck', kind: 'duck', label: 'Rubber Duck', emoji: '🦆', pos: [-6.05, 0.55, -4.65], rotY: 0.9, scale: 0.88 },
+    { id: 'room_tomato', kind: 'tomato', label: 'Ripe Tomato', emoji: '🍅', pos: [6.05, 0.62, -4.65], rotY: 0, scale: 0.86 },
+    { id: 'room_pie', kind: 'pie', label: 'Cream Pie', emoji: '🥧', pos: [-9.8, 0.42, -2.7], rotY: 0.2, scale: 1.02 },
+    { id: 'room_chicken', kind: 'chicken', label: 'Rubber Chicken', emoji: '🐔', pos: [-10.4, 0.92, -4.8], rotY: 0.7, scale: 0.92 },
+    { id: 'room_boba', kind: 'boba', label: 'Boba Milk Tea', emoji: '🧋', pos: [9.8, 0.72, -2.7], rotY: -0.3, scale: 0.98 },
+    { id: 'room_plunger', kind: 'plunger', label: 'Toilet Plunger', emoji: '🪠', pos: [10.45, 0.95, -4.8], rotY: -0.5, scale: 0.95 },
+    { id: 'room_firecracker', kind: 'firecracker', label: 'Firecrackers', emoji: '🧨', pos: [-9.6, 0.72, -5.2], rotY: 0.4, scale: 0.92 },
+  ];
+
+  for (const spec of propSpecs) {
+    const mesh = createChaosPropMesh(spec.kind);
+    mesh.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+    mesh.rotation.y = spec.rotY;
+    mesh.scale.setScalar(spec.scale);
+    mesh.traverse((child) => {
+      child.userData.grabbablePropId = spec.id;
+      child.userData.grabbablePropKind = spec.kind;
+    });
+    grabbablesGroup.add(mesh);
+    grabbableProps.push({
+      id: spec.id,
+      kind: spec.kind,
+      label: spec.label,
+      emoji: spec.emoji,
+      mesh,
+      homePos: new THREE.Vector3(spec.pos[0], spec.pos[1], spec.pos[2]),
+      homeRotY: spec.rotY,
+      baseScale: spec.scale,
+      held: false,
+      respawnAt: 0,
+    });
+  }
+  let hoveredPropId: string | null = null;
 
   // 4. Two Swaying Red Silk Parlor Lanterns
   const lanterns: THREE.Group[] = [];
@@ -444,6 +678,50 @@ export function createParlorWorld(): ParlorWorld {
   return {
     group,
     clickablesGroup,
+    grabbablesGroup,
+    whiteboardMesh,
+
+    getGrabbableProp(id) {
+      return grabbableProps.find((p) => p.id === id) ?? null;
+    },
+
+    setHoveredProp(id) {
+      hoveredPropId = id;
+    },
+
+    pickUpProp(id) {
+      const prop = grabbableProps.find((p) => p.id === id);
+      if (!prop || prop.respawnAt > performance.now()) return null;
+      prop.held = true;
+      prop.mesh.visible = true;
+      prop.mesh.scale.setScalar(prop.baseScale * 1.24);
+      return prop;
+    },
+
+    moveHeldProp(id, worldPos) {
+      const prop = grabbableProps.find((p) => p.id === id);
+      if (!prop || !prop.held) return;
+      prop.mesh.position.copy(worldPos);
+      prop.mesh.rotation.y += 0.08;
+    },
+
+    releaseHeldProp(id, thrown) {
+      const prop = grabbableProps.find((p) => p.id === id);
+      if (!prop) return;
+      prop.held = false;
+      if (thrown) {
+        prop.mesh.visible = false;
+        prop.respawnAt = performance.now() + 1850;
+      } else {
+        prop.mesh.position.copy(prop.homePos);
+        prop.mesh.rotation.set(0, prop.homeRotY, 0);
+        prop.mesh.scale.setScalar(prop.baseScale);
+      }
+    },
+
+    redrawWhiteboard(strokes, liveStroke = null) {
+      paintWhiteboard(strokes, liveStroke);
+    },
 
     triggerLuckyCat() {
       luckyCatExcited = 2.4;
@@ -521,6 +799,35 @@ export function createParlorWorld(): ParlorWorld {
       const pz = -10.8 + Math.cos(patrolAngle * 2) * 1.8;
       bossNpc.position.set(px, -1.65 + Math.abs(Math.sin(t * 4.2)) * 0.14, pz);
       bossNpc.rotation.y = Math.atan2(-px, -pz);
+
+      // Animate physical grabbable room props (subtle hover levitation & bouncy respawn!)
+      const nowPerf = performance.now();
+      for (let i = 0; i < grabbableProps.length; i += 1) {
+        const prop = grabbableProps[i]!;
+        if (prop.held) continue;
+        if (prop.respawnAt > 0) {
+          if (nowPerf >= prop.respawnAt) {
+            prop.respawnAt = 0;
+            prop.mesh.visible = true;
+            prop.mesh.position.copy(prop.homePos);
+            prop.mesh.rotation.set(0, prop.homeRotY, 0);
+            prop.mesh.scale.setScalar(prop.baseScale * 0.15);
+          } else {
+            prop.mesh.visible = false;
+            continue;
+          }
+        }
+        const isHovered = hoveredPropId === prop.id;
+        const targetScale = prop.baseScale * (isHovered ? 1.22 : 1.0);
+        const curScale = prop.mesh.scale.x;
+        prop.mesh.scale.setScalar(curScale + (targetScale - curScale) * Math.min(1, dtSec * 12));
+        const hoverY = isHovered ? 0.34 + Math.sin(t * 7 + i) * 0.09 : Math.sin(t * 2 + i) * 0.025;
+        prop.mesh.position.set(prop.homePos.x, prop.homePos.y + hoverY, prop.homePos.z);
+        prop.mesh.rotation.y = isHovered ? prop.mesh.rotation.y + dtSec * 2.8 : prop.homeRotY;
+      }
+
+      // Blackout dims whiteboard lamp slightly too
+      wbLamp.intensity = state.blackoutActive ? 0.25 : 1.45;
 
       // Police Raid strobes!
       if (state.policeRaidActive) {

@@ -11,7 +11,7 @@ import {
 import type { TablePreferences, ThemeConfig, ThemeId } from './themes';
 import { soundEngine } from '../lib/sound';
 
-const THEME_STORAGE_KEY = 'mahjongnow:theme-v2';
+const THEME_STORAGE_KEY = 'mahjongnow:theme-v3';
 const PREFS_STORAGE_KEY = 'mahjongnow:table-prefs-v2';
 
 interface ThemeContextValue {

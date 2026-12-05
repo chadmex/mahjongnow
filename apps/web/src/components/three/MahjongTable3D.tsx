@@ -1,19 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Bot, Clapperboard, Eye, Footprints, Hand, Mic, MicOff, Siren, Sparkles, Volume2, X } from 'lucide-react';
+import { Bot, Clapperboard, Eye, Footprints, Hand, Mic, MicOff, Palette, Siren, Sparkles, Volume2, X } from 'lucide-react';
 import { ANIMAL_LABELS, SEAT_WINDS, WIND_LABELS, formatTileName, formatTileShort } from '@mahjongnow/engine';
 import type {
   ClientRoomState,
   Meld,
+  SeatActivityKind,
   SeatIndex,
+  SeatPresence,
   TileInstance,
   TileKind,
   VrAvatarHat,
   VrAvatarFace,
   VrAvatarStyle,
+  WhiteboardStroke,
 } from '@mahjongnow/engine';
 import { MahjongTile } from '../MahjongTile';
+import { WhiteboardOverlay } from '../WhiteboardOverlay';
 import { useTheme } from '../../theme/ThemeContext';
 import { DEPTH_LEVEL_VARS, FELT_PRESETS, TILE_BACK_PRESETS } from '../../theme/themes';
 import { soundEngine } from '../../lib/sound';
@@ -59,6 +63,7 @@ interface MahjongTable3DProps {
   highlightedTileKind?: TileKind | null;
   speakingGuestIds?: Set<string>;
   seatReactions?: Record<string, IncomingTableReaction>;
+  seatPresences?: Record<string, SeatPresence>;
   onSelectTile: (tileId: number | null) => void;
   onDiscardTile: (tileId: number) => void;
   onSendChaos?: (
@@ -67,6 +72,16 @@ interface MahjongTable3DProps {
     tileKind?: TileKind,
     extra?: { stingerId?: string; comboCount?: number },
   ) => void;
+  onSendPresence?: (payload: {
+    activity: SeatActivityKind;
+    detail?: string | null;
+    holdingProp?: string | null;
+    aimTargetSeat?: SeatIndex | null;
+    lookX?: number;
+    lookY?: number;
+  }) => void;
+  onSendWhiteboardStroke?: (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) => void;
+  onSendWhiteboardClear?: () => void;
   onSendReaction?: (emoji: string, label: string) => void;
   onTriggerRaid?: (kind: 'police_raid' | 'blackout' | 'musical_chairs') => void;
   onRaidHide?: () => void;
@@ -74,6 +89,8 @@ interface MahjongTable3DProps {
   onEnterChaos?: () => void;
   onExitChaos?: () => void;
   onFallbackToClub?: () => void;
+  /** Floating bottom HUD (Action Dock + AI Coach + Player Tile Rack) stacked cleanly over the full-bleed 3D room */
+  bottomHud?: React.ReactNode;
 }
 
 type RelSide = 'bottom' | 'right' | 'top' | 'left';
@@ -454,9 +471,13 @@ export function MahjongTable3D({
   highlightedTileKind = null,
   speakingGuestIds,
   seatReactions,
+  seatPresences,
   onSelectTile,
   onDiscardTile,
   onSendChaos,
+  onSendPresence,
+  onSendWhiteboardStroke,
+  onSendWhiteboardClear,
   onSendReaction,
   onTriggerRaid,
   onRaidHide,
@@ -464,6 +485,7 @@ export function MahjongTable3D({
   onEnterChaos,
   onExitChaos,
   onFallbackToClub,
+  bottomHud,
 }: MahjongTable3DProps) {
   const { prefs } = useTheme();
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -473,6 +495,15 @@ export function MahjongTable3D({
   const [armedWeapon, setArmedWeapon] = useState<ArmedChaosWeapon>('slap');
   const [soundboardOpen, setSoundboardOpen] = useState(false);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+  const [whiteboardOpen, setWhiteboardOpen] = useState(false);
+  const [hoveredPropTip, setHoveredPropTip] = useState<{ emoji: string; label: string } | null>(null);
+  const [grabbingProp, setGrabbingProp] = useState<{
+    id: string;
+    kind: VrChaosPropKind;
+    emoji: string;
+    label: string;
+  } | null>(null);
+  const [grabAimSide, setGrabAimSide] = useState<ChaosSide | null>(null);
   const [freeroamSpot, setFreeroamSpot] = useState<FreeroamSpot>('seat');
   const [localBlackout, setLocalBlackout] = useState(false);
   const [fanCranked, setFanCranked] = useState(false);
@@ -594,17 +625,31 @@ export function MahjongTable3D({
   const onSelectRef = useRef(onSelectTile);
   const onDiscardRef = useRef(onDiscardTile);
   const onSendChaosRef = useRef(onSendChaos);
+  const onSendPresenceRef = useRef(onSendPresence);
+  const chaosTargetSideRef = useRef<ChaosSide>(chaosTargetSide);
+  const liveWbStrokeRef = useRef<WhiteboardStroke | null>(null);
+  const grabRef = useRef<{
+    id: string;
+    kind: VrChaosPropKind;
+    emoji: string;
+    label: string;
+    startX: number;
+    startY: number;
+    lastWorldPos: THREE.Vector3;
+  } | null>(null);
+  const suppressClickUntilRef = useRef<number>(0);
+  const lastPresenceSendRef = useRef<number>(0);
   const triggerLocalChaosRef = useRef<
     (
       kind: ChaosEventKind,
       targetSeat: SeatIndex | null,
       tileKind?: TileKind | null,
-      extra?: { stingerId?: string },
+      extra?: { stingerId?: string; customStartPos?: THREE.Vector3 | null },
     ) => void
   >(() => {});
   const seatBySideRef = useRef<Record<ChaosSide, SeatIndex>>({ top: 2, left: 3, right: 1 });
 
-  const targetPitchRef = useRef<number>(DEPTH_LEVEL_VARS[prefs.depthLevel].camPitch);
+  const targetPitchRef = useRef<number>(chaosMode ? 0.45 : DEPTH_LEVEL_VARS[prefs.depthLevel].camPitch);
   const prevHistoryIdRef = useRef<number>(0);
   const prevWallCountRef = useRef<number>(room.hand?.wallRemaining ?? 83);
   const discardMeshMapRef = useRef<Map<number, THREE.Group>>(new Map());
@@ -615,9 +660,11 @@ export function MahjongTable3D({
   lockedTileIdRef.current = lockedTileId;
   chaosModeRef.current = chaosMode;
   armedWeaponRef.current = armedWeapon;
+  chaosTargetSideRef.current = chaosTargetSide;
   onSelectRef.current = onSelectTile;
   onDiscardRef.current = onDiscardTile;
   onSendChaosRef.current = onSendChaos;
+  onSendPresenceRef.current = onSendPresence;
 
   const hand = room.hand;
   const isSpectator = room.viewerSeat === null;
@@ -679,13 +726,20 @@ export function MahjongTable3D({
 
   useEffect(() => {
     targetPitchRef.current = chaosMode
-      ? 0.56
+      ? 0.45
       : DEPTH_LEVEL_VARS[prefs.depthLevel].camPitch;
     if (chaosSystemRef.current) {
       chaosSystemRef.current.group.visible = chaosMode;
       if (!chaosMode) {
         // Clear active projectiles & timers immediately when exiting VR Chaos so no ghost slaps land in Normal 3D!
         chaosSystemRef.current.clearActiveChaos();
+        if (grabRef.current) {
+          parlorWorldRef.current?.releaseHeldProp(grabRef.current.id, false);
+          grabRef.current = null;
+          setGrabbingProp(null);
+          setGrabAimSide(null);
+        }
+        setHoveredPropTip(null);
         setParryWindow(null);
         setPovSplat(null);
         setFreeroamSpot('seat');
@@ -696,6 +750,56 @@ export function MahjongTable3D({
       }
     }
   }, [prefs.depthLevel, chaosMode]);
+
+  // Keep 3D Back-Wall Whiteboard texture live-synced with shared room strokes
+  useEffect(() => {
+    parlorWorldRef.current?.redrawWhiteboard(
+      room.whiteboardStrokes ?? [],
+      liveWbStrokeRef.current,
+    );
+  }, [room.whiteboardStrokes]);
+
+  // Keep 3D Opponents animated with live presence (holding props, aiming, drawing, typing, peeking!)
+  useEffect(() => {
+    const sys = chaosSystemRef.current;
+    if (!sys) return;
+    const pairs: [ChaosSide, SeatIndex][] = [
+      ['top', topSeat],
+      ['left', leftSeat],
+      ['right', rightSeat],
+    ];
+    for (const [side, seatIdx] of pairs) {
+      const guestId = room.seats[seatIdx]?.guestId;
+      const pres = guestId ? seatPresences?.[guestId] : undefined;
+      if (!pres || pres.activity === 'idle') {
+        sys.setAvatarPresence(side, null);
+      } else {
+        const aimSide =
+          pres.aimTargetSeat !== null && pres.aimTargetSeat !== undefined
+            ? seatToRelSide(pres.aimTargetSeat)
+            : null;
+        sys.setAvatarPresence(side, {
+          activity: pres.activity,
+          holdingProp: pres.holdingProp,
+          aimSide,
+          lookX: pres.lookX,
+          lookY: pres.lookY,
+        });
+      }
+    }
+  }, [seatPresences, room.seats, topSeat, leftSeat, rightSeat, bottomSeat]);
+
+  // Broadcast live presence while drawing on the shared back-wall whiteboard
+  useEffect(() => {
+    if (!whiteboardOpen) return undefined;
+    onSendPresenceRef.current?.({
+      activity: 'drawing',
+      detail: 'Drawing on board',
+    });
+    return () => {
+      onSendPresenceRef.current?.({ activity: 'idle' });
+    };
+  }, [whiteboardOpen]);
 
   // Dismiss VR popovers with Escape key
   useEffect(() => {
@@ -807,6 +911,7 @@ export function MahjongTable3D({
     const parlorWorld = createParlorWorld();
     scene.add(parlorWorld.group);
     parlorWorldRef.current = parlorWorld;
+    parlorWorld.redrawWhiteboard(room.whiteboardStrokes ?? [], liveWbStrokeRef.current);
 
     // Table Felt Surface
     const feltPreset = FELT_PRESETS[prefs.feltColor];
@@ -1072,16 +1177,147 @@ export function MahjongTable3D({
       return null;
     };
 
+    const pickGrabbablePropId = (e: { clientX: number; clientY: number }): string | null => {
+      if (!chaosModeRef.current || !parlorWorldRef.current) return null;
+      setNdc(e);
+      const hits = raycaster.intersectObjects(parlorWorldRef.current.grabbablesGroup.children, true);
+      for (const hit of hits) {
+        const id = hit.object.userData.grabbablePropId as string | undefined;
+        if (id) return id;
+      }
+      return null;
+    };
+
+    const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -2.45);
+    const dragHitPoint = new THREE.Vector3();
+
+    const resolveAimSideForGrab = (e: { clientX: number; clientY: number }): ChaosSide | null => {
+      const direct = pickChaosAvatarSide(e);
+      if (direct) return direct;
+      setNdc(e);
+      if (pointerNdc.y <= -0.32) return null;
+      if (pointerNdc.x < -0.25) return 'left';
+      if (pointerNdc.x > 0.25) return 'right';
+      return 'top';
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 || !chaosModeRef.current || !parlorWorldRef.current) return;
+      if (pickPlayerTileId(e) !== null) return;
+      const propId = pickGrabbablePropId(e);
+      if (!propId) return;
+      const picked = parlorWorldRef.current.pickUpProp(propId);
+      if (!picked) return;
+      e.preventDefault();
+      grabRef.current = {
+        id: picked.id,
+        kind: picked.kind,
+        emoji: picked.emoji,
+        label: picked.label,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastWorldPos: picked.mesh.position.clone(),
+      };
+      setGrabbingProp({
+        id: picked.id,
+        kind: picked.kind,
+        emoji: picked.emoji,
+        label: picked.label,
+      });
+      setHoveredPropTip(null);
+      renderer.domElement.style.cursor = 'grabbing';
+      soundEngine.playSelect();
+      onSendPresenceRef.current?.({
+        activity: 'grabbing_prop',
+        detail: `Holding ${picked.emoji} ${picked.label}`,
+        holdingProp: picked.kind,
+        aimTargetSeat: null,
+      });
+    };
+
+    const handleWindowPointerUp = (e: PointerEvent) => {
+      const grab = grabRef.current;
+      if (!grab) return;
+      grabRef.current = null;
+      setGrabbingProp(null);
+      setGrabAimSide(null);
+      renderer.domElement.style.cursor = 'default';
+      suppressClickUntilRef.current = performance.now() + 260;
+
+      const distPx = Math.hypot(e.clientX - grab.startX, e.clientY - grab.startY);
+      const directAvatar = pickChaosAvatarSide(e);
+      const aimSide =
+        directAvatar ??
+        (distPx <= 14 ? chaosTargetSideRef.current : resolveAimSideForGrab(e));
+
+      if (aimSide) {
+        parlorWorldRef.current?.releaseHeldProp(grab.id, true);
+        setChaosTargetSide(aimSide);
+        const targetSeat = seatBySideRef.current[aimSide];
+        triggerLocalChaosRef.current(grab.kind, targetSeat, null, {
+          customStartPos: grab.lastWorldPos.clone(),
+        });
+      } else {
+        parlorWorldRef.current?.releaseHeldProp(grab.id, false);
+      }
+      onSendPresenceRef.current?.({ activity: 'idle' });
+    };
+
     // NOTE: Camera stays 100% LOCKED & STEADY in Normal Mode — cursor only aims VR POV mittens & Blackout Flashlight!
     const handlePointerMove = (e: PointerEvent) => {
       setNdc(e);
       pointerNdcRef.current = { x: pointerNdc.x, y: pointerNdc.y };
       chaosSystemRef.current?.setPointerAim(pointerNdc.x, pointerNdc.y);
 
+      // Live 3D Drag-to-Throw when holding a physical parlor prop!
+      if (grabRef.current && parlorWorldRef.current) {
+        const grab = grabRef.current;
+        if (raycaster.ray.intersectPlane(dragPlane, dragHitPoint)) {
+          dragHitPoint.x = Math.max(-11.5, Math.min(11.5, dragHitPoint.x));
+          dragHitPoint.z = Math.max(-11.0, Math.min(8.5, dragHitPoint.z));
+          dragHitPoint.y = 2.45;
+          parlorWorldRef.current.moveHeldProp(grab.id, dragHitPoint);
+          grab.lastWorldPos.copy(dragHitPoint);
+        }
+        const aimSide = resolveAimSideForGrab(e);
+        setGrabAimSide((prev) => (prev === aimSide ? prev : aimSide));
+        renderer.domElement.style.cursor = 'grabbing';
+        const nowMs = performance.now();
+        if (nowMs - lastPresenceSendRef.current > 140) {
+          lastPresenceSendRef.current = nowMs;
+          const aimSeat = aimSide ? seatBySideRef.current[aimSide] : null;
+          onSendPresenceRef.current?.({
+            activity: 'grabbing_prop',
+            detail: aimSide ? `Aiming ${grab.emoji}…` : `Holding ${grab.emoji} ${grab.label}`,
+            holdingProp: grab.kind,
+            aimTargetSeat: aimSeat,
+            lookX: pointerNdc.x,
+            lookY: pointerNdc.y,
+          });
+        }
+        return;
+      }
+
       const hitId = pickPlayerTileId(e);
       if (hitId !== hoveredTileIdRef.current) {
         hoveredTileIdRef.current = hitId;
       }
+      const hitPropId = hitId === null ? pickGrabbablePropId(e) : null;
+      parlorWorldRef.current?.setHoveredProp(hitPropId);
+      if (hitPropId) {
+        const propObj = parlorWorldRef.current?.getGrabbableProp(hitPropId);
+        setHoveredPropTip((prev) =>
+          propObj && prev?.label === propObj.label
+            ? prev
+            : propObj
+              ? { emoji: propObj.emoji, label: propObj.label }
+              : null,
+        );
+        renderer.domElement.style.cursor = 'grab';
+        return;
+      }
+      setHoveredPropTip((prev) => (prev ? null : prev));
+
       const hitAvatar = hitId === null ? pickChaosAvatarSide(e) : null;
       const hitToy = hitId === null && hitAvatar === null ? pickParlorAction(e) : null;
       renderer.domElement.style.cursor =
@@ -1090,10 +1326,15 @@ export function MahjongTable3D({
 
     const handlePointerLeave = () => {
       hoveredTileIdRef.current = null;
-      renderer.domElement.style.cursor = 'default';
+      if (!grabRef.current) {
+        parlorWorldRef.current?.setHoveredProp(null);
+        setHoveredPropTip(null);
+        renderer.domElement.style.cursor = 'default';
+      }
     };
 
     const handleCanvasClick = (e: MouseEvent) => {
+      if (performance.now() < suppressClickUntilRef.current) return;
       const hitId = pickPlayerTileId(e);
       if (hitId !== null) {
         // Respect Riichi tenpai-only filter & post-Riichi locked draw on 3D clicks too!
@@ -1171,6 +1412,11 @@ export function MahjongTable3D({
         onSendChaosRef.current?.('fan_crank', null, undefined);
         return;
       }
+      if (parlorAct === 'whiteboard') {
+        soundEngine.playSelect();
+        setWhiteboardOpen(true);
+        return;
+      }
 
       // In VR Chaos Mode: tap/click any goofy opponent avatar to launch your ARMED weapon or CHUCK your selected discard!
       const avatarSide = pickChaosAvatarSide(e);
@@ -1195,7 +1441,10 @@ export function MahjongTable3D({
 
     container.addEventListener('pointermove', handlePointerMove);
     container.addEventListener('pointerleave', handlePointerLeave);
+    renderer.domElement.addEventListener('pointerdown', handlePointerDown);
     renderer.domElement.addEventListener('click', handleCanvasClick);
+    window.addEventListener('pointerup', handleWindowPointerUp);
+    window.addEventListener('pointercancel', handleWindowPointerUp);
 
     const updateSize = () => {
       const rect = container.getBoundingClientRect();
@@ -1232,8 +1481,8 @@ export function MahjongTable3D({
     let rafId = 0;
     let lastNow = performance.now();
     let smoothPitch = targetPitchRef.current;
-    let smoothLookY = chaosModeRef.current ? 0.55 : -0.1;
-    let smoothLookZ = chaosModeRef.current ? -0.45 : 0.45;
+    let smoothLookY = chaosModeRef.current ? 1.35 : -0.1;
+    let smoothLookZ = chaosModeRef.current ? -1.7 : 0.45;
 
     const tick = (now: number) => {
       rafId = window.requestAnimationFrame(tick);
@@ -1245,7 +1494,7 @@ export function MahjongTable3D({
       // Decouple mobile detection from transient stage height changes (e.g. claim bar opening!)
       const isCompactMobile = window.innerWidth <= 820;
       const isPortrait = aspect < 0.96 || isCompactMobile;
-      const desiredFov = isPortrait ? (inChaos ? 47 : 40) : inChaos ? 37 : 34;
+      const desiredFov = isPortrait ? (inChaos ? 52 : 40) : inChaos ? 46 : 34;
       if (Math.abs(camera.fov - desiredFov) > 0.15) {
         camera.fov += (desiredFov - camera.fov) * 0.12;
         camera.updateProjectionMatrix();
@@ -1297,16 +1546,16 @@ export function MahjongTable3D({
       }
 
       smoothPitch += (targetPitchRef.current - smoothPitch) * 0.1;
-      smoothLookY += ((inChaos ? (isPortrait ? 0.92 : 0.65) : -0.05) - smoothLookY) * 0.1;
-      smoothLookZ += ((inChaos ? (isPortrait ? -0.75 : -0.5) : isCompactMobile ? -0.15 : 0.42) - smoothLookZ) * 0.1;
+      smoothLookY += ((inChaos ? (isPortrait ? 1.55 : 1.35) : -0.05) - smoothLookY) * 0.1;
+      smoothLookZ += ((inChaos ? (isPortrait ? -1.45 : -1.7) : isCompactMobile ? -0.15 : 0.42) - smoothLookZ) * 0.1;
 
       const clampedAspect = Math.max(0.58, Math.min(1.35, aspect));
       const distScale = clampedAspect < 1.08 ? 1 + (1.08 - clampedAspect) * 0.72 : 1;
       const mobileZoomBoost = isCompactMobile ? (inChaos ? 0.93 : 0.83) : 1.0;
-      const baseDist = (inChaos ? 18.0 : 16.4) * distScale * mobileZoomBoost;
+      const baseDist = (inChaos ? 18.8 : 16.4) * distScale * mobileZoomBoost;
       let camX = 0;
       let camY = Math.sin(smoothPitch) * baseDist;
-      let camZ = Math.cos(smoothPitch) * baseDist + (inChaos ? 1.65 : isCompactMobile ? 0.25 : 0.88);
+      let camZ = Math.cos(smoothPitch) * baseDist + (inChaos ? 1.6 : isCompactMobile ? 0.25 : 0.88);
       let lookX = 0;
       let lookY = smoothLookY;
       let lookZ = smoothLookZ;
@@ -1483,7 +1732,10 @@ export function MahjongTable3D({
       resizeObserver.disconnect();
       container.removeEventListener('pointermove', handlePointerMove);
       container.removeEventListener('pointerleave', handlePointerLeave);
+      renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('click', handleCanvasClick);
+      window.removeEventListener('pointerup', handleWindowPointerUp);
+      window.removeEventListener('pointercancel', handleWindowPointerUp);
       activeAnimsRef.current = [];
       for (const rip of activeRipplesRef.current) {
         rippleLayer.remove(rip.mesh);
@@ -2159,6 +2411,7 @@ export function MahjongTable3D({
       tileKind: TileKind | null;
       stingerId?: string | null;
       comboCount?: number;
+      customStartPos?: THREE.Vector3 | null;
     },
     comboLabel: string | null = null,
   ) => {
@@ -2427,8 +2680,13 @@ export function MahjongTable3D({
           comboLabel: resolvedCombo,
         });
       } else {
-        sys.launchProp(event.kind as VrChaosPropKind, fromSide, targetRel, event.tileKind, () =>
-          playChaosImpactSound(event.kind, comboCount),
+        sys.launchProp(
+          event.kind as VrChaosPropKind,
+          fromSide,
+          targetRel,
+          event.tileKind,
+          () => playChaosImpactSound(event.kind, comboCount),
+          event.customStartPos ?? null,
         );
         const verb =
           event.kind === 'pie'
@@ -2461,7 +2719,7 @@ export function MahjongTable3D({
     kind: ChaosEventKind,
     targetSeat: SeatIndex | null,
     tileKind: TileKind | null = null,
-    extra?: { stingerId?: string },
+    extra?: { stingerId?: string; customStartPos?: THREE.Vector3 | null },
   ) => {
     let comboLabel: string | null = null;
     let comboCount = 1;
@@ -2496,6 +2754,7 @@ export function MahjongTable3D({
         tileKind,
         stingerId: extra?.stingerId,
         comboCount,
+        customStartPos: extra?.customStartPos ?? null,
       },
       comboLabel,
     );
@@ -2602,6 +2861,14 @@ export function MahjongTable3D({
     }
     setFreeroamSpot(spot);
     soundEngine.playSelect();
+    if (spot === 'seat') {
+      onSendPresenceRef.current?.({ activity: 'idle' });
+    } else {
+      onSendPresenceRef.current?.({
+        activity: 'peeking',
+        detail: spot === 'switch' ? 'At light switch' : 'Peeking around!',
+      });
+    }
     if (spot === 'switch') {
       soundEngine.playLightSwitch();
       setLocalBlackout((b) => !b);
@@ -2772,9 +3039,71 @@ export function MahjongTable3D({
       : undefined;
     const isSpeaking = Boolean(p.guestId && speakingGuestIds?.has(p.guestId));
     const reaction = p.guestId ? seatReactions?.[p.guestId] : undefined;
+    const livePresence = p.guestId ? seatPresences?.[p.guestId] : undefined;
 
     const isSlappableOpp = chaosMode && side !== 'bottom';
     const isChaosSelectedTarget = isSlappableOpp && chaosTargetSide === side;
+    const isGrabAimed = Boolean(grabbingProp && grabAimSide === side);
+
+    // Live "what everyone is doing right now" status pill (humans synced over WS + expressive bots!)
+    let activityPill: { icon: string; text: string; tone: string } | null = null;
+    if (livePresence && livePresence.activity !== 'idle') {
+      if (livePresence.activity === 'grabbing_prop') {
+        activityPill = {
+          icon: '✋',
+          text: livePresence.detail || 'Grabbing prop',
+          tone: 'chaos',
+        };
+      } else if (livePresence.activity === 'drawing') {
+        activityPill = {
+          icon: '🎨',
+          text: livePresence.detail || 'Drawing on board',
+          tone: 'draw',
+        };
+      } else if (livePresence.activity === 'typing') {
+        activityPill = { icon: '💬', text: 'Typing…', tone: 'chat' };
+      } else if (livePresence.activity === 'picking_tile') {
+        activityPill = { icon: '🀄', text: 'Picking a tile…', tone: 'turn' };
+      } else if (livePresence.activity === 'peeking') {
+        activityPill = {
+          icon: '👀',
+          text: livePresence.detail || 'Peeking!',
+          tone: 'chaos',
+        };
+      }
+    } else if (isMe) {
+      if (grabbingProp) {
+        activityPill = {
+          icon: '✋',
+          text: `Holding ${grabbingProp.emoji} ${grabbingProp.label}`,
+          tone: 'chaos',
+        };
+      } else if (whiteboardOpen) {
+        activityPill = { icon: '🎨', text: 'Drawing on board', tone: 'draw' };
+      } else if (freeroamSpot !== 'seat') {
+        activityPill = { icon: '👀', text: 'Roaming room', tone: 'chaos' };
+      } else if (isSpeaking) {
+        activityPill = { icon: '🎙️', text: 'Speaking…', tone: 'voice' };
+      } else if (isActive && selectedTileId !== null) {
+        activityPill = { icon: '🀄', text: 'Ready to discard', tone: 'turn' };
+      } else if (isActive) {
+        activityPill = { icon: '⚡', text: 'Your turn', tone: 'turn' };
+      }
+    } else if (isSpeaking) {
+      activityPill = { icon: '🎙️', text: 'Talking…', tone: 'voice' };
+    } else if (isActive) {
+      activityPill = {
+        icon: '🤔',
+        text: p.kind === 'bot' ? 'Thinking…' : 'Choosing tile…',
+        tone: 'turn',
+      };
+    } else if ((p.grudgeLevel ?? 0) >= 2 && chaosMode) {
+      activityPill = { icon: '😤', text: 'Plotting revenge!', tone: 'chaos' };
+    } else if (pHand.isRiichi) {
+      activityPill = { icon: '🔥', text: 'In Riichi!', tone: 'chaos' };
+    } else if (hand.phase === 'claim' && hand.pendingClaim) {
+      activityPill = { icon: '👀', text: 'Checking discard…', tone: 'idle' };
+    }
 
     return (
       <div
@@ -2786,6 +3115,7 @@ export function MahjongTable3D({
           isMe ? 'is-viewer' : '',
           isSlappableOpp ? 'is-chaos-slappable' : '',
           isChaosSelectedTarget ? 'is-chaos-target' : '',
+          isGrabAimed ? 'is-grab-aimed' : '',
         ]
           .filter(Boolean)
           .join(' ')}
@@ -2858,6 +3188,12 @@ export function MahjongTable3D({
               </span>
             )}
           </div>
+          {activityPill && (
+            <div className={`mj-seat-activity-pill is-${activityPill.tone}`}>
+              <span>{activityPill.icon}</span>
+              <span>{activityPill.text}</span>
+            </div>
+          )}
         </div>
         {isActive && <span className="mj-turn-beacon" aria-label="Active turn" />}
         {isSlappableOpp && (
@@ -2879,11 +3215,50 @@ export function MahjongTable3D({
       <div className="mj-3d-stage" data-testid="mahjong-table-3d">
         <div ref={mountRef} className="mj-3d-canvas-mount" aria-label="3D Traditional Mahjong Table" />
 
+        {/* Physical 3D Prop Hover / Drag-to-Throw Floating Hint */}
+        {chaosMode && (grabbingProp || hoveredPropTip) && (
+          <div className={`mj-grab-hint-pill ${grabbingProp ? 'is-grabbing' : ''}`} role="status">
+            {grabbingProp ? (
+              <span>
+                ✋ Dragging <strong>{grabbingProp.emoji} {grabbingProp.label}</strong> —{' '}
+                {grabAimSide
+                  ? `release to fling at ${room.seats[seatBySideRef.current[grabAimSide]].name}!`
+                  : 'aim at a player & release to throw!'}
+              </span>
+            ) : hoveredPropTip ? (
+              <span>
+                ✋ Grab <strong>{hoveredPropTip.emoji} {hoveredPropTip.label}</strong> & drag to throw!
+              </span>
+            ) : null}
+          </div>
+        )}
+
+        {/* Shared Interactive Back-Wall Whiteboard Drawing Overlay */}
+        <WhiteboardOverlay
+          open={whiteboardOpen}
+          strokes={room.whiteboardStrokes ?? []}
+          localGuestId={room.viewerGuestId}
+          localName={room.viewerName}
+          onStroke={(stroke) => {
+            liveWbStrokeRef.current = null;
+            onSendWhiteboardStroke?.(stroke);
+          }}
+          onLiveStrokePreview={(live) => {
+            liveWbStrokeRef.current = live;
+            parlorWorldRef.current?.redrawWhiteboard(room.whiteboardStrokes ?? [], live);
+          }}
+          onClear={() => {
+            liveWbStrokeRef.current = null;
+            onSendWhiteboardClear?.();
+          }}
+          onClose={() => setWhiteboardOpen(false)}
+        />
+
         {/* Clean Floating Seat Badges Framing the 3D Table (Tappable to Throw/Yeet in VR Chaos!) */}
         {renderFloatingBadge(topSeat, 'top')}
         {renderFloatingBadge(leftSeat, 'left')}
         {renderFloatingBadge(rightSeat, 'right')}
-        {renderFloatingBadge(bottomSeat, 'bottom')}
+        {!bottomHud && renderFloatingBadge(bottomSeat, 'bottom')}
 
         {/* BIG Crystal-Clear 2D "Last Discard" Spotlight Card (tap to zoom all discards!) */}
         {hand.lastDiscard && (
@@ -3317,8 +3692,16 @@ export function MahjongTable3D({
         )}
       </div>
 
-      {/* Dedicated Non-Overlapping VR Chaos 3.0 Sandbox Arsenal (Directional Targets + Raids + Freeroam + 9:16 Clip!) */}
-      {chaosMode && (
+      {/* Unified Floating Bottom HUD Stack Over Full-Bleed 3D Parlor Room (Zero Overlap!) */}
+      <div className="mj-fullroom-bottom-stack">
+        {bottomHud && (
+          <div className="mj-fullroom-hud-row">
+            {renderFloatingBadge(bottomSeat, 'bottom')}
+          </div>
+        )}
+
+        {/* Dedicated Non-Overlapping VR Chaos 3.0 Sandbox Arsenal (Directional Targets + Board + Raids + Freeroam + Clip!) */}
+        {chaosMode && (
         <div className="mj-chaos-bar" role="toolbar" aria-label="VR Chaos slapstick arsenal">
           <div className="mj-chaos-targets" aria-label="Pick opponent target">
             {(
@@ -3503,6 +3886,18 @@ export function MahjongTable3D({
             </button>
             <button
               type="button"
+              className={`mj-chaos-btn ${whiteboardOpen ? 'is-armed' : ''}`}
+              onClick={() => {
+                soundEngine.playSelect();
+                setWhiteboardOpen((o) => !o);
+              }}
+              title="Draw on the shared back-wall parlor whiteboard!"
+            >
+              <Palette size={13} />
+              <span>Board</span>
+            </button>
+            <button
+              type="button"
               className={`mj-chaos-btn ${freeroamSpot !== 'seat' ? 'is-armed' : ''}`}
               onClick={() => handleSelectFreeroamSpot(freeroamSpot === 'seat' ? 'peek_top' : 'seat')}
               title="Stand Up & Roam Parlor (Flip light switch or peek-cheat behind chairs!)"
@@ -3575,7 +3970,10 @@ export function MahjongTable3D({
             )}
           </div>
         </div>
-      )}
+        )}
+
+        {bottomHud}
+      </div>
     </div>
   );
 }
