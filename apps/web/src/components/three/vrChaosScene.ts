@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { SeatActivityKind, TileKind, VrAvatarStyle } from '@mahjongnow/engine';
+import type { SeatActivityKind, TileKind, VrAvatarStyle, VrEmoteKind } from '@mahjongnow/engine';
 import { getTileFaceTexture } from './tileTextures';
 
 export type ChaosSide = 'top' | 'left' | 'right';
@@ -16,7 +16,11 @@ export type VrChaosPropKind =
   | 'chicken'
   | 'firecracker'
   | 'incense'
-  | 'ricochet_duck';
+  | 'ricochet_duck'
+  | 'pop_gun'
+  | 'chair_throw'
+  | 'bottle_smash'
+  | 'rude_finger';
 export type VrHitStyle = 'slap' | 'boxing_punch' | VrChaosPropKind;
 
 export interface VrAvatarRig {
@@ -44,10 +48,22 @@ export interface VrAvatarRig {
   rightHand: THREE.Group;
   heldPropGroup: THREE.Group;
   heldPropKind: string | null;
+  rantMegaphone: THREE.Group;
+  censorHandMesh: THREE.Group;
+  rantBubble: THREE.Sprite | null;
   presenceActivity: SeatActivityKind;
   aimSide: ChaosSide | 'bottom' | null;
   lookX: number;
   lookY: number;
+  roamActive: boolean;
+  roamTargetPos: THREE.Vector3;
+  roamTargetRotY: number;
+  emote: VrEmoteKind | null;
+  gunBlastTime: number;
+  gunBlastDuration: number;
+  gunBlastOffset: THREE.Vector3;
+  rantTime: number;
+  rudeFingerTime: number;
   starsGroup: THREE.Group;
   pieSplat: THREE.Group;
   tomatoSplat: THREE.Group;
@@ -113,13 +129,19 @@ interface ChaosParticle {
 export interface VrChaosSystem {
   group: THREE.Group;
   avatars: Record<ChaosSide, VrAvatarRig>;
+  avatarRoots: THREE.Object3D[];
   povHandsGroup: THREE.Group;
   projectilesGroup: THREE.Group;
   projectiles: ChaosProjectile[];
   cameraShakeTime: number;
   cameraShakePower: number;
   applyAvatarStyle: (side: ChaosSide, style?: VrAvatarStyle | null) => void;
-  triggerHit: (side: ChaosSide, dir?: number, style?: VrHitStyle) => void;
+  getAvatarWorldPos: (side: ChaosSide) => THREE.Vector3;
+  triggerHit: (side: ChaosSide, dir?: number, style?: VrHitStyle, igniteHat?: boolean) => void;
+  triggerGunBlast: (side: ChaosSide, fromPos?: THREE.Vector3 | null) => void;
+  triggerPovGunShot: (targetSide: ChaosSide | 'bottom') => void;
+  triggerRant: (side: ChaosSide, text: string) => void;
+  triggerRudeFinger: (side: ChaosSide) => void;
   triggerSkyLaunch: (side: ChaosSide, power?: number) => void;
   triggerPovLaunch: (power?: number) => void;
   triggerPovRecoil: (power?: number) => void;
@@ -139,12 +161,18 @@ export interface VrChaosSystem {
       aimSide?: ChaosSide | 'bottom' | null;
       lookX?: number;
       lookY?: number;
+      roamX?: number;
+      roamY?: number;
+      roamZ?: number;
+      roamRotY?: number;
+      emote?: VrEmoteKind | null;
     } | null,
   ) => void;
   launchSlap: (
     fromSide: ChaosSide | 'bottom',
     targetSide: ChaosSide | 'bottom',
     onImpact?: () => void,
+    customStartPos?: THREE.Vector3 | null,
   ) => void;
   launchBoxingPunch: (
     fromSide: ChaosSide | 'bottom',
@@ -173,6 +201,7 @@ export interface VrChaosSystem {
     dtSec: number,
     activeSide: ChaosSide | 'bottom' | null,
     speakingSides?: ReadonlySet<ChaosSide>,
+    isFreeWalking?: boolean,
   ) => {
     shakeX: number;
     shakeY: number;
@@ -638,6 +667,222 @@ function makeMarkerProp(): THREE.Group {
   return g;
 }
 
+/** VR Parlor 4.0: Chunky Cartoon Chrome Revolver with unmistakably playful bright orange safety tip! */
+function makeCartoonRevolver(): THREE.Group {
+  const g = new THREE.Group();
+  const chrome = new THREE.MeshStandardMaterial({
+    color: 0xdbe3ec,
+    roughness: 0.22,
+    metalness: 0.88,
+  });
+  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x2a313b, roughness: 0.4, metalness: 0.7 });
+  const gripWood = new THREE.MeshStandardMaterial({ color: 0x7c3f1c, roughness: 0.6 });
+  const orangeTip = new THREE.MeshStandardMaterial({
+    color: 0xff5a1f,
+    emissive: 0xff4500,
+    emissiveIntensity: 0.45,
+    roughness: 0.35,
+  });
+
+  // Chunky barrel facing -Z
+  const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 1.08), chrome);
+  barrel.position.set(0, 0.26, -0.52);
+  const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.2, 12), orangeTip);
+  tip.rotation.x = Math.PI / 2;
+  tip.position.set(0, 0.26, -1.12);
+  const cylinder = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.42, 12), darkMetal);
+  cylinder.rotation.x = Math.PI / 2;
+  cylinder.position.set(0, 0.16, -0.02);
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.62), chrome);
+  frame.position.set(0, 0.14, 0.05);
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.62, 0.32), gripWood);
+  grip.position.set(0, -0.26, 0.3);
+  grip.rotation.x = 0.34;
+  const hammer = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.18, 0.14), darkMetal);
+  hammer.position.set(0, 0.36, 0.32);
+  hammer.rotation.x = -0.35;
+
+  g.add(barrel, tip, cylinder, frame, grip, hammer);
+  g.scale.setScalar(1.08);
+  return g;
+}
+
+/** VR Parlor 4.0: Classic Metal Folding Parlor Chair for WWE slapstick chair-throws! */
+function makeFoldingChair(): THREE.Group {
+  const g = new THREE.Group();
+  const steel = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.32, metalness: 0.82 });
+  const redPad = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.55 });
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.12, 0.92), redPad);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.95, 0.12), redPad);
+  back.position.set(0, 0.56, -0.42);
+  g.add(seat, back);
+  for (const [lx, lz] of [
+    [-0.46, -0.4],
+    [0.46, -0.4],
+    [-0.46, 0.4],
+    [0.46, 0.4],
+  ] as [number, number][]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.05, 8), steel);
+    leg.position.set(lx, -0.52, lz);
+    g.add(leg);
+  }
+  g.scale.setScalar(0.98);
+  return g;
+}
+
+/** VR Parlor 4.0: Emerald Sugar-Glass Beer Bottle (shatters into 24 sparkling green shards!) */
+function makeGreenBeerBottle(): THREE.Group {
+  const g = new THREE.Group();
+  const glass = new THREE.MeshStandardMaterial({
+    color: 0x16a34a,
+    roughness: 0.14,
+    metalness: 0.15,
+    emissive: 0x052e16,
+    emissiveIntensity: 0.35,
+  });
+  const labelMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.55 });
+  const goldFoil = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.25, metalness: 0.8 });
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 0.78, 14), glass);
+  const shoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.24, 0.24, 14), glass);
+  shoulder.position.y = 0.5;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.36, 12), glass);
+  neck.position.y = 0.78;
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.1, 12), goldFoil);
+  cap.position.y = 0.98;
+  const label = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.255, 0.32, 14), labelMat);
+  label.position.y = 0.02;
+
+  g.add(body, shoulder, neck, cap, label);
+  g.scale.setScalar(1.12);
+  return g;
+}
+
+/** VR Parlor 4.0: Pixelated 3D TV-Censor Mosaic Cube Hand (funny blurred rude gesture!) */
+function makeCensorMosaicHand(): THREE.Group {
+  const g = new THREE.Group();
+  const shades = [0xf5d0b5, 0xd4a373, 0xe2e8f0, 0x94a3b8, 0xfecdd3];
+  const cellGeo = new THREE.BoxGeometry(0.22, 0.22, 0.22);
+  for (let x = -1; x <= 1; x += 1) {
+    for (let y = -1; y <= 1; y += 1) {
+      const idx = Math.abs(x * 3 + y * 5 + 7) % shades.length;
+      const cell = new THREE.Mesh(
+        cellGeo,
+        new THREE.MeshStandardMaterial({ color: shades[idx]!, roughness: 0.55 }),
+      );
+      cell.position.set(x * 0.22, y * 0.22, ((x + y) % 2) * 0.06);
+      g.add(cell);
+    }
+  }
+  const bar = new THREE.Mesh(
+    new THREE.BoxGeometry(0.76, 0.18, 0.32),
+    new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0x7f1d1d, emissiveIntensity: 0.45 }),
+  );
+  bar.position.y = 0.04;
+  g.add(bar);
+  g.scale.setScalar(1.05);
+  return g;
+}
+
+/** VR Parlor 4.0: Retro Street Megaphone held up when screaming bleeped parlor rants! */
+function makeMiniMegaphone(): THREE.Group {
+  const g = new THREE.Group();
+  const red = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.35 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 });
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.72, 14, 1, true), white);
+  cone.rotation.x = -Math.PI / 2;
+  cone.position.z = 0.24;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.05, 8, 14), red);
+  rim.position.z = 0.6;
+  const back = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.3, 12), red);
+  back.rotation.x = Math.PI / 2;
+  back.position.z = -0.18;
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.38, 8), red);
+  handle.position.set(0, -0.24, -0.1);
+  g.add(cone, rim, back, handle);
+  g.visible = false;
+  return g;
+}
+
+/** VR Parlor 4.0: Comic-Book Jagged Speech Bubble Sprite for 3D Rants & "BANG!" Flash! */
+function makeComicSpeechSprite(text: string, variant: 'rant' | 'bang' = 'rant'): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = variant === 'bang' ? 384 : 640;
+  canvas.height = variant === 'bang' ? 256 : 192;
+  const ctx = canvas.getContext('2d')!;
+  const w = canvas.width;
+  const h = canvas.height;
+
+  ctx.clearRect(0, 0, w, h);
+
+  if (variant === 'bang') {
+    // Jagged comic starburst for "BANG!" muzzle flash
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.beginPath();
+    const spikes = 14;
+    for (let i = 0; i < spikes * 2; i += 1) {
+      const a = (i / (spikes * 2)) * Math.PI * 2;
+      const rX = i % 2 === 0 ? w * 0.46 : w * 0.25;
+      const rY = i % 2 === 0 ? h * 0.44 : h * 0.24;
+      const px = cx + Math.cos(a) * rX;
+      const py = cy + Math.sin(a) * rY;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#fde047';
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#dc2626';
+    ctx.stroke();
+
+    ctx.fillStyle = '#b91c1c';
+    ctx.font = '900 84px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, cx, cy + 4);
+  } else {
+    // Bold comic rage speech bubble
+    ctx.fillStyle = '#fffbeb';
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.roundRect(14, 14, w - 28, h - 52, 28);
+    ctx.fill();
+    ctx.stroke();
+
+    // Pointer tail at bottom
+    ctx.beginPath();
+    ctx.moveTo(w / 2 - 24, h - 42);
+    ctx.lineTo(w / 2, h - 8);
+    ctx.lineTo(w / 2 + 24, h - 42);
+    ctx.closePath();
+    ctx.fillStyle = '#fffbeb';
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#991b1b';
+    const fontSize = text.length > 20 ? 34 : 42;
+    ctx.font = `900 ${fontSize}px system-ui, "Noto Sans TC", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text.slice(0, 32), w / 2, (h - 26) / 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(variant === 'bang' ? 2.4 : 4.6, variant === 'bang' ? 1.6 : 1.45, 1);
+  return sprite;
+}
+
 /** Shared 3D prop factory used by thrown projectiles, avatar held hands, AND physical draggable parlor props! */
 export function createChaosPropMesh(
   kind: VrChaosPropKind,
@@ -665,7 +910,15 @@ export function createChaosPropMesh(
                       ? makeFirecracker()
                       : kind === 'incense'
                         ? makeIncenseBundle()
-                        : makeFlyingTileProp(tileKind);
+                        : kind === 'pop_gun'
+                          ? makeCartoonRevolver()
+                          : kind === 'chair_throw'
+                            ? makeFoldingChair()
+                            : kind === 'bottle_smash'
+                              ? makeGreenBeerBottle()
+                              : kind === 'rude_finger'
+                                ? makeCensorMosaicHand()
+                                : makeFlyingTileProp(tileKind);
 }
 
 /** Wobbling Forehead Plunger stuck right onto a victim's face! */
@@ -1058,12 +1311,12 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
   head.castShadow = true;
   headPivot.add(head);
 
-  // Invisible generous hit-sphere so tapping an avatar on mobile touchscreens ALWAYS registers effortlessly!
+  // Snug hit-sphere aligned strictly to avatar head so it NEVER blocks clicks on the back-wall Whiteboard!
   const hitSphere = new THREE.Mesh(
-    new THREE.SphereGeometry(1.85, 10, 10),
+    new THREE.SphereGeometry(1.12, 10, 10),
     new THREE.MeshBasicMaterial({ visible: false }),
   );
-  hitSphere.position.set(0, 1.15, 0.2);
+  hitSphere.position.set(0, 0.85, 0.05);
   headPivot.add(hitSphere);
 
   const earL = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), skinMat);
@@ -1147,11 +1400,18 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
 
   const leftHand = makeVrMitten();
   leftHand.position.set(-1.38, 1.32, 0.96);
+  const rantMegaphone = makeMiniMegaphone();
+  rantMegaphone.position.set(0.18, 0.32, 0.35);
+  leftHand.add(rantMegaphone);
+
   const rightHand = makeVrMitten();
   rightHand.position.set(1.38, 1.32, 0.96);
   const heldPropGroup = new THREE.Group();
   heldPropGroup.position.set(0, 0.34, 0.28);
-  rightHand.add(heldPropGroup);
+  const censorHandMesh = makeCensorMosaicHand();
+  censorHandMesh.position.set(0, 0.42, 0.36);
+  censorHandMesh.visible = false;
+  rightHand.add(heldPropGroup, censorHandMesh);
   bodyGroup.add(leftHand, rightHand);
 
   const rig: VrAvatarRig = {
@@ -1179,10 +1439,22 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     rightHand,
     heldPropGroup,
     heldPropKind: null,
+    rantMegaphone,
+    censorHandMesh,
+    rantBubble: null,
     presenceActivity: 'idle',
     aimSide: null,
     lookX: 0,
     lookY: 0,
+    roamActive: false,
+    roamTargetPos: cfg.pos.clone(),
+    roamTargetRotY: cfg.rotY,
+    emote: null,
+    gunBlastTime: 0,
+    gunBlastDuration: 2.2,
+    gunBlastOffset: new THREE.Vector3(),
+    rantTime: 0,
+    rudeFingerTime: 0,
     starsGroup,
     pieSplat,
     tomatoSplat,
@@ -1222,15 +1494,23 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
   return rig;
 }
 
-function getSideOriginPos(side: ChaosSide | 'bottom'): THREE.Vector3 {
+function getSideOriginPos(side: ChaosSide | 'bottom', avatars?: Record<ChaosSide, VrAvatarRig>): THREE.Vector3 {
   if (side === 'bottom') return new THREE.Vector3(1.8, 2.5, 5.4);
+  if (avatars) {
+    const p = avatars[side].root.position;
+    return new THREE.Vector3(p.x, p.y + 2.35, p.z);
+  }
   if (side === 'top') return new THREE.Vector3(0, 2.5, -5.2);
   if (side === 'left') return new THREE.Vector3(-5.2, 2.5, -0.35);
   return new THREE.Vector3(5.2, 2.5, -0.35);
 }
 
-function getTargetFacePos(side: ChaosSide | 'bottom'): THREE.Vector3 {
-  if (side === 'bottom') return new THREE.Vector3(0, 4.4, 9.8);
+function getTargetFacePos(side: ChaosSide | 'bottom', avatars?: Record<ChaosSide, VrAvatarRig>): THREE.Vector3 {
+  if (side === 'bottom') return new THREE.Vector3(0, 6.2, 14.5);
+  if (avatars) {
+    const p = avatars[side].root.position;
+    return new THREE.Vector3(p.x, p.y + 2.55, p.z);
+  }
   if (side === 'top') return new THREE.Vector3(0, 2.75, -5.4);
   if (side === 'left') return new THREE.Vector3(-5.4, 2.75, -0.35);
   return new THREE.Vector3(5.4, 2.75, -0.35);
@@ -1243,6 +1523,7 @@ export function createVrChaosSystem(): VrChaosSystem {
     left: buildAvatar('left'),
     right: buildAvatar('right'),
   };
+  const avatarRoots: THREE.Object3D[] = [avatars.top.root, avatars.left.root, avatars.right.root];
   group.add(avatars.top.root, avatars.left.root, avatars.right.root);
 
   // PokerStars-VR style floating POV Player Mittens resting near bottom corners of the table!
@@ -1258,6 +1539,27 @@ export function createVrChaosSystem(): VrChaosSystem {
   povRight.scale.set(-1.25, 1.25, 1.25);
   povHandsGroup.add(povLeft, povRight);
   group.add(povHandsGroup);
+
+  // VR Parlor 4.0: POV Chrome Cartoon Revolver + Comic "BANG!" Starburst + Smoke Ring!
+  const povWeaponGroup = new THREE.Group();
+  const povRevolver = makeCartoonRevolver();
+  povRevolver.scale.setScalar(1.45);
+  povWeaponGroup.add(povRevolver);
+  const bangFlash = makeComicSpeechSprite('BANG!', 'bang');
+  bangFlash.position.set(0, 0.42, -1.95);
+  bangFlash.visible = false;
+  povWeaponGroup.add(bangFlash);
+  const smokeRingMat = new THREE.MeshBasicMaterial({
+    color: 0xf8fafc,
+    transparent: true,
+    opacity: 0.78,
+  });
+  const smokeRing = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.08, 8, 18), smokeRingMat);
+  smokeRing.position.set(0, 0.35, -1.8);
+  smokeRing.visible = false;
+  povWeaponGroup.add(smokeRing);
+  povWeaponGroup.visible = false;
+  group.add(povWeaponGroup);
 
   const projectilesGroup = new THREE.Group();
   const particlesGroup = new THREE.Group();
@@ -1281,6 +1583,8 @@ export function createVrChaosSystem(): VrChaosSystem {
   let povLaunchTimer = 0;
   let povLaunchDuration = 1.35;
   let povLaunchPower = 1;
+  let povGunTimer = 0;
+  let povGunTargetX = 0;
   let tableHopTimer = 0;
   let tableHopDuration = 0.32;
   let pointerAimX = 0;
@@ -1320,6 +1624,10 @@ export function createVrChaosSystem(): VrChaosSystem {
       tile_bonk: { colors: [0xffdf36, 0x22c55e, 0xfaf5e8], shape: 'star', count: 12, scale: 1.05 },
       firecracker: { colors: [0xef4444, 0xff9f1c, 0xd4d4d8, 0xa1a1aa], shape: 'drop', count: 22, scale: 2.2, smoke: true },
       incense: { colors: [0xfef08a, 0xd4d4d8, 0xf97316], shape: 'drop', count: 14, scale: 1.5, smoke: true },
+      pop_gun: { colors: [0xfde047, 0xff5a1f, 0xffffff, 0xe2e8f0], shape: 'star', count: 22, scale: 1.4 },
+      chair_throw: { colors: [0xd1d5db, 0xfacc15, 0xef4444], shape: 'star', count: 18, scale: 1.3 },
+      bottle_smash: { colors: [0x22c55e, 0x4ade80, 0xbbf7d0, 0xfef08a], shape: 'star', count: 24, scale: 1.12 },
+      rude_finger: { colors: [0xf43f5e, 0xfde047, 0xf8fafc], shape: 'bill', count: 14, scale: 1.2 },
     };
     const cfg = configs[style];
     const geo =
@@ -1445,9 +1753,19 @@ export function createVrChaosSystem(): VrChaosSystem {
     }
   };
 
+  const clearRantBubble = (rig: VrAvatarRig) => {
+    if (!rig.rantBubble) return;
+    rig.headPivot.remove(rig.rantBubble);
+    const mat = rig.rantBubble.material as THREE.SpriteMaterial;
+    mat.map?.dispose();
+    mat.dispose();
+    rig.rantBubble = null;
+  };
+
   const system: VrChaosSystem = {
     group,
     avatars,
+    avatarRoots,
     povHandsGroup,
     projectilesGroup,
     projectiles: [],
@@ -1459,7 +1777,11 @@ export function createVrChaosSystem(): VrChaosSystem {
       applyStyleToRig(avatars[side], style);
     },
 
-    triggerHit(side: ChaosSide, dir = 1, style: VrHitStyle = 'slap') {
+    getAvatarWorldPos(side) {
+      return getTargetFacePos(side, avatars);
+    },
+
+    triggerHit(side: ChaosSide, dir = 1, style: VrHitStyle = 'slap', igniteHat = false) {
       const rig = avatars[side];
       rig.hitTime = 2.45;
       rig.hitDuration = 2.45;
@@ -1468,16 +1790,16 @@ export function createVrChaosSystem(): VrChaosSystem {
       rig.shockMouth.visible = true;
       rig.normalMouth.visible = false;
 
-      if (style === 'boxing_punch') {
+      if (style === 'boxing_punch' || style === 'chair_throw') {
         rig.uppercutTime = 1.15;
         rig.jumpDuration = 0.72;
         rig.jumpTime = Math.max(rig.jumpTime, 0.72);
-      } else if (style === 'incense' && Math.random() < 0.55) {
+      } else if (style === 'incense' && igniteHat) {
         rig.hatFireTime = 5.5;
       }
 
       // Escalate cartoon rage meter!
-      rig.rageLevel = Math.min(4, rig.rageLevel + (style === 'boxing_punch' ? 2 : 1));
+      rig.rageLevel = Math.min(4, rig.rageLevel + (style === 'boxing_punch' || style === 'bottle_smash' || style === 'chair_throw' ? 2 : 1));
       rig.rageTimer = 8.5;
 
       // Apply persistent 3D face splats!
@@ -1503,7 +1825,72 @@ export function createVrChaosSystem(): VrChaosSystem {
         rig.slapMark.position.x = dir >= 0 ? 0.52 : -0.52;
       }
 
-      spawnBurst(getTargetFacePos(side), style);
+      spawnBurst(getTargetFacePos(side, avatars), style);
+    },
+
+    /** VR Parlor 4.0: Cartoon Revolver Blast! Blasts victim backward out of their chair into the wall with spinning stars! */
+    triggerGunBlast(side: ChaosSide, fromPos?: THREE.Vector3 | null) {
+      const rig = avatars[side];
+      const facePos = getTargetFacePos(side, avatars);
+      const knockDir = fromPos
+        ? new THREE.Vector3().subVectors(facePos, fromPos).setY(0)
+        : new THREE.Vector3(side === 'left' ? -1 : side === 'right' ? 1 : 0, 0, side === 'top' ? -1 : 0);
+      if (knockDir.lengthSq() < 0.01) {
+        knockDir.set(0, 0, -1);
+      }
+      knockDir.normalize().multiplyScalar(4.4);
+      rig.gunBlastOffset.copy(knockDir);
+      rig.gunBlastDuration = 2.25;
+      rig.gunBlastTime = 2.25;
+      rig.hitDuration = 2.6;
+      rig.hitTime = Math.max(rig.hitTime, 2.6);
+      rig.rageLevel = 4;
+      rig.rageTimer = 9.5;
+      rig.starsGroup.visible = true;
+      rig.shockMouth.visible = true;
+      rig.normalMouth.visible = false;
+      system.cameraShakeTime = Math.max(system.cameraShakeTime, 0.42);
+      system.cameraShakePower = Math.max(system.cameraShakePower, 0.32);
+      spawnBurst(facePos, 'pop_gun');
+    },
+
+    /** VR Parlor 4.0: POV Chrome Cartoon Revolver recoil + comic "BANG!" starburst + smoke ring! */
+    triggerPovGunShot(targetSide: ChaosSide | 'bottom') {
+      povGunTimer = 0.65;
+      povGunTargetX = targetSide === 'left' ? -1.45 : targetSide === 'right' ? 1.45 : 0;
+      povWeaponGroup.visible = true;
+      bangFlash.visible = true;
+      smokeRing.visible = true;
+      smokeRing.position.set(0, 0.35, -1.8);
+      smokeRing.scale.setScalar(0.6);
+      smokeRingMat.opacity = 0.82;
+      system.cameraShakeTime = Math.max(system.cameraShakeTime, 0.28);
+      system.cameraShakePower = Math.max(system.cameraShakePower, 0.22);
+    },
+
+    /** VR Parlor 4.0: Bleeped Cantonese/Singlish Megaphone Rage Rant with floating 3D comic speech bubble! */
+    triggerRant(side: ChaosSide, text: string) {
+      const rig = avatars[side];
+      clearRantBubble(rig);
+      const bubble = makeComicSpeechSprite(text, 'rant');
+      bubble.position.set(0, 3.35, 0.35);
+      rig.headPivot.add(bubble);
+      rig.rantBubble = bubble;
+      rig.rantTime = 3.0;
+      rig.rantMegaphone.visible = true;
+      rig.rageLevel = 4;
+      rig.rageTimer = 7.5;
+      spawnRageSteam(rig, false);
+    },
+
+    /** VR Parlor 4.0: Pixelated 3D Mosaic Censor Hand gesture! */
+    triggerRudeFinger(side: ChaosSide) {
+      const rig = avatars[side];
+      rig.rudeFingerTime = 2.6;
+      rig.censorHandMesh.visible = true;
+      rig.rageLevel = Math.max(rig.rageLevel, 2);
+      rig.rageTimer = Math.max(rig.rageTimer, 5.0);
+      spawnBurst(getTargetFacePos(side, avatars), 'rude_finger');
     },
 
     /** PENG / KONG Sky-Launch! Blasts an opponent wildly spinning into orbit before crashing back into their chair!! */
@@ -1522,7 +1909,7 @@ export function createVrChaosSystem(): VrChaosSystem {
       rig.normalMouth.visible = false;
       system.cameraShakeTime = Math.max(system.cameraShakeTime, 0.36);
       system.cameraShakePower = Math.max(system.cameraShakePower, 0.24 * power);
-      spawnBurst(getTargetFacePos(side), 'boxing_punch');
+      spawnBurst(getTargetFacePos(side, avatars), 'boxing_punch');
     },
 
     /** If YOU get PENG'd or KONG'd, rocket YOUR POV camera momentarily skyward & drop back cleanly! */
@@ -1544,7 +1931,7 @@ export function createVrChaosSystem(): VrChaosSystem {
       const origin =
         side === 'bottom'
           ? new THREE.Vector3(0, 2.6, 4.2)
-          : getTargetFacePos(side).clone().add(new THREE.Vector3(0, 1.1, 0));
+          : getTargetFacePos(side, avatars).clone().add(new THREE.Vector3(0, 1.1, 0));
       spawnRainbowConfetti(origin, 46);
       if (side !== 'bottom') {
         avatars[side].victoryTime = 2.6;
@@ -1661,6 +2048,51 @@ export function createVrChaosSystem(): VrChaosSystem {
         });
       }
       system.projectiles.length = 0;
+
+      for (const pt of particles) {
+        particlesGroup.remove(pt.mesh);
+        (pt.mesh.material as THREE.Material).dispose();
+      }
+      particles.length = 0;
+
+      system.cameraShakeTime = 0;
+      system.cameraShakePower = 0;
+      povThrowTimer = 0;
+      povSlamTimer = 0;
+      povFlipTimer = 0;
+      povLaunchTimer = 0;
+      povGunTimer = 0;
+      povWeaponGroup.visible = false;
+      tableHopTimer = 0;
+
+      for (const side of ['top', 'left', 'right'] as ChaosSide[]) {
+        const rig = avatars[side];
+        rig.hitTime = 0;
+        rig.launchTime = 0;
+        rig.gunBlastTime = 0;
+        rig.rantTime = 0;
+        rig.rudeFingerTime = 0;
+        rig.rantMegaphone.visible = false;
+        rig.censorHandMesh.visible = false;
+        clearRantBubble(rig);
+        rig.chairSpinTime = 0;
+        rig.hatFireTime = 0;
+        rig.pieSplatTime = 0;
+        rig.tomatoSplatTime = 0;
+        rig.coffeeSplatTime = 0;
+        rig.bobaSplatTime = 0;
+        rig.plungerTime = 0;
+        rig.slapMarkTime = 0;
+        rig.pieSplat.visible = false;
+        rig.tomatoSplat.visible = false;
+        rig.coffeeSplat.visible = false;
+        rig.bobaSplat.visible = false;
+        rig.plungerSplat.visible = false;
+        rig.slapMark.visible = false;
+        rig.starsGroup.visible = false;
+        rig.bodyGroup.position.set(0, 0, 0);
+        rig.bodyGroup.rotation.set(0, 0, 0);
+      }
     },
 
     setAvatarPresence(side, presence) {
@@ -1673,6 +2105,27 @@ export function createVrChaosSystem(): VrChaosSystem {
       rig.aimSide = presence?.aimSide ?? null;
       rig.lookX = presence?.lookX ?? 0;
       rig.lookY = presence?.lookY ?? 0;
+      rig.emote = presence?.emote ?? null;
+
+      if (
+        nextActivity === 'roaming' &&
+        typeof presence?.roamX === 'number' &&
+        typeof presence?.roamZ === 'number'
+      ) {
+        rig.roamActive = true;
+        rig.roamTargetPos.set(
+          THREE.MathUtils.clamp(presence.roamX, -16, 16),
+          THREE.MathUtils.clamp(presence.roamY ?? -1.35, -2.2, 6),
+          THREE.MathUtils.clamp(presence.roamZ, -13.5, 16),
+        );
+        if (typeof presence.roamRotY === 'number') {
+          rig.roamTargetRotY = presence.roamRotY;
+        }
+      } else {
+        rig.roamActive = false;
+        rig.roamTargetPos.copy(rig.basePos);
+        rig.roamTargetRotY = rig.baseRotY;
+      }
 
       if (rig.heldPropKind !== nextProp) {
         disposeGroupChildren(rig.heldPropGroup);
@@ -1687,15 +2140,15 @@ export function createVrChaosSystem(): VrChaosSystem {
       }
     },
 
-    launchSlap(fromSide, targetSide, onImpact) {
+    launchSlap(fromSide, targetSide, onImpact, customStartPos) {
       if (fromSide === 'bottom') {
         povThrowDuration = 0.34;
         povThrowTimer = 0.34;
         povThrowAimX = targetSide === 'left' ? -2.8 : targetSide === 'right' ? 1.2 : -0.9;
       }
       const hand = makeGiantSlapHand();
-      const startPos = getSideOriginPos(fromSide);
-      const targetPos = getTargetFacePos(targetSide);
+      const startPos = customStartPos ? customStartPos.clone() : getSideOriginPos(fromSide, avatars);
+      const targetPos = getTargetFacePos(targetSide, avatars);
       hand.position.copy(startPos);
       projectilesGroup.add(hand);
 
@@ -1724,8 +2177,8 @@ export function createVrChaosSystem(): VrChaosSystem {
         povThrowAimX = targetSide === 'left' ? -2.8 : targetSide === 'right' ? 1.2 : -0.9;
       }
       const glove = makeBoxingGlove();
-      const startPos = getSideOriginPos(fromSide);
-      const targetPos = getTargetFacePos(targetSide);
+      const startPos = getSideOriginPos(fromSide, avatars);
+      const targetPos = getTargetFacePos(targetSide, avatars);
       glove.position.copy(startPos);
       glove.lookAt(targetPos);
       projectilesGroup.add(glove);
@@ -1753,8 +2206,8 @@ export function createVrChaosSystem(): VrChaosSystem {
         povThrowAimX = targetSide === 'left' ? -2.8 : targetSide === 'right' ? 1.2 : -0.9;
       }
       const mesh = createChaosPropMesh(kind, tileKind);
-      const startPos = customStartPos ? customStartPos.clone() : getSideOriginPos(fromSide);
-      const targetPos = getTargetFacePos(targetSide);
+      const startPos = customStartPos ? customStartPos.clone() : getSideOriginPos(fromSide, avatars);
+      const targetPos = getTargetFacePos(targetSide, avatars);
       mesh.position.copy(startPos);
       projectilesGroup.add(mesh);
 
@@ -1801,7 +2254,7 @@ export function createVrChaosSystem(): VrChaosSystem {
       // Flip trajectory straight back into their face at supersonic speed!
       proj.parried = true;
       proj.startPos = proj.mesh.position.clone();
-      proj.targetPos = getTargetFacePos(attackerSide);
+      proj.targetPos = getTargetFacePos(attackerSide, avatars);
       proj.fromSide = 'bottom';
       proj.targetSide = attackerSide;
       proj.startTime = nowMs;
@@ -1828,8 +2281,35 @@ export function createVrChaosSystem(): VrChaosSystem {
       return { ok: true, fromSide: attackerSide, kind: originalKind, hasMoreIncoming };
     },
 
-    update(nowMs, dtSec, activeSide, speakingSides) {
+    update(nowMs, dtSec, activeSide, speakingSides, isFreeWalking = false) {
       const t = nowMs * 0.001;
+
+      // Hide seated POV mittens during 360° Freeroam so they don't float awkwardly over the table!
+      povHandsGroup.visible = !isFreeWalking;
+
+      // Animate POV Chrome Cartoon Revolver recoil + comic "BANG!" starburst + smoke ring!
+      if (povGunTimer > 0) {
+        povGunTimer = Math.max(0, povGunTimer - dtSec);
+        const gp = 1 - povGunTimer / 0.65;
+        const recoil = Math.sin(Math.min(1, gp * 4.5) * Math.PI) * 0.58;
+        povWeaponGroup.visible = true;
+        povWeaponGroup.position.set(
+          1.95 + povGunTargetX * 0.45,
+          2.25 + recoil * 0.5,
+          6.85 + recoil * 0.42,
+        );
+        povWeaponGroup.rotation.set(recoil * 0.72, -povGunTargetX * 0.24, -0.06);
+        bangFlash.visible = gp < 0.26;
+        const bScale = 1 + gp * 1.4;
+        bangFlash.scale.set(2.4 * bScale, 1.6 * bScale, 1);
+        smokeRing.visible = gp < 0.85;
+        smokeRing.position.set(0, 0.35 + gp * 1.1, -1.8 - gp * 2.2);
+        smokeRing.scale.setScalar(0.6 + gp * 2.1);
+        smokeRingMat.opacity = Math.max(0, (1 - gp / 0.85) * 0.75);
+        if (povGunTimer === 0) {
+          povWeaponGroup.visible = false;
+        }
+      }
 
       // Animate YOUR floating POV mittens (cursor-tracking aim + throw lunge + table slam + Zero-G TABLE FLIP!)
       if (povFlipTimer > 0) {
@@ -1931,14 +2411,48 @@ export function createVrChaosSystem(): VrChaosSystem {
           }
         }
 
-        // Uncle Ah Seng 180° superstitious bad-luck chair spin!
+        // Smoothly lerp avatar root between seated chair & live 360° Freeroam coordinates!
+        const prevX = rig.root.position.x;
+        const prevZ = rig.root.position.z;
+        const moveLerp = Math.min(1, dtSec * 10);
+        rig.root.position.lerp(rig.roamTargetPos, moveLerp);
+        const movedDist = Math.hypot(rig.root.position.x - prevX, rig.root.position.z - prevZ);
+        const isWalkingWaddle = rig.roamActive && movedDist > 0.015;
+
+        // Smooth shortest-angle yaw interpolation + Uncle Ah Seng 180° superstitious chair spin!
+        let desiredRotY = rig.roamActive ? rig.roamTargetRotY : rig.baseRotY;
         if (rig.chairSpinTime > 0) {
           rig.chairSpinTime = Math.max(0, rig.chairSpinTime - dtSec);
           const sp = 1 - rig.chairSpinTime / 2.4;
           const spinRot = sp < 0.25 ? (sp / 0.25) * Math.PI : sp < 0.75 ? Math.PI : ((1 - sp) / 0.25) * Math.PI;
-          rig.root.rotation.y = rig.baseRotY + spinRot;
-        } else {
-          rig.root.rotation.y = rig.baseRotY;
+          desiredRotY += spinRot;
+        }
+        const deltaYaw = Math.atan2(
+          Math.sin(desiredRotY - rig.root.rotation.y),
+          Math.cos(desiredRotY - rig.root.rotation.y),
+        );
+        rig.root.rotation.y += deltaYaw * Math.min(1, dtSec * 12);
+
+        // Decay bleeped megaphone rant & pixel-censor hand gesture timers
+        if (rig.rantTime > 0) {
+          rig.rantTime = Math.max(0, rig.rantTime - dtSec);
+          rig.rantMegaphone.visible = rig.rantTime > 0;
+          if (rig.rantBubble) {
+            rig.rantBubble.position.y = 3.35 + Math.sin(t * 14) * 0.14;
+            const mat = rig.rantBubble.material as THREE.SpriteMaterial;
+            mat.opacity = rig.rantTime < 0.45 ? rig.rantTime / 0.45 : 1;
+          }
+          if (rig.rantTime === 0) {
+            clearRantBubble(rig);
+          }
+        }
+        if (rig.rudeFingerTime > 0) {
+          rig.rudeFingerTime = Math.max(0, rig.rudeFingerTime - dtSec);
+        }
+        const showCensorHand = rig.rudeFingerTime > 0 || rig.emote === 'rude_finger';
+        rig.censorHandMesh.visible = showCensorHand;
+        if (showCensorHand) {
+          rig.censorHandMesh.rotation.z = Math.sin(t * 20) * 0.12;
         }
 
         if (rig.propeller) {
@@ -1983,6 +2497,39 @@ export function createVrChaosSystem(): VrChaosSystem {
           jumpOffset += Math.abs(Math.sin(t * 10 + rig.phaseOffset)) * 0.9;
         }
 
+        // VR Parlor 4.0: CARTOON REVOLVER KNOCKBACK!! Blasts avatar backward into the wall with spinning stars!
+        if (rig.gunBlastTime > 0) {
+          rig.gunBlastTime = Math.max(0, rig.gunBlastTime - dtSec);
+          const gp = 1 - rig.gunBlastTime / Math.max(0.1, rig.gunBlastDuration);
+          // Fly backward (0..0.28), sprawl flat on floor with dizzy stars (0.28..0.8), hop back into chair (0.8..1.0)!
+          const flyOut = gp < 0.28 ? gp / 0.28 : gp < 0.8 ? 1 : (1 - gp) / 0.2;
+          const localOff = tmpLocal.copy(rig.gunBlastOffset).multiplyScalar(flyOut);
+          localOff.applyAxisAngle(new THREE.Vector3(0, 1, 0), -rig.root.rotation.y);
+          rig.bodyGroup.position.set(
+            localOff.x,
+            gp < 0.28
+              ? Math.sin((gp / 0.28) * Math.PI) * 1.9
+              : gp < 0.8
+                ? -0.95
+                : Math.sin(((gp - 0.8) / 0.2) * Math.PI) * 1.15 - (1 - (gp - 0.8) / 0.2) * 0.95,
+            localOff.z,
+          );
+          rig.bodyGroup.rotation.set(
+            -Math.min(1, flyOut * 1.25) * (Math.PI * 0.48),
+            0,
+            Math.sin(t * 20) * 0.08 * flyOut,
+          );
+          rig.leftHand.position.set(-1.55, 1.85 + Math.sin(t * 28) * 0.35, 0.9);
+          rig.rightHand.position.set(1.55, 1.85 + Math.cos(t * 28) * 0.35, 0.9);
+          rig.starsGroup.visible = true;
+          rig.starsGroup.rotation.y = t * 10.5;
+          if (rig.gunBlastTime === 0) {
+            rig.bodyGroup.position.set(0, 0, 0);
+            rig.bodyGroup.rotation.set(0, 0, 0);
+          }
+          continue;
+        }
+
         // PENG / KONG SKY-LAUNCH PHYSICS!! Rocket them spinning into the stratosphere and crash back down!
         if (rig.launchTime > 0) {
           rig.launchTime = Math.max(0, rig.launchTime - dtSec);
@@ -1992,7 +2539,7 @@ export function createVrChaosSystem(): VrChaosSystem {
             lp < 0.84
               ? Math.sin((lp / 0.84) * Math.PI) * 7.6 * rig.launchPower
               : Math.sin(((lp - 0.84) / 0.16) * Math.PI) * 0.85;
-          rig.bodyGroup.position.y = skyArc;
+          rig.bodyGroup.position.set(0, skyArc, 0);
           rig.bodyGroup.rotation.x = lp < 0.84 ? lp * Math.PI * 4.2 : 0;
           rig.bodyGroup.rotation.z =
             lp < 0.84 ? Math.sin(lp * Math.PI * 3) * 1.35 * rig.launchSpinDir : 0;
@@ -2005,17 +2552,31 @@ export function createVrChaosSystem(): VrChaosSystem {
           rig.starsGroup.visible = true;
           rig.starsGroup.rotation.y = t * 9.5;
           if (rig.launchTime === 0) {
+            rig.bodyGroup.position.set(0, 0, 0);
             rig.bodyGroup.rotation.set(0, 0, 0);
             rig.hatGroup.position.y = 1.64;
             rig.hatGroup.rotation.set(0, 0, 0);
             system.cameraShakeTime = Math.max(system.cameraShakeTime, 0.25);
             system.cameraShakePower = Math.max(system.cameraShakePower, 0.18);
-            spawnBurst(getTargetFacePos(side), 'tile_bonk');
+            spawnBurst(getTargetFacePos(side, avatars), 'tile_bonk');
           }
           continue;
         } else {
-          rig.bodyGroup.rotation.set(0, 0, 0);
-          rig.bodyGroup.position.y = idleBob + jumpOffset;
+          const waddleY = isWalkingWaddle ? Math.abs(Math.sin(t * 14)) * 0.34 : 0;
+          const waddleTilt = isWalkingWaddle ? Math.sin(t * 14) * 0.14 : 0;
+          if (rig.emote === 'ragdoll') {
+            rig.bodyGroup.position.set(0, -1.05, 0);
+            rig.bodyGroup.rotation.set(-Math.PI * 0.46, 0, 0.24);
+          } else if (rig.emote === 'tpose') {
+            rig.bodyGroup.position.set(0, 0.65 + Math.sin(t * 3.5) * 0.18, 0);
+            rig.bodyGroup.rotation.set(0, Math.sin(t * 2.2) * 0.25, 0);
+          } else if (rig.emote === 'dance') {
+            rig.bodyGroup.position.set(Math.sin(t * 8) * 0.26, Math.abs(Math.sin(t * 10)) * 0.42, 0);
+            rig.bodyGroup.rotation.set(0, Math.sin(t * 5) * 0.35, Math.sin(t * 10) * 0.18);
+          } else {
+            rig.bodyGroup.rotation.set(0, 0, waddleTilt);
+            rig.bodyGroup.position.set(0, idleBob + jumpOffset + waddleY, 0);
+          }
         }
 
         if (rig.uppercutTime > 0) {
@@ -2093,20 +2654,37 @@ export function createVrChaosSystem(): VrChaosSystem {
           rig.shockMouth.visible = Boolean(incoming);
           rig.normalMouth.visible = !incoming;
 
-          // Live voice-chat mouth flapping!
-          if (isSpeaking && !incoming) {
-            const talkOpen = 1.1 + Math.abs(Math.sin(t * 17 + rig.phaseOffset)) * 2.6;
-            rig.normalMouth.scale.set(1.12, talkOpen, 1);
+          // Live voice-chat OR furious megaphone rant mouth flapping!
+          if ((isSpeaking || rig.rantTime > 0) && !incoming) {
+            const talkOpen = 1.2 + Math.abs(Math.sin(t * (rig.rantTime > 0 ? 28 : 17) + rig.phaseOffset)) * 2.8;
+            rig.normalMouth.scale.set(1.18, talkOpen, 1);
           } else {
             rig.normalMouth.scale.set(1, 1, 1);
           }
 
           const browAngle =
-            rig.rageLevel >= 2 || act === 'grabbing_prop' ? 0.36 : isTurn ? 0.16 : 0;
+            rig.rageLevel >= 2 || rig.rantTime > 0 || act === 'grabbing_prop' ? 0.42 : isTurn ? 0.16 : 0;
           rig.leftBrow.rotation.z = -browAngle;
           rig.rightBrow.rotation.z = browAngle;
 
-          if (act === 'typing') {
+          if (rig.rantTime > 0) {
+            // Left hand holds megaphone to mouth; right hand furiously wags accusingly!
+            rig.leftHand.position.set(-0.52, 2.02, 1.32);
+            rig.rightHand.position.set(
+              1.15 + Math.sin(t * 22) * 0.35,
+              2.15 + Math.cos(t * 24) * 0.32,
+              1.68,
+            );
+          } else if (showCensorHand) {
+            rig.leftHand.position.set(-1.32, 1.35, 0.92);
+            rig.rightHand.position.set(0.82, 2.08 + Math.sin(t * 10) * 0.14, 1.72);
+          } else if (rig.emote === 'tpose') {
+            rig.leftHand.position.set(-2.35, 1.62, 0.1);
+            rig.rightHand.position.set(2.35, 1.62, 0.1);
+          } else if (rig.emote === 'dance') {
+            rig.leftHand.position.set(-1.55, 2.25 + Math.sin(t * 14) * 0.55, 0.85);
+            rig.rightHand.position.set(1.55, 2.25 - Math.sin(t * 14) * 0.55, 0.85);
+          } else if (act === 'typing') {
             rig.leftHand.position.set(-0.62, 1.38 + Math.abs(Math.sin(t * 22)) * 0.22, 1.25);
             rig.rightHand.position.set(0.62, 1.38 + Math.abs(Math.cos(t * 22)) * 0.22, 1.25);
           } else if (act === 'drawing') {
@@ -2123,6 +2701,9 @@ export function createVrChaosSystem(): VrChaosSystem {
               2.62 + Math.cos(t * 11) * 0.16,
               1.25,
             );
+          } else if (isWalkingWaddle) {
+            rig.leftHand.position.set(-1.42, 1.28, 0.85 + Math.sin(t * 14) * 0.52);
+            rig.rightHand.position.set(1.42, 1.28, 0.85 - Math.sin(t * 14) * 0.52);
           } else {
             const handLift =
               rig.victoryTime > 0
@@ -2348,6 +2929,12 @@ export function createVrChaosSystem(): VrChaosSystem {
       sharedConfettiGeo.dispose();
       sharedMiniTileGeo.dispose();
 
+      for (const side of ['top', 'left', 'right'] as ChaosSide[]) {
+        clearRantBubble(avatars[side]);
+      }
+      const bangMat = bangFlash.material as THREE.SpriteMaterial;
+      bangMat.map?.dispose();
+      bangMat.dispose();
       const sharedGeos = new Set<THREE.BufferGeometry>([
         sharedDropGeo,
         sharedStarGeo,

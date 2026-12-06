@@ -28,6 +28,8 @@ export interface ParlorWorldState {
   /** Pointer NDC for Blackout Flashlight beam */
   pointerNdcX: number;
   pointerNdcY: number;
+  /** True when the viewer stood up into 360° Parlor Freeroam (reveals their empty chair!) */
+  isFreeWalking?: boolean;
 }
 
 export interface ParlorWorld {
@@ -47,6 +49,7 @@ export interface ParlorWorld {
   ) => void;
   triggerLuckyCat: () => void;
   triggerDimSumSteam: () => void;
+  triggerBossSpill: () => void;
   triggerRiichiExcalibur: (side: ChaosSide | 'bottom') => void;
   update: (nowMs: number, dtSec: number, state: ParlorWorldState) => void;
   dispose: () => void;
@@ -90,6 +93,58 @@ function createNeonSignTexture(): THREE.CanvasTexture {
   ctx.font = '800 28px "JetBrains Mono", sans-serif';
   ctx.fillText('MAHJONG NOW · 24H', 256, 138);
 
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createExitSignTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#072215';
+  ctx.fillRect(0, 0, 512, 160);
+  ctx.strokeStyle = '#22ff88';
+  ctx.lineWidth = 8;
+  ctx.shadowColor = '#00e676';
+  ctx.shadowBlur = 18;
+  ctx.strokeRect(10, 10, 492, 140);
+  ctx.fillStyle = '#6bffad';
+  ctx.font = '900 66px "Noto Serif TC", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('出口  EXIT', 256, 84);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createNoFlipPosterTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 320;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#fdf3d0';
+  ctx.fillRect(0, 0, 512, 320);
+  ctx.strokeStyle = '#b91c1c';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(14, 14, 484, 292);
+  ctx.fillStyle = '#b91c1c';
+  ctx.fillRect(28, 28, 456, 74);
+  ctx.fillStyle = '#fff9eb';
+  ctx.font = '900 44px "Noto Serif TC", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('請勿掀桌 · NO FLIPPING', 256, 66);
+  ctx.fillStyle = '#1f2937';
+  ctx.font = '900 96px system-ui, sans-serif';
+  ctx.fillText('0', 256, 178);
+  ctx.fillStyle = '#b91c1c';
+  ctx.font = '800 28px system-ui, sans-serif';
+  ctx.fillText('DAYS SINCE LAST TABLE FLIP', 256, 260);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
@@ -241,6 +296,64 @@ export function createParlorWorld(): ParlorWorld {
   wainscotBack.position.set(0, -1.5, -15.2);
   group.add(wallBack, wallLeft, wallRight, wainscotBack);
 
+  // 2B. One-Sided South Exit Wall + Parlor Ceiling (invisible from seated camera behind wall, 360° immersive in Freeroam!)
+  const southWallMat = new THREE.MeshStandardMaterial({
+    color: 0x221b18,
+    roughness: 0.88,
+    side: THREE.FrontSide,
+  });
+  const southWainscotMat = new THREE.MeshStandardMaterial({
+    color: 0x3a2114,
+    roughness: 0.65,
+    side: THREE.FrontSide,
+  });
+  const wallSouth = new THREE.Mesh(new THREE.PlaneGeometry(38, 17), southWallMat);
+  wallSouth.position.set(0, 4.3, 18.2);
+  wallSouth.rotation.y = Math.PI;
+  const wainscotSouth = new THREE.Mesh(new THREE.PlaneGeometry(37.8, 5.2), southWainscotMat);
+  wainscotSouth.position.set(0, -1.5, 18.14);
+  wainscotSouth.rotation.y = Math.PI;
+
+  const exitTex = createExitSignTexture();
+  disposableTextures.push(exitTex);
+  const exitSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.8, 1.5),
+    new THREE.MeshStandardMaterial({
+      map: exitTex,
+      emissive: 0x16a34a,
+      emissiveMap: exitTex,
+      emissiveIntensity: 0.95,
+      side: THREE.FrontSide,
+    }),
+  );
+  exitSign.position.set(0, 7.6, 18.08);
+  exitSign.rotation.y = Math.PI;
+
+  const posterTex = createNoFlipPosterTexture();
+  disposableTextures.push(posterTex);
+  const noFlipPoster = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.6, 3.5),
+    new THREE.MeshStandardMaterial({
+      map: posterTex,
+      roughness: 0.55,
+      side: THREE.FrontSide,
+    }),
+  );
+  noFlipPoster.position.set(0, 4.1, 18.08);
+  noFlipPoster.rotation.y = Math.PI;
+
+  const ceiling = new THREE.Mesh(
+    new THREE.PlaneGeometry(38, 35),
+    new THREE.MeshStandardMaterial({
+      color: 0x1a1310,
+      roughness: 0.92,
+      side: THREE.FrontSide,
+    }),
+  );
+  ceiling.position.set(0, 11.4, 1.3);
+  ceiling.rotation.x = Math.PI / 2;
+  group.add(wallSouth, wainscotSouth, exitSign, noFlipPoster, ceiling);
+
   // 3. Glowing Kowloon Neon Sign ("九龍雀館 · MAHJONG NOW 24H") mounted high above the Whiteboard!
   const neonTex = createNeonSignTexture();
   disposableTextures.push(neonTex);
@@ -252,7 +365,7 @@ export function createParlorWorld(): ParlorWorld {
     roughness: 0.3,
   });
   const neonSign = new THREE.Mesh(new THREE.PlaneGeometry(7.8, 2.15), neonMat);
-  neonSign.position.set(0, 8.15, -15.05);
+  neonSign.position.set(0, 8.42, -15.05);
   group.add(neonSign);
 
   const neonGlowLight = new THREE.PointLight(0xff4f8b, 1.35, 22, 1.6);
@@ -352,7 +465,7 @@ export function createParlorWorld(): ParlorWorld {
   paintWhiteboard([]);
 
   const wbGroup = new THREE.Group();
-  wbGroup.position.set(0, 4.35, -14.82);
+  wbGroup.position.set(0, 4.68, -14.82);
 
   const wbFrameMat = new THREE.MeshStandardMaterial({
     color: 0xd4dae2,
@@ -436,11 +549,13 @@ export function createParlorWorld(): ParlorWorld {
     rotY: number;
     scale: number;
   }> = [
-    { id: 'room_slipper', kind: 'slipper', label: 'Blue Slipper', emoji: '🩴', pos: [-6.15, 0.48, 2.75], rotY: 0.5, scale: 0.92 },
-    { id: 'room_coffee', kind: 'coffee', label: 'Hot Coffee', emoji: '☕', pos: [6.15, 0.66, 2.55], rotY: -0.4, scale: 0.88 },
-    { id: 'room_cash', kind: 'cash', label: 'Cash Stack', emoji: '💵', pos: [-5.1, 0.46, 5.75], rotY: 0.25, scale: 0.9 },
-    { id: 'room_duck', kind: 'duck', label: 'Rubber Duck', emoji: '🦆', pos: [-6.05, 0.55, -4.65], rotY: 0.9, scale: 0.88 },
-    { id: 'room_tomato', kind: 'tomato', label: 'Ripe Tomato', emoji: '🍅', pos: [6.05, 0.62, -4.65], rotY: 0, scale: 0.86 },
+    { id: 'room_slipper', kind: 'slipper', label: 'Blue Slipper', emoji: '🩴', pos: [-6.45, 0.48, 2.75], rotY: 0.5, scale: 0.92 },
+    { id: 'room_coffee', kind: 'coffee', label: 'Hot Coffee', emoji: '☕', pos: [6.45, 0.66, 2.55], rotY: -0.4, scale: 0.88 },
+    { id: 'room_cash', kind: 'cash', label: 'Cash Stack', emoji: '💵', pos: [-5.3, 0.46, 5.75], rotY: 0.25, scale: 0.9 },
+    { id: 'room_gun', kind: 'pop_gun', label: 'Parlor Revolver', emoji: '🔫', pos: [-6.45, 0.56, -2.35], rotY: 0.65, scale: 0.94 },
+    { id: 'room_bottle', kind: 'bottle_smash', label: 'Green Beer Bottle', emoji: '🍾', pos: [6.45, 0.72, -2.35], rotY: -0.25, scale: 0.94 },
+    { id: 'room_duck', kind: 'duck', label: 'Rubber Duck', emoji: '🦆', pos: [-6.45, 0.55, -4.85], rotY: 0.9, scale: 0.88 },
+    { id: 'room_tomato', kind: 'tomato', label: 'Ripe Tomato', emoji: '🍅', pos: [6.45, 0.62, -4.85], rotY: 0, scale: 0.86 },
     { id: 'room_pie', kind: 'pie', label: 'Cream Pie', emoji: '🥧', pos: [-9.8, 0.42, -2.7], rotY: 0.2, scale: 1.02 },
     { id: 'room_chicken', kind: 'chicken', label: 'Rubber Chicken', emoji: '🐔', pos: [-10.4, 0.92, -4.8], rotY: 0.7, scale: 0.92 },
     { id: 'room_boba', kind: 'boba', label: 'Boba Milk Tea', emoji: '🧋', pos: [9.8, 0.72, -2.7], rotY: -0.3, scale: 0.98 },
@@ -499,9 +614,9 @@ export function createParlorWorld(): ParlorWorld {
     lanterns.push(lGroup);
   }
 
-  // 5. Spinning Parlor Ceiling Fan (clickable to crank up!)
+  // 5. Spinning Parlor Ceiling Fan (positioned cleanly in-frame & clickable to crank up!)
   const fanPivot = new THREE.Group();
-  fanPivot.position.set(0, 10.6, -2.5);
+  fanPivot.position.set(0, 8.65, -8.2);
   const fanHub = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.55, 0.45, 14), brassMat);
   fanPivot.add(fanHub);
   const bladeMat = new THREE.MeshStandardMaterial({ color: 0x5c361d, roughness: 0.55 });
@@ -602,6 +717,13 @@ export function createParlorWorld(): ParlorWorld {
     group.add(chairs[side].niceChair, chairs[side].plasticStool);
   }
 
+  // Viewer's own empty bottom chair — revealed when standing up in 360° Freeroam!
+  const bottomChairPair = makeChairPair();
+  bottomChairPair.niceChair.position.set(0, 0, 8.35);
+  bottomChairPair.niceChair.rotation.y = Math.PI;
+  bottomChairPair.niceChair.visible = false;
+  group.add(bottomChairPair.niceChair);
+
   // Physical Poker/Mahjong Chip Stacks on the 4 wood rails (shrink visibly when you're losing!)
   const chipStacks: Record<ChaosSide | 'bottom', THREE.Mesh> = {} as Record<ChaosSide | 'bottom', THREE.Mesh>;
   const chipCoords: Record<ChaosSide | 'bottom', [number, number]> = {
@@ -651,7 +773,10 @@ export function createParlorWorld(): ParlorWorld {
   teaCup.position.set(0.65, -0.06, 0.68);
   bossNpc.add(bossTorso, bossHead, bossShades, bossHat, tray, teaCup);
   bossNpc.position.set(-10.5, -1.65, -10.5);
-  group.add(bossNpc);
+  bossNpc.traverse((obj) => {
+    obj.userData.parlorAction = 'boss_npc';
+  });
+  clickablesGroup.add(bossNpc);
 
   // 11. Police Raid Siren Lights (Red & Blue pulsing strobes) + Blackout Cursor Flashlight!
   const policeRedLight = new THREE.PointLight(0xff1e2d, 0, 26, 1.4);
@@ -681,6 +806,7 @@ export function createParlorWorld(): ParlorWorld {
 
   let luckyCatExcited = 0;
   let dimSumBounce = 0;
+  let bossSpillTimer = 0;
   let excaliburTimer = 0;
 
   return {
@@ -743,6 +869,10 @@ export function createParlorWorld(): ParlorWorld {
       dimSumBounce = 1.6;
     },
 
+    triggerBossSpill() {
+      bossSpillTimer = 1.65;
+    },
+
     triggerRiichiExcalibur(side) {
       excaliburTimer = 1.15;
       excaliburRing.visible = true;
@@ -797,6 +927,8 @@ export function createParlorWorld(): ParlorWorld {
         chairs[side].niceChair.visible = !isBroke;
         chairs[side].plasticStool.visible = isBroke;
       }
+      bottomChairPair.niceChair.visible = Boolean(state.isFreeWalking);
+      grabbablesGroup.visible = state.chaosMode;
 
       // Scale table chip stacks dynamically by score ratio
       for (const side of ['bottom', 'top', 'left', 'right'] as const) {
@@ -809,7 +941,26 @@ export function createParlorWorld(): ParlorWorld {
       const patrolAngle = t * 0.24;
       const px = Math.sin(patrolAngle) * 11.4;
       const pz = -10.8 + Math.cos(patrolAngle * 2) * 1.8;
-      bossNpc.position.set(px, -1.65 + Math.abs(Math.sin(t * 4.2)) * 0.14, pz);
+      if (bossSpillTimer > 0) {
+        bossSpillTimer = Math.max(0, bossSpillTimer - dtSec);
+        const bp = 1 - bossSpillTimer / 1.65;
+        const hop = Math.sin(Math.min(1, bp * 2.2) * Math.PI) * 1.1;
+        bossNpc.position.set(px, -1.65 + Math.max(0, hop), pz);
+        bossNpc.rotation.z = Math.sin(t * 28) * 0.2 * (bossSpillTimer / 1.65);
+        // Milk-tea tray & cup go flying into the air before landing back in his hand!
+        const arc = Math.sin(bp * Math.PI);
+        tray.position.set(0.65 + arc * 0.85, -0.25 + arc * 2.6, 0.68 + arc * 0.6);
+        tray.rotation.set(bp * Math.PI * 3, 0, bp * Math.PI * 2);
+        teaCup.position.set(0.65 + arc * 1.1, -0.06 + arc * 3.15, 0.68 + arc * 0.9);
+        teaCup.rotation.set(bp * Math.PI * 4, bp * Math.PI * 2, 0);
+      } else {
+        bossNpc.position.set(px, -1.65 + Math.abs(Math.sin(t * 4.2)) * 0.14, pz);
+        bossNpc.rotation.z = 0;
+        tray.position.set(0.65, -0.25, 0.68);
+        tray.rotation.set(0, 0, 0);
+        teaCup.position.set(0.65, -0.06, 0.68);
+        teaCup.rotation.set(0, 0, 0);
+      }
       bossNpc.rotation.y = Math.atan2(-px, -pz);
 
       // Animate physical grabbable room props (subtle hover levitation & bouncy respawn!)

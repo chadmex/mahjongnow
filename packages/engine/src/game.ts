@@ -874,10 +874,13 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
   // Everyone passed
   if (activeChoices.length === 0) {
     if (pc.kind === 'robbing_kong') {
-      // Added Kan survived Robbing-the-Kong -> NOW reveal Kan Dora & draw replacement tile!
-      const { doraIndicators, uraDoraIndicators } = revealNextKanDora(stateAfterPassCheck);
+      // Added Kan survived Robbing-the-Kong -> NOW cancel Ippatsu, reveal Kan Dora & draw replacement tile!
+      const survivedPlayers = clonePlayers(stateAfterPassCheck.players);
+      clearAllIppatsu(survivedPlayers);
+      const survivedState: HandState = { ...stateAfterPassCheck, players: survivedPlayers };
+      const { doraIndicators, uraDoraIndicators } = revealNextKanDora(survivedState);
       return drawNextTurnTile(
-        { ...stateAfterPassCheck, doraIndicators, uraDoraIndicators, pendingClaim: null },
+        { ...survivedState, doraIndicators, uraDoraIndicators, pendingClaim: null },
         pc.fromSeat,
         true,
         now,
@@ -965,9 +968,28 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
       now,
     );
 
-    const winnerPlayer = stateAfterPassCheck.players[winner.seat];
+    // If this win robbed an Added Kong (Chankan), revert the robbed kong_added meld back to its original 3-tile Pong!
+    let finalStateForWin = stateAfterPassCheck;
+    if (winMethod === 'robbing_kong') {
+      const revertedPlayers = clonePlayers(stateAfterPassCheck.players);
+      const kongOwner = revertedPlayers[pc.fromSeat];
+      const robbedIdx = kongOwner.melds.findIndex(
+        (m) => m.type === 'kong_added' && m.tiles.some((t) => t.id === pc.tile.id),
+      );
+      if (robbedIdx >= 0) {
+        const robbedMeld = kongOwner.melds[robbedIdx]!;
+        kongOwner.melds[robbedIdx] = {
+          ...robbedMeld,
+          type: 'pong',
+          tiles: robbedMeld.tiles.filter((t) => t.id !== pc.tile.id),
+        };
+      }
+      finalStateForWin = { ...stateAfterPassCheck, players: revertedPlayers };
+    }
+
+    const winnerPlayer = finalStateForWin.players[winner.seat];
     return {
-      ...stateAfterPassCheck,
+      ...finalStateForWin,
       phase: 'finished',
       activeSeat: winner.seat,
       pendingClaim: null,
@@ -1313,9 +1335,8 @@ export function applyAction(
       return drawNextTurnTile(updated, seat, true, now);
     }
 
-    // 3. Added Kong (upgrade existing exposed Pong -> check Robbing the Kong)
+    // 3. Added Kong (upgrade existing exposed Pong -> check Robbing the Kong BEFORE breaking Ippatsu!)
     if (action.type === 'kong_added') {
-      clearAllIppatsu(players);
       const tile = player.concealed.find((t) => t.id === action.tileId)!;
       player.concealed = player.concealed.filter((t) => t.id !== action.tileId);
       player.drawnTileId = null;
@@ -1377,9 +1398,10 @@ export function applyAction(
         };
       }
 
+      clearAllIppatsu(players);
       const { doraIndicators, uraDoraIndicators } = revealNextKanDora(intermediate);
       return drawNextTurnTile(
-        { ...intermediate, doraIndicators, uraDoraIndicators },
+        { ...intermediate, players, doraIndicators, uraDoraIndicators },
         seat,
         true,
         now,

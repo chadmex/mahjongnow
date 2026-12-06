@@ -937,4 +937,134 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
     });
     expect(badYt.ok).toBe(false);
   });
+
+  it('syncs VR Parlor 4.0 gun/scold/roaming presence, starts default music paused, allows spectator watch signals, and blocks solo take-seat hijack', async () => {
+    const built = await buildServer({ roomManagerOptions: { botDelayMs: 5000 } });
+    app = built.app;
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const wsBase = address.replace(/^http/, 'ws');
+
+    // 1. Default room music starts paused (prevents fake-playing UI before user clicks play)
+    const soloRes = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'solo', name: 'SoloOwner' },
+    });
+    const soloRoom = soloRes.json<ClientRoomState>();
+    expect(soloRoom.music.isPlaying).toBe(false);
+
+    // 2. Outsider cannot hijack a bot seat in someone else's Solo table!
+    const intruderRes = await app.inject({ method: 'GET', url: '/api/session' });
+    const intruderToken = intruderRes.headers['x-mahjongnow-session'] as string;
+    const hijackRes = await app.inject({
+      method: 'POST',
+      url: `/api/rooms/${soloRoom.roomCode}/take-seat`,
+      headers: { 'x-mahjongnow-session': intruderToken },
+      payload: { name: 'Hijacker' },
+    });
+    expect(hijackRes.statusCode).toBeGreaterThanOrEqual(400);
+
+    // 3. Private room with 2 players + 1 connected spectator -> VR 4.0 gun/scold/roaming + spectator watch_signal!
+    const hostRes = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'private', name: 'ParlorHost' },
+    });
+    const hostToken = hostRes.headers['x-mahjongnow-session'] as string;
+    const hostRoom = hostRes.json<ClientRoomState>();
+
+    const friendRes = await app.inject({
+      method: 'POST',
+      url: `/api/rooms/${hostRoom.roomCode}/join`,
+      payload: { name: 'ParlorFriend' },
+    });
+    const friendToken = friendRes.headers['x-mahjongnow-session'] as string;
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/rooms/${hostRoom.roomCode}/start`,
+      headers: { 'x-mahjongnow-session': hostToken },
+    });
+
+    const specRes = await app.inject({ method: 'GET', url: '/api/session' });
+    const specToken = specRes.headers['x-mahjongnow-session'] as string;
+
+    const wsA = await openWs(`${wsBase}/ws?room=${hostRoom.roomCode}&wsToken=${encodeURIComponent(hostToken)}`);
+    const wsB = await openWs(`${wsBase}/ws?room=${hostRoom.roomCode}&wsToken=${encodeURIComponent(friendToken)}`);
+    const wsSpec = await openWs(`${wsBase}/ws?room=${hostRoom.roomCode}&wsToken=${encodeURIComponent(specToken)}`);
+    const readA = createWsReader(wsA);
+    const readB = createWsReader(wsB);
+
+    try {
+      // VR 4.0 Cartoon Revolver shot & Bleeped Scold Rant sync cleanly
+      wsA.send(
+        JSON.stringify({
+          type: 'chaos_send',
+          chaosKind: 'pop_gun',
+          targetSeat: 1,
+        }),
+      );
+      const gunEv = await readB.waitFor((m) => m.type === 'chaos_event' && m.kind === 'pop_gun');
+      expect(gunEv.targetSeat).toBe(1);
+
+      wsA.send(
+        JSON.stringify({
+          type: 'chaos_send',
+          chaosKind: 'scold_rant',
+          targetSeat: 1,
+          rantText: '🤬 DIU!! #@!$%!!',
+        }),
+      );
+      const rantEv = await readB.waitFor((m) => m.type === 'chaos_event' && m.kind === 'scold_rant');
+      expect(rantEv.rantText).toBe('🤬 DIU!! #@!$%!!');
+
+      // VR 4.0 360° Freeroam coordinates + emote sync cleanly via seat_presence
+      wsA.send(
+        JSON.stringify({
+          type: 'seat_presence',
+          activity: 'roaming',
+          detail: 'Standing on table!!',
+          roamX: 2.5,
+          roamY: 1.85,
+          roamZ: -3.2,
+          roamRotY: 1.57,
+          emote: 'dance',
+        }),
+      );
+      const roamPres = await readB.waitFor(
+        (m) =>
+          m.type === 'seat_presence' &&
+          (m.presence as { activity?: string }).activity === 'roaming',
+      );
+      const p = roamPres.presence as {
+        roamX?: number;
+        roamY?: number;
+        roamZ?: number;
+        emote?: string;
+      };
+      expect(p.roamX).toBe(2.5);
+      expect(p.roamY).toBe(1.85);
+      expect(p.roamZ).toBe(-3.2);
+      expect(p.emote).toBe('dance');
+
+      // Connected spectator can relay watch_signal to screen-share host!
+      wsSpec.send(
+        JSON.stringify({
+          type: 'watch_signal',
+          toGuestId: hostRoom.viewerGuestId,
+          signal: { kind: 'request_stream' },
+        }),
+      );
+      const watchSigOnHost = await readA.waitFor(
+        (m) =>
+          m.type === 'watch_signal' &&
+          (m.signal as { kind?: string }).kind === 'request_stream',
+      );
+      expect(watchSigOnHost.type).toBe('watch_signal');
+    } finally {
+      wsA.close();
+      wsB.close();
+      wsSpec.close();
+    }
+  });
 });

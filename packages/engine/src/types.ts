@@ -419,6 +419,8 @@ export interface WhiteboardStroke {
   stamp?: string;
 }
 
+export type VrEmoteKind = 'dance' | 'tpose' | 'ragdoll' | 'rude_finger';
+
 export type SeatActivityKind =
   | 'idle'
   | 'thinking'
@@ -427,7 +429,10 @@ export type SeatActivityKind =
   | 'drawing'
   | 'typing'
   | 'peeking'
-  | 'slapping';
+  | 'slapping'
+  | 'roaming'
+  | 'ranting'
+  | 'emoting';
 
 export interface SeatPresence {
   guestId: string;
@@ -439,6 +444,12 @@ export interface SeatPresence {
   aimTargetSeat?: SeatIndex | null;
   lookX?: number;
   lookY?: number;
+  /** Live 3D freeroam coordinates in sender's local parlor frame (rotated per viewer seat!) */
+  roamX?: number;
+  roamY?: number;
+  roamZ?: number;
+  roamRotY?: number;
+  emote?: VrEmoteKind | null;
   updatedAt: number;
 }
 

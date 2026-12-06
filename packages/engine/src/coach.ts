@@ -302,10 +302,21 @@ export function analyzeHandForCoach(
   const riichiOpps = ([0, 1, 2, 3] as SeatIndex[]).filter(
     (s) => s !== viewerSeat && hand.players[s].isRiichi,
   );
+  // True multi-Riichi Genbutsu: must be safe against EVERY opponent currently in Riichi!
   const genbutsu = new Set<TileKind>();
   if (riichiOpps.length > 0) {
-    for (const d of hand.players[riichiOpps[0]!]!.discards) {
-      genbutsu.add(d.tile.kind);
+    const oppSafeSets = riichiOpps.map((oppSeat) => {
+      const safe = new Set<TileKind>();
+      for (const d of hand.players[oppSeat].discards) {
+        safe.add(d.tile.kind);
+      }
+      return safe;
+    });
+    const first = oppSafeSets[0]!;
+    for (const kind of first) {
+      if (oppSafeSets.every((s) => s.has(kind))) {
+        genbutsu.add(kind);
+      }
     }
   }
 
@@ -354,9 +365,38 @@ export function analyzeHandForCoach(
     };
   }
 
-  // Own discard turn (14 or 17 tiles): evaluate every possible discard!
+  // If Tsumo win is immediately legal, tell the player to slam WIN right now!
+  if (hand.legalActions.some((opt) => opt.action.type === 'win_tsumo')) {
+    return {
+      mode,
+      recommendedTileId: null,
+      recommendedKind: null,
+      headline: mode === 'sensei' ? '🥋 TSUMO AVAILABLE — WIN NOW!' : '😈 SLAM THAT TSUMO!!',
+      advice:
+        mode === 'sensei'
+          ? 'Your hand is complete! Hit Self-Draw (Tsumo) immediately to claim the pot.'
+          : 'STOP THINKING AND HIT TSUMO!! Take everyone’s points and throw a cream pie!',
+      waits: [],
+      liveOuts: 0,
+      safetyTag: 'SAFE',
+    };
+  }
+
+  // Own discard turn (14 or 17 tiles): respect legal discard actions (e.g. Riichi locked drawn tile!)
+  const legalDiscardIds = new Set<number>();
+  for (const opt of hand.legalActions) {
+    if (opt.action.type === 'discard' || opt.action.type === 'riichi') {
+      legalDiscardIds.add(opt.action.tileId);
+    }
+  }
+  const filtered =
+    legalDiscardIds.size > 0
+      ? concealed.filter((t) => legalDiscardIds.has(t.id))
+      : concealed;
+  const candidates = filtered.length > 0 ? filtered : concealed;
+
   const seatWind = SEAT_WINDS[viewerSeat];
-  const scored = concealed.map((tile) => {
+  const scored = candidates.map((tile) => {
     const rem = concealed.filter((t) => t.id !== tile.id);
     const waits = getWaitingTiles(rem, me.melds.length, hand.rulesetId, me.melds);
     let liveOuts = 0;
@@ -494,7 +534,7 @@ export const NANIKIRU_PUZZLES: readonly NanikiruPuzzle[] = [
     roundWind: 'E',
     doraIndicator: '4p',
     turn: 6,
-    hand: ['2m', '3m', '4m', '4p', '5p', '5p', '6p', '7p', '3s', '4s', '5s', '7s', '8s', '9m'],
+    hand: ['2m', '3m', '4m', '5p', '5p', '6p', '7p', '8p', '3s', '4s', '5s', '7s', '8s', '9m'],
     bestDiscard: '9m',
     runnerUp: '5p',
     waitsAfterBest: ['6s', '9s'],
@@ -525,9 +565,9 @@ export const NANIKIRU_PUZZLES: readonly NanikiruPuzzle[] = [
     turn: 8,
     hand: ['1p', '2p', '3p', '4p', '5p', '6p', '7p', '8p', '9p', 'F', 'F', 'F', '5p', '8s'],
     bestDiscard: '8s',
-    waitsAfterBest: ['5p', '2p', '8p'],
+    waitsAfterBest: ['5p'],
     explanation:
-      'Cut the stray 8 Bamboo immediately! You lock in Half Flush + Pure Straight + Green Dragon (7+ Fan!) waiting on 2p/5p/8p.',
+      'Cut the stray 8 Bamboo immediately! You lock in Half Flush + Pure Straight + Green Dragon (7+ Fan!) waiting on 5p.',
   },
   {
     id: 4,

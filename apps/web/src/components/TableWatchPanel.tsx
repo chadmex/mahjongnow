@@ -75,14 +75,42 @@ export function TableWatchPanel({
   const [needsVideoTap, setNeedsVideoTap] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number }>({ x: 18, y: 66 });
 
+  const anchorRef = useRef<HTMLDivElement | null>(null);
   const pipRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const ytRef = useRef<HTMLIFrameElement | null>(null);
+  const ytReadyRef = useRef(false);
+  const watchRef = useRef(watch);
+  watchRef.current = watch;
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
     null,
   );
+
+  // Outside-click & Escape dismiss when Watch menu popover is open
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (anchorRef.current && target && !anchorRef.current.contains(target)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [menuOpen]);
 
   const active = watch.source !== 'none';
   const activeStream = screenShare.isHostingScreen
@@ -189,16 +217,38 @@ export function TableWatchPanel({
   };
 
   useEffect(() => {
-    if (watch.source !== 'youtube' || !ytVideoId) return;
-    const sync = () => {
-      const target = getLiveWatchPosSec(watch);
-      if (target > 2) sendYtCmd('seekTo', [target, true]);
-      sendYtCmd(mutedRef.current ? 'mute' : 'unMute');
-      sendYtCmd(watch.isPlaying ? 'playVideo' : 'pauseVideo');
+    ytReadyRef.current = false;
+  }, [ytVideoId, watch.source]);
+
+  // Listen for YouTube 'onReady' handshake strictly from this PiP iframe
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (typeof ev.data !== 'string') return;
+      if (!ytRef.current?.contentWindow || ev.source !== ytRef.current.contentWindow) return;
+      let parsed: { event?: string } | null = null;
+      try {
+        parsed = JSON.parse(ev.data) as { event?: string };
+      } catch {
+        return;
+      }
+      if (parsed?.event === 'onReady' && watchRef.current.source === 'youtube') {
+        ytReadyRef.current = true;
+        const target = getLiveWatchPosSec(watchRef.current);
+        if (target > 2) sendYtCmd('seekTo', [target, true]);
+        sendYtCmd(mutedRef.current ? 'mute' : 'unMute');
+        sendYtCmd(watchRef.current.isPlaying ? 'playVideo' : 'pauseVideo');
+      }
     };
-    sync();
-    const t = window.setTimeout(sync, 950);
-    return () => window.clearTimeout(t);
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  useEffect(() => {
+    if (watch.source !== 'youtube' || !ytVideoId || !ytReadyRef.current) return;
+    const target = getLiveWatchPosSec(watch);
+    if (target > 2) sendYtCmd('seekTo', [target, true]);
+    sendYtCmd(mutedRef.current ? 'mute' : 'unMute');
+    sendYtCmd(watch.isPlaying ? 'playVideo' : 'pauseVideo');
   }, [watch.source, ytVideoId, watch.isPlaying, watch.version]);
 
   useEffect(() => {
@@ -254,7 +304,7 @@ export function TableWatchPanel({
   const combinedErr = watchError ?? screenShare.screenError;
 
   return (
-    <div className="mj-media-anchor">
+    <div ref={anchorRef} className="mj-media-anchor">
       <button
         type="button"
         className={`mj-media-pill ${active ? 'is-live' : ''} ${menuOpen ? 'is-open' : ''}`}
@@ -402,8 +452,7 @@ export function TableWatchPanel({
           role="region"
           aria-label="Watch Together Theater"
           aria-hidden={minimized}
-          // @ts-expect-error HTML inert attribute keeps hidden keep-alive PiP out of tab order
-          inert={minimized ? '' : undefined}
+          inert={minimized}
         >
           <div
             className="mj-watch-pip__bar"
@@ -552,6 +601,7 @@ export function TableWatchPanel({
               )
             ) : ytEmbedUrl ? (
               <iframe
+                key={ytVideoId ?? watch.url}
                 ref={ytRef}
                 className="mj-watch-iframe"
                 title="Watch Together YouTube"
@@ -559,6 +609,12 @@ export function TableWatchPanel({
                 allow="autoplay; encrypted-media; fullscreen"
                 allowFullScreen
                 frameBorder="0"
+                onLoad={() => {
+                  const win = ytRef.current?.contentWindow;
+                  if (win) {
+                    win.postMessage(JSON.stringify({ event: 'listening', id: 2 }), '*');
+                  }
+                }}
               />
             ) : null}
           </div>

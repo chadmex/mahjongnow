@@ -160,6 +160,8 @@ export function TableMusicPanel({
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const scIframeRef = useRef<HTMLIFrameElement | null>(null);
   const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const scReadyRef = useRef(false);
+  const ytReadyRef = useRef(false);
   const localVolRef = useRef({ vol: localVolume, muted: localMuted });
   localVolRef.current = { vol: localVolume, muted: localMuted };
   const musicRef = useRef(music);
@@ -265,10 +267,22 @@ export function TableMusicPanel({
     };
   }, []);
 
-  // Listen for SoundCloud 'ready' & YouTube 'onReady' widget handshakes so volume applies BEFORE play (zero 100% blast!)
+  // Reset iframe readiness flags whenever the track URL changes
+  useEffect(() => {
+    scReadyRef.current = false;
+  }, [music.url, music.source]);
+
+  useEffect(() => {
+    ytReadyRef.current = false;
+  }, [youtubeVideoId, music.source]);
+
+  // Listen for SoundCloud 'ready' & YouTube 'onReady' widget handshakes (strictly matching our iframe source!)
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
-      if (typeof ev.data !== 'string' || ev.data.length > 4000) return;
+      if (typeof ev.data !== 'string') return;
+      const isSc = Boolean(scIframeRef.current?.contentWindow && ev.source === scIframeRef.current.contentWindow);
+      const isYt = Boolean(ytIframeRef.current?.contentWindow && ev.source === ytIframeRef.current.contentWindow);
+      if (!isSc && !isYt) return;
       let parsed: { method?: string; event?: string } | null = null;
       try {
         parsed = JSON.parse(ev.data) as { method?: string; event?: string };
@@ -278,12 +292,14 @@ export function TableMusicPanel({
       if (!parsed) return;
       const cur = musicRef.current;
       const { vol, muted } = localVolRef.current;
-      if (parsed.method === 'ready' && cur.source === 'soundcloud') {
+      if (isSc && parsed.method === 'ready' && cur.source === 'soundcloud') {
+        scReadyRef.current = true;
         sendScCommand('setVolume', muted ? 0 : Math.round(vol * 100));
         const targetMs = Math.round(getLivePositionSec(cur) * 1000);
         if (targetMs > 1500) sendScCommand('seekTo', targetMs);
         sendScCommand(cur.isPlaying ? 'play' : 'pause');
-      } else if (parsed.event === 'onReady' && cur.source === 'youtube') {
+      } else if (isYt && parsed.event === 'onReady' && cur.source === 'youtube') {
+        ytReadyRef.current = true;
         sendYtCommand('setVolume', [muted ? 0 : Math.round(vol * 100)]);
         const targetSec = getLivePositionSec(cur);
         if (targetSec > 2) sendYtCommand('seekTo', [targetSec, true]);
@@ -294,21 +310,16 @@ export function TableMusicPanel({
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
-  // Sync SoundCloud Widget play / pause / seek (decoupled from volume slider to prevent stutter!)
+  // Sync SoundCloud Widget play / pause / seek (no duplicate retry seekTo stutter!)
   useEffect(() => {
-    if (music.source !== 'soundcloud') return;
-    const applySync = () => {
-      const { vol, muted } = localVolRef.current;
-      sendScCommand('setVolume', muted ? 0 : Math.round(vol * 100));
-      const targetMs = Math.round(getLivePositionSec(music) * 1000);
-      if (targetMs > 1500) {
-        sendScCommand('seekTo', targetMs);
-      }
-      sendScCommand(music.isPlaying ? 'play' : 'pause');
-    };
-    applySync();
-    const retry = window.setTimeout(applySync, 900);
-    return () => window.clearTimeout(retry);
+    if (music.source !== 'soundcloud' || !scReadyRef.current) return;
+    const { vol, muted } = localVolRef.current;
+    sendScCommand('setVolume', muted ? 0 : Math.round(vol * 100));
+    const targetMs = Math.round(getLivePositionSec(music) * 1000);
+    if (targetMs > 1500) {
+      sendScCommand('seekTo', targetMs);
+    }
+    sendScCommand(music.isPlaying ? 'play' : 'pause');
   }, [music.source, music.url, music.isPlaying, music.version]);
 
   // Smooth volume-only update for SoundCloud (zero seekTo!)
@@ -317,21 +328,16 @@ export function TableMusicPanel({
     sendScCommand('setVolume', localMuted ? 0 : Math.round(localVolume * 100));
   }, [music.source, localVolume, localMuted]);
 
-  // Sync YouTube IFrame play / pause / seek (decoupled from volume slider!)
+  // Sync YouTube IFrame play / pause / seek (no duplicate retry seekTo stutter!)
   useEffect(() => {
-    if (music.source !== 'youtube' || !youtubeVideoId) return;
-    const applySync = () => {
-      const { vol, muted } = localVolRef.current;
-      sendYtCommand('setVolume', [muted ? 0 : Math.round(vol * 100)]);
-      const targetSec = getLivePositionSec(music);
-      if (targetSec > 2) {
-        sendYtCommand('seekTo', [targetSec, true]);
-      }
-      sendYtCommand(music.isPlaying ? 'playVideo' : 'pauseVideo');
-    };
-    applySync();
-    const retry = window.setTimeout(applySync, 1000);
-    return () => window.clearTimeout(retry);
+    if (music.source !== 'youtube' || !youtubeVideoId || !ytReadyRef.current) return;
+    const { vol, muted } = localVolRef.current;
+    sendYtCommand('setVolume', [muted ? 0 : Math.round(vol * 100)]);
+    const targetSec = getLivePositionSec(music);
+    if (targetSec > 2) {
+      sendYtCommand('seekTo', [targetSec, true]);
+    }
+    sendYtCommand(music.isPlaying ? 'playVideo' : 'pauseVideo');
   }, [music.source, youtubeVideoId, music.isPlaying, music.version]);
 
   // Smooth volume-only update for YouTube (zero seekTo!)
@@ -431,8 +437,7 @@ export function TableMusicPanel({
         role={open ? 'dialog' : undefined}
         aria-label="Shared Table Music"
         aria-hidden={!open}
-        // @ts-expect-error HTML inert attribute keeps hidden keep-alive popover out of Tab order & hotkey focus
-        inert={!open ? '' : undefined}
+        inert={!open}
       >
         <div className="mj-popover-head">
           <div className="mj-popover-title">
@@ -554,6 +559,7 @@ export function TableMusicPanel({
             {spotifyEmbedSrc && (
               <div className="mj-embed-box">
                 <iframe
+                  key={spotifyEmbedSrc}
                   title="Spotify Table Player"
                   width="100%"
                   height="152"
@@ -568,6 +574,7 @@ export function TableMusicPanel({
             {soundCloudEmbedSrc && (
               <div className="mj-embed-box">
                 <iframe
+                  key={music.url}
                   ref={scIframeRef}
                   title="SoundCloud Table Player"
                   width="100%"
@@ -583,6 +590,7 @@ export function TableMusicPanel({
             {youtubeEmbedSrc && (
               <div className="mj-embed-box">
                 <iframe
+                  key={youtubeVideoId ?? music.url}
                   ref={ytIframeRef}
                   title="YouTube Table Player"
                   width="100%"
@@ -729,6 +737,7 @@ export function TableMusicPanel({
                         type="button"
                         className={`mj-radio-btn ${active ? 'is-active' : ''}`}
                         onClick={() => {
+                          ambientRadio.unlock();
                           if (active) {
                             onControlMusic('pause');
                           } else if (music.source === 'ambient' && music.presetId === st.id) {

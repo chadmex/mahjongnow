@@ -37,16 +37,29 @@ export function DailyNanikiruModal({ open, onClose }: DailyNanikiruModalProps) {
     pickedIndex !== null ? (activePuzzle.hand[pickedIndex] ?? null) : null;
 
   useEffect(() => {
-    if (!open || answered) return;
+    if (!open || answered || secondsLeft <= 0) return;
     const id = window.setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) return 0;
         return prev - 1;
       });
-      setElapsedSec((prev) => prev + 1);
+      setElapsedSec((prev) => Math.min(60, prev + 1));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [open, answered, practiceOffset]);
+  }, [open, answered, secondsLeft, practiceOffset]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -99,6 +112,9 @@ export function DailyNanikiruModal({ open, onClose }: DailyNanikiruModalProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Daily What Would You Discard Puzzle"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="mj-modal mj-nanikiru-modal">
         <div className="mj-modal-header">

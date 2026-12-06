@@ -110,7 +110,7 @@ function createDefaultRoomMusicState(now: number): RoomMusicState {
     source: 'soundcloud',
     url: DEFAULT_SOUNDCLOUD_URL,
     title: DEFAULT_SOUNDCLOUD_TITLE,
-    isPlaying: true,
+    isPlaying: false,
     positionSec: 0,
     startedAt: now,
     updatedBy: 'Table Playlist',
@@ -334,7 +334,12 @@ export type ServerChaosKind =
   | 'parry'
   | 'table_slam'
   | 'table_flip'
-  | 'stinger';
+  | 'stinger'
+  | 'pop_gun'
+  | 'scold_rant'
+  | 'chair_throw'
+  | 'bottle_smash'
+  | 'rude_finger';
 
 function generateRoomCode(): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -823,10 +828,16 @@ export class RoomManager {
   takeOverBotSeat(code: string, guest: GuestSession, targetSeat?: SeatIndex): RoomActionResult {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return { ok: false, error: 'Table not found.' };
+    if (room.status === 'lobby') {
+      return { ok: false, error: 'Join a seat in the lobby before starting the table.' };
+    }
 
     const existing = this.findSeatForGuest(room, guest.guestId);
     if (existing !== null) {
       return { ok: true, state: this.projectRoomForGuest(room, guest) };
+    }
+    if (room.mode === 'solo' && room.hostGuestId !== guest.guestId) {
+      return { ok: false, error: 'Cannot hijack a seat in someone else’s Solo table.' };
     }
 
     let chosenSeat: SeatIndex | null = null;
@@ -851,7 +862,7 @@ export class RoomManager {
       kind: 'human',
       guestId: guest.guestId,
       name: guest.name,
-      isHost: false,
+      isHost: room.hostGuestId === guest.guestId,
       score: oldBot.score,
       avatarStyle: guest.avatarStyle ?? generateDefaultAvatarStyle(chosenSeat),
       hasMetalPot: oldBot.hasMetalPot,
@@ -1140,11 +1151,13 @@ export class RoomManager {
           }
         }
 
-        // In Zero-Player AI Cage Match, auto-deal the next hand after 5.5s so the chaos never stops!
-        if (room.mode === 'cage') {
+        // In pure Zero-Player AI Cage Match (4 bots), auto-deal next hand after 5.5s (skip if a human hot-swapped in!)
+        const hasHumanSeated = ([0, 1, 2, 3] as SeatIndex[]).some((s) => room.seats[s].kind === 'human');
+        if (room.mode === 'cage' && !hasHumanSeated) {
           room.botTimer = setTimeout(() => {
             const cur = this.rooms.get(room.code);
             if (!cur || cur.mode !== 'cage' || cur.hand?.phase !== 'finished') return;
+            if (([0, 1, 2, 3] as SeatIndex[]).some((s) => cur.seats[s].kind === 'human')) return;
             const prev = cur.seats;
             cur.seats = {
               0: { ...prev[1], seat: 0 },
@@ -1742,7 +1755,7 @@ export class RoomManager {
     signal: unknown,
   ): boolean {
     const room = this.rooms.get(code.toUpperCase());
-    if (!room || !this.isRoomParticipant(room, fromGuest.guestId)) return false;
+    if (!room || !this.isRoomMemberOrSpectator(room, fromGuest.guestId)) return false;
     const sigKind = (signal as { kind?: string } | null)?.kind;
     if (sigKind === 'offer' && room.watch.hostGuestId !== fromGuest.guestId) {
       return false;
@@ -1861,7 +1874,8 @@ export class RoomManager {
         for (const s of [0, 1, 2, 3] as SeatIndex[]) {
           const slot = cur.seats[s];
           if (slot.kind === 'human' && !cur.activeRaid.hiddenSeats.includes(s)) {
-            slot.score -= cur.rulesetId === 'riichi' ? 500 : 50;
+            const fine = cur.rulesetId === 'riichi' ? 500 : 50;
+            slot.score = cur.rulesetId === 'orama-18' ? Math.max(0, slot.score - fine) : slot.score - fine;
             caughtNames.push(slot.name);
           }
         }
@@ -1935,6 +1949,8 @@ export class RoomManager {
       tileKind?: TileKind;
       stingerId?: string;
       comboCount?: number;
+      rantText?: string;
+      originPos?: [number, number, number];
     },
   ): boolean {
     const room = this.rooms.get(code.toUpperCase());
@@ -1963,6 +1979,11 @@ export class RoomManager {
       'table_slam',
       'table_flip',
       'stinger',
+      'pop_gun',
+      'scold_rant',
+      'chair_throw',
+      'bottle_smash',
+      'rude_finger',
     ]);
     if (!validKinds.has(input.kind)) return false;
 
@@ -1977,11 +1998,28 @@ export class RoomManager {
       typeof input.comboCount === 'number' && Number.isFinite(input.comboCount)
         ? Math.max(0, Math.min(99, Math.floor(input.comboCount)))
         : null;
+    const safeRant =
+      typeof input.rantText === 'string' && input.rantText.trim().length > 0
+        ? input.rantText.trim().slice(0, 48)
+        : null;
+    const safeOrigin: [number, number, number] | null =
+      Array.isArray(input.originPos) &&
+      input.originPos.length === 3 &&
+      input.originPos.every((v) => typeof v === 'number' && Number.isFinite(v))
+        ? [
+            Math.max(-20, Math.min(20, Number(input.originPos[0]!.toFixed(2)))),
+            Math.max(-5, Math.min(12, Number(input.originPos[1]!.toFixed(2)))),
+            Math.max(-20, Math.min(20, Number(input.originPos[2]!.toFixed(2)))),
+          ]
+        : null;
 
-    // Peek-Cheating penalty: sneaking behind an opponent's chair & getting caught costs -300 pts!
+    // Peek-Cheating penalty: sneaking behind an opponent's chair & getting caught costs pts (non-negative in ORAMA-18!)
     if (input.kind === 'peek_caught' && fromSeat !== null) {
       const penalty = room.rulesetId === 'riichi' ? 1000 : 300;
-      room.seats[fromSeat].score -= penalty;
+      room.seats[fromSeat].score =
+        room.rulesetId === 'orama-18'
+          ? Math.max(0, room.seats[fromSeat].score - penalty)
+          : room.seats[fromSeat].score - penalty;
       this.pushSystemOrBotChat(
         room,
         fromSeat,
@@ -2042,6 +2080,8 @@ export class RoomManager {
       tileKind: safeTileKind,
       stingerId: typeof input.stingerId === 'string' ? input.stingerId.slice(0, 24) : null,
       comboCount: safeCombo,
+      rantText: safeRant,
+      originPos: safeOrigin,
       timestamp: Date.now(),
     });
 
@@ -2152,7 +2192,7 @@ export class RoomManager {
     return true;
   }
 
-  /** Broadcast live ephemeral per-player activity (holding prop, aiming, drawing, typing, peeking) */
+  /** Broadcast live ephemeral per-player activity (holding prop, aiming, drawing, typing, peeking, roaming, ranting, emoting) */
   broadcastPresence(
     code: string,
     session: GuestSession,
@@ -2163,6 +2203,11 @@ export class RoomManager {
       aimTargetSeat?: SeatIndex | null;
       lookX?: number;
       lookY?: number;
+      roamX?: number;
+      roamY?: number;
+      roamZ?: number;
+      roamRotY?: number;
+      emote?: string | null;
     },
   ): boolean {
     const room = this.rooms.get(code.toUpperCase());
@@ -2176,7 +2221,11 @@ export class RoomManager {
       'typing',
       'peeking',
       'slapping',
+      'roaming',
+      'ranting',
+      'emoting',
     ];
+    const VALID_EMOTES = new Set(['dance', 'tpose', 'ragdoll', 'rude_finger']);
     const activity: SeatActivityKind =
       input.activity && VALID_ACTIVITIES.includes(input.activity) ? input.activity : 'idle';
     const seat = this.findSeatForGuest(room, session.guestId);
@@ -2203,6 +2252,26 @@ export class RoomManager {
         typeof input.lookY === 'number' && Number.isFinite(input.lookY)
           ? Math.max(-1, Math.min(1, Number(input.lookY.toFixed(3))))
           : undefined,
+      roamX:
+        typeof input.roamX === 'number' && Number.isFinite(input.roamX)
+          ? Math.max(-18, Math.min(18, Number(input.roamX.toFixed(2))))
+          : undefined,
+      roamY:
+        typeof input.roamY === 'number' && Number.isFinite(input.roamY)
+          ? Math.max(0, Math.min(8, Number(input.roamY.toFixed(2))))
+          : undefined,
+      roamZ:
+        typeof input.roamZ === 'number' && Number.isFinite(input.roamZ)
+          ? Math.max(-15, Math.min(17, Number(input.roamZ.toFixed(2))))
+          : undefined,
+      roamRotY:
+        typeof input.roamRotY === 'number' && Number.isFinite(input.roamRotY)
+          ? Number(input.roamRotY.toFixed(3))
+          : undefined,
+      emote:
+        typeof input.emote === 'string' && VALID_EMOTES.has(input.emote)
+          ? (input.emote as SeatPresence['emote'])
+          : null,
       updatedAt: Date.now(),
     };
 

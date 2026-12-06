@@ -40,7 +40,7 @@ export interface PlayerRackProps {
   onDiscardTile: (tileId: number) => void;
 }
 
-const DRAG_ACTIVATION_PX = 10;
+const DRAG_ACTIVATION_PX = 14;
 const FLICK_DISTANCE_PX = 50;
 const FLICK_VELOCITY_PX_PER_MS = 0.38;
 const FLICK_MIN_DIST_FOR_VELOCITY_PX = 22;
@@ -65,6 +65,9 @@ export function PlayerRack({
   const [launchingTileId, setLaunchingTileId] = useState<number | null>(null);
   const buttonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const suppressNextClickRef = useRef<number | null>(null);
+  const suppressTimerRef = useRef<number | null>(null);
+  const flickTimerRef = useRef<number | null>(null);
+  const lastTapRef = useRef<{ tileId: number; at: number } | null>(null);
 
   const orderedTiles = useMemo(() => {
     if (drawnTileId === null) {
@@ -89,6 +92,26 @@ export function PlayerRack({
     }
   }, [tiles, launchingTileId]);
 
+  // Safety fallback: if server rejects a flick discard, never leave a tile permanently hidden!
+  useEffect(() => {
+    if (launchingTileId === null) return;
+    const t = window.setTimeout(() => setLaunchingTileId(null), 480);
+    return () => window.clearTimeout(t);
+  }, [launchingTileId]);
+
+  // Clear any in-flight drag immediately if turn ends or discard becomes illegal
+  useEffect(() => {
+    if (!canDiscard) setDrag(null);
+  }, [canDiscard]);
+
+  // Clear pending timers cleanly on unmount
+  useEffect(() => {
+    return () => {
+      if (flickTimerRef.current !== null) window.clearTimeout(flickTimerRef.current);
+      if (suppressTimerRef.current !== null) window.clearTimeout(suppressTimerRef.current);
+    };
+  }, []);
+
   const isTileBlocked = useCallback(
     (tileId: number): boolean => {
       if (riichiAllowedTileIds && !riichiAllowedTileIds.has(tileId)) return true;
@@ -103,7 +126,9 @@ export function PlayerRack({
       if (isTileBlocked(tileId)) return;
       setLaunchingTileId(tileId);
       onSelectTile(null);
-      window.setTimeout(() => {
+      if (flickTimerRef.current !== null) window.clearTimeout(flickTimerRef.current);
+      flickTimerRef.current = window.setTimeout(() => {
+        flickTimerRef.current = null;
         onDiscardTile(tileId);
       }, 88);
     },
@@ -114,7 +139,11 @@ export function PlayerRack({
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     if (!canDiscard || isTileBlocked(tile.id)) return;
 
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic or unsupported pointer capture
+    }
     setDrag({
       tileId: tile.id,
       pointerId: e.pointerId,
@@ -155,7 +184,11 @@ export function PlayerRack({
     );
   };
 
-  const handlePointerEnd = (tile: TileInstance, e: React.PointerEvent<HTMLButtonElement>) => {
+  const handlePointerEnd = (
+    tile: TileInstance,
+    e: React.PointerEvent<HTMLButtonElement>,
+    cancelled = false,
+  ) => {
     if (!drag || drag.tileId !== tile.id || drag.pointerId !== e.pointerId) return;
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -169,6 +202,7 @@ export function PlayerRack({
     const elapsed = Math.max(1, performance.now() - drag.startTime);
     const velocityUp = upward / elapsed;
     const shouldDiscard =
+      !cancelled &&
       canDiscard &&
       !isTileBlocked(tile.id) &&
       drag.dragging &&
@@ -180,6 +214,11 @@ export function PlayerRack({
 
     if (wasDragging) {
       suppressNextClickRef.current = tile.id;
+      if (suppressTimerRef.current !== null) window.clearTimeout(suppressTimerRef.current);
+      suppressTimerRef.current = window.setTimeout(() => {
+        suppressNextClickRef.current = null;
+        suppressTimerRef.current = null;
+      }, 160);
       if (shouldDiscard) {
         triggerFlickDiscard(tile.id);
       }
@@ -197,9 +236,15 @@ export function PlayerRack({
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(pointer: coarse)').matches;
+    const now = Date.now();
+    const isQuickDoubleTap =
+      lastTapRef.current !== null &&
+      lastTapRef.current.tileId === tile.id &&
+      now - lastTapRef.current.at < 460;
+    lastTapRef.current = { tileId: tile.id, at: now };
 
     if (selectedTileId === tile.id) {
-      if (canDiscard && !isCoarsePointer && e.detail >= 1) {
+      if (canDiscard && ((!isCoarsePointer && e.detail >= 1) || (isCoarsePointer && isQuickDoubleTap))) {
         onDiscardTile(tile.id);
       } else {
         soundEngine.playSelect();
@@ -294,8 +339,9 @@ export function PlayerRack({
         data-tile-kind={tile.kind}
         onPointerDown={(e) => handlePointerDown(tile, e)}
         onPointerMove={(e) => handlePointerMove(tile, e)}
-        onPointerUp={(e) => handlePointerEnd(tile, e)}
-        onPointerCancel={(e) => handlePointerEnd(tile, e)}
+        onPointerUp={(e) => handlePointerEnd(tile, e, false)}
+        onPointerCancel={(e) => handlePointerEnd(tile, e, true)}
+        onLostPointerCapture={() => setDrag((cur) => (cur?.tileId === tile.id ? null : cur))}
         onMouseEnter={() => onHoverTile?.(tile.id)}
         onMouseLeave={() => onHoverTile?.(null)}
         onClick={(e) => handleTileClick(tile, e)}

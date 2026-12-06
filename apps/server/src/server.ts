@@ -540,6 +540,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             tileKind?: TileKind;
             stingerId?: string;
             comboCount?: number;
+            rantText?: string;
+            originPos?: [number, number, number];
             avatarStyle?: VrAvatarStyle;
             raidKind?: 'police_raid' | 'blackout' | 'musical_chairs';
             botSpeed?: BotSpeedMode;
@@ -556,6 +558,11 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             aimTargetSeat?: SeatIndex | null;
             lookX?: number;
             lookY?: number;
+            roamX?: number;
+            roamY?: number;
+            roamZ?: number;
+            roamRotY?: number;
+            emote?: string | null;
           };
 
           if (parsed.type === 'ping') {
@@ -737,6 +744,11 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
               aimTargetSeat: parsed.aimTargetSeat,
               lookX: parsed.lookX,
               lookY: parsed.lookY,
+              roamX: parsed.roamX,
+              roamY: parsed.roamY,
+              roamZ: parsed.roamZ,
+              roamRotY: parsed.roamRotY,
+              emote: parsed.emote,
             });
             return;
           }
@@ -761,6 +773,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
               tileKind: parsed.tileKind,
               stingerId: parsed.stingerId,
               comboCount: parsed.comboCount,
+              rantText: parsed.rantText,
+              originPos: parsed.originPos,
             });
             return;
           }

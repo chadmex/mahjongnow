@@ -80,6 +80,11 @@ class AmbientRadioEngine {
     return this.ctx;
   }
 
+  /** Synchronously unlock WebAudio inside a click/tap gesture (critical for Safari/Chrome autoplay) */
+  unlock(): void {
+    this.ensureContext();
+  }
+
   setVolume(vol: number, muted: boolean): void {
     this.volume = Math.max(0, Math.min(1, vol));
     this.muted = muted;

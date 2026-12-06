@@ -93,6 +93,7 @@ export function useVoiceChat({
   const unmountedRef = useRef<boolean>(false);
   const lastLocalSpeechAtRef = useRef<number>(0);
   const loopbackBufferRef = useRef<Float32Array[] | null>(null);
+  const loopbackTimerRef = useRef<number | null>(null);
   const voiceEffectRef = useRef<VoiceFilterEffect>('normal');
   const voiceEffectTimerRef = useRef<number | null>(null);
   const forceRelayRef = useRef(false);
@@ -879,6 +880,18 @@ export function useVoiceChat({
       }
       localStreamRef.current = null;
     }
+    if (loopbackTimerRef.current) {
+      window.clearTimeout(loopbackTimerRef.current);
+      loopbackTimerRef.current = null;
+    }
+    loopbackBufferRef.current = null;
+    setLoopbackTesting(false);
+    if (voiceEffectTimerRef.current) {
+      window.clearTimeout(voiceEffectTimerRef.current);
+      voiceEffectTimerRef.current = null;
+    }
+    voiceEffectRef.current = 'normal';
+    setVoiceEffect('normal');
     setInVoice(false);
     setIsMuted(false);
     setAudioBlocked(false);
@@ -896,6 +909,14 @@ export function useVoiceChat({
     return () => {
       unmountedRef.current = true;
       joinSeqRef.current += 1;
+      if (loopbackTimerRef.current) {
+        window.clearTimeout(loopbackTimerRef.current);
+        loopbackTimerRef.current = null;
+      }
+      if (voiceEffectTimerRef.current) {
+        window.clearTimeout(voiceEffectTimerRef.current);
+        voiceEffectTimerRef.current = null;
+      }
       if (inVoiceRef.current) {
         leaveVoice();
       }
@@ -1109,7 +1130,7 @@ export function useVoiceChat({
       }
       const entry = peersRef.current.get(peerGuestId);
       if (entry) {
-        entry.audioEl.muted = next.has(peerGuestId);
+        entry.audioEl.muted = forceRelayRef.current || next.has(peerGuestId);
         if (!entry.audioEl.muted && entry.hasRemoteTrack) {
           void entry.audioEl.play().catch(() => setAudioBlocked(true));
         }
@@ -1198,9 +1219,14 @@ export function useVoiceChat({
     unlockAudio();
     setLoopbackTesting(true);
     loopbackBufferRef.current = [];
-    window.setTimeout(() => {
+    if (loopbackTimerRef.current) {
+      window.clearTimeout(loopbackTimerRef.current);
+    }
+    loopbackTimerRef.current = window.setTimeout(() => {
+      loopbackTimerRef.current = null;
       const chunks = loopbackBufferRef.current;
       loopbackBufferRef.current = null;
+      if (unmountedRef.current) return;
       setLoopbackTesting(false);
       if (!chunks || chunks.length === 0) return;
       const total = chunks.reduce((s, c) => s + c.length, 0);

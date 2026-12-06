@@ -90,6 +90,8 @@ export function startVerticalClipRecording(
     'video/webm;codecs=vp9,opus',
     'video/webm;codecs=vp8,opus',
     'video/webm',
+    'video/mp4;codecs=avc1,mp4a.40.2',
+    'video/mp4',
   ];
   const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
 
@@ -126,11 +128,13 @@ export function startVerticalClipRecording(
   recorder.onstop = () => {
     cleanup();
     try {
-      const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
+      const blobType = mimeType || 'video/webm';
+      const fileExt = blobType.includes('mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(chunks, { type: blobType });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `mahjongnow-${options.roomCode.toLowerCase()}-clip.webm`;
+      a.download = `mahjongnow-${options.roomCode.toLowerCase()}-clip.${fileExt}`;
       document.body.appendChild(a);
       a.click();
       a.remove();

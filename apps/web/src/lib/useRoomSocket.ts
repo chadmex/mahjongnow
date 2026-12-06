@@ -9,6 +9,7 @@ import type {
   SeatPresence,
   TileKind,
   VrAvatarStyle,
+  VrEmoteKind,
   WhiteboardStroke,
 } from '@mahjongnow/engine';
 import {
@@ -76,7 +77,12 @@ export type ChaosEventKind =
   | 'table_slam'
   | 'table_flip'
   | 'parry'
-  | 'stinger';
+  | 'stinger'
+  | 'pop_gun'
+  | 'scold_rant'
+  | 'chair_throw'
+  | 'bottle_smash'
+  | 'rude_finger';
 
 export interface IncomingChaosEvent {
   id: number;
@@ -88,6 +94,8 @@ export interface IncomingChaosEvent {
   tileKind: TileKind | null;
   stingerId?: string | null;
   comboCount?: number;
+  rantText?: string | null;
+  originPos?: [number, number, number] | null;
   timestamp: number;
 }
 
@@ -150,32 +158,58 @@ export function useRoomConnection(roomCode: string | null) {
     }
   }, [roomState]);
 
-  const mergeIncomingRoomState = useCallback((fresh: ClientRoomState): ClientRoomState => {
-    const serverStrokes = Array.isArray(fresh.whiteboardStrokes) ? fresh.whiteboardStrokes : [];
-    if (pendingWbClearRef.current) {
-      if (serverStrokes.length === 0) {
-        pendingWbClearRef.current = false;
-      } else {
-        return { ...fresh, whiteboardStrokes: [...pendingWbStrokesRef.current] };
+  const mergeIncomingRoomState = useCallback(
+    (fresh: ClientRoomState, prev?: ClientRoomState | null): ClientRoomState => {
+      // Preserve identical hand reference across non-hand room_state broadcasts (chat, voice, music,
+      // raids, avatar drip, etc.) so Three.js doesn't tear down & rebuild ~200 meshes mid-slap!
+      let normalized = fresh;
+      if (
+        prev?.hand &&
+        fresh.hand &&
+        prev.viewerSeat === fresh.viewerSeat &&
+        prev.hand.version === fresh.hand.version &&
+        prev.hand.handNumber === fresh.hand.handNumber &&
+        prev.hand.phase === fresh.hand.phase &&
+        prev.hand.legalActions.length === fresh.hand.legalActions.length &&
+        prev.hand.pendingClaim?.canViewerAct === fresh.hand.pendingClaim?.canViewerAct &&
+        prev.hand.pendingClaim?.viewerSubmitted === fresh.hand.pendingClaim?.viewerSubmitted &&
+        prev.hand.result?.type === fresh.hand.result?.type
+      ) {
+        normalized = { ...fresh, hand: prev.hand };
       }
-    }
-    if (pendingWbStrokesRef.current.length === 0) {
-      return fresh;
-    }
-    const serverIds = new Set(serverStrokes.map((s) => s.id));
-    pendingWbStrokesRef.current = pendingWbStrokesRef.current.filter((s) => !serverIds.has(s.id));
-    if (pendingWbStrokesRef.current.length === 0) {
-      return fresh;
-    }
-    return {
-      ...fresh,
-      whiteboardStrokes: [...serverStrokes, ...pendingWbStrokesRef.current].slice(-350),
-    };
-  }, []);
+
+      const serverStrokes = Array.isArray(normalized.whiteboardStrokes)
+        ? normalized.whiteboardStrokes
+        : [];
+      if (pendingWbClearRef.current) {
+        if (serverStrokes.length === 0) {
+          pendingWbClearRef.current = false;
+        } else {
+          return { ...normalized, whiteboardStrokes: [...pendingWbStrokesRef.current] };
+        }
+      }
+      if (pendingWbStrokesRef.current.length === 0) {
+        return normalized;
+      }
+      const serverIds = new Set(serverStrokes.map((s) => s.id));
+      pendingWbStrokesRef.current = pendingWbStrokesRef.current.filter((s) => !serverIds.has(s.id));
+      if (pendingWbStrokesRef.current.length === 0) {
+        return normalized;
+      }
+      return {
+        ...normalized,
+        whiteboardStrokes: [...serverStrokes, ...pendingWbStrokesRef.current].slice(-350),
+      };
+    },
+    [],
+  );
 
   useEffect(() => {
     pendingWbStrokesRef.current = [];
     pendingWbClearRef.current = false;
+    setActionError(null);
+    setMusicError(null);
+    setWatchError(null);
     if (!roomCode) {
       setRoomState(null);
       setLoadError(null);
@@ -288,6 +322,8 @@ export function useRoomConnection(roomCode: string | null) {
             tileKind?: TileKind | null;
             stingerId?: string | null;
             comboCount?: number;
+            rantText?: string | null;
+            originPos?: [number, number, number] | null;
             timestamp?: number;
             signal?: IncomingVoiceSignal['signal'];
             data?: string;
@@ -306,10 +342,14 @@ export function useRoomConnection(roomCode: string | null) {
           }
 
           if (msg.type === 'room_state' && msg.state) {
-            setRoomState(mergeIncomingRoomState(msg.state));
+            const incoming = msg.state;
+            setRoomState((prev) => mergeIncomingRoomState(incoming, prev));
             setLoadError(null);
           } else if (msg.type === 'action_error') {
-            if (msg.state) setRoomState(mergeIncomingRoomState(msg.state));
+            if (msg.state) {
+              const incoming = msg.state;
+              setRoomState((prev) => mergeIncomingRoomState(incoming, prev));
+            }
             if (msg.error) setActionError(msg.error);
           } else if (msg.type === 'music_error' && msg.error) {
             setMusicError(msg.error);
@@ -367,6 +407,8 @@ export function useRoomConnection(roomCode: string | null) {
               tileKind: msg.tileKind ?? null,
               stingerId: msg.stingerId ?? null,
               comboCount: typeof msg.comboCount === 'number' ? msg.comboCount : undefined,
+              rantText: typeof msg.rantText === 'string' ? msg.rantText : null,
+              originPos: Array.isArray(msg.originPos) && msg.originPos.length === 3 ? msg.originPos : null,
               // Stamp local receipt time so client/server clock skew never drops remote chaos events!
               timestamp: Date.now(),
             });
@@ -433,7 +475,7 @@ export function useRoomConnection(roomCode: string | null) {
           void fetchRoom(roomCode)
             .then((fresh) => {
               if (!cancelled && closeSeq === connectSeq) {
-                setRoomState(mergeIncomingRoomState(fresh));
+                setRoomState((prev) => mergeIncomingRoomState(fresh, prev));
                 connectSocket();
               }
             })
@@ -464,7 +506,7 @@ export function useRoomConnection(roomCode: string | null) {
     void fetchRoom(roomCode)
       .then((initial) => {
         if (cancelled) return;
-        setRoomState(mergeIncomingRoomState(initial));
+        setRoomState((prev) => mergeIncomingRoomState(initial, prev));
         connectSocket();
       })
       .catch((err: unknown) => {
@@ -488,7 +530,7 @@ export function useRoomConnection(roomCode: string | null) {
         void fetchRoom(roomCode)
           .then((fresh) => {
             if (!cancelled && wakeSeq === connectSeq) {
-              setRoomState(mergeIncomingRoomState(fresh));
+              setRoomState((prev) => mergeIncomingRoomState(fresh, prev));
               connectSocket();
             }
           })
@@ -558,11 +600,14 @@ export function useRoomConnection(roomCode: string | null) {
 
       try {
         const updated = await submitRoomActionHttp(roomCode, action, actionId, expectedVersion);
-        setRoomState(mergeIncomingRoomState(updated));
+        setRoomState((prev) => mergeIncomingRoomState(updated, prev));
       } catch (err: unknown) {
         if (err instanceof ApiError) {
           setActionError(err.message);
-          if (err.state) setRoomState(mergeIncomingRoomState(err.state));
+          if (err.state) {
+            const errState = err.state;
+            setRoomState((prev) => mergeIncomingRoomState(errState, prev));
+          }
         } else {
           setActionError('Failed to send move. Please retry.');
         }
@@ -636,7 +681,7 @@ export function useRoomConnection(roomCode: string | null) {
       try {
         const updated = await sendRoomChatHttp(roomCode, clean);
         if (updated && typeof updated === 'object' && 'roomCode' in updated) {
-          setRoomState(mergeIncomingRoomState(updated));
+          setRoomState((prev) => mergeIncomingRoomState(updated, prev));
         }
         return true;
       } catch {
@@ -663,7 +708,12 @@ export function useRoomConnection(roomCode: string | null) {
       kind: ChaosEventKind,
       targetSeat: SeatIndex | null,
       tileKind?: TileKind,
-      extra?: { stingerId?: string; comboCount?: number },
+      extra?: {
+        stingerId?: string;
+        comboCount?: number;
+        rantText?: string;
+        originPos?: [number, number, number];
+      },
     ) =>
       sendRaw({
         type: 'chaos_send',
@@ -672,6 +722,8 @@ export function useRoomConnection(roomCode: string | null) {
         tileKind,
         stingerId: extra?.stingerId,
         comboCount: extra?.comboCount,
+        rantText: extra?.rantText,
+        originPos: extra?.originPos,
       }),
     [sendRaw],
   );
@@ -759,7 +811,11 @@ export function useRoomConnection(roomCode: string | null) {
     setRoomState((prev) => (prev ? { ...prev, whiteboardStrokes: [] } : prev));
     const sent = sendRaw({ type: 'whiteboard_clear' });
     if (!sent && roomCode) {
-      void clearWhiteboardHttp(roomCode).catch(() => {});
+      void clearWhiteboardHttp(roomCode)
+        .then(() => {
+          pendingWbClearRef.current = false;
+        })
+        .catch(() => {});
     }
     return true;
   }, [sendRaw, roomCode]);
@@ -772,6 +828,11 @@ export function useRoomConnection(roomCode: string | null) {
       aimTargetSeat?: SeatIndex | null;
       lookX?: number;
       lookY?: number;
+      roamX?: number;
+      roamY?: number;
+      roamZ?: number;
+      roamRotY?: number;
+      emote?: VrEmoteKind | null;
     }) => sendRaw({ type: 'seat_presence', ...payload }),
     [sendRaw],
   );

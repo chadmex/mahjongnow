@@ -13,6 +13,7 @@ import {
   getWaitingTiles,
   isSeatFuriten,
   isStandardWinningHand,
+  NANIKIRU_PUZZLES,
   projectClientHandState,
 } from './index.js';
 import type {
@@ -811,5 +812,66 @@ describe('Hong Kong 136-Tile & Multi-Ruleset Engine', () => {
     expect(daily.puzzle.hand).toHaveLength(14);
     const share = buildNanikiruShareText(daily.dayNumber, daily.puzzle, daily.puzzle.bestDiscard, 12);
     expect(share).toContain('OPTIMAL');
+
+    // Every Daily 何切る puzzle must have 14 valid tiles and accurate post-cut waits!
+    for (const p of NANIKIRU_PUZZLES) {
+      expect(p.hand).toHaveLength(14);
+      const bestIdx = p.hand.indexOf(p.bestDiscard);
+      expect(bestIdx).toBeGreaterThanOrEqual(0);
+      const afterCut = makeTiles(
+        p.hand.filter((_, i) => i !== bestIdx),
+        500,
+      );
+      const computedWaits = getWaitingTiles(afterCut, 0, p.rulesetId);
+      for (const expectedWait of p.waitsAfterBest) {
+        expect(computedWaits).toContain(expectedWait);
+      }
+    }
+  });
+
+  it('preserves Ippatsu on Robbing-the-Kong (Chankan) and reverts the robbed kong_added meld back to a 3-tile Pong', () => {
+    const kongTile: TileInstance = { id: 403, kind: '5p' };
+    const seat0Pong: Meld = {
+      type: 'pong',
+      tiles: makeTiles(['5p', '5p', '5p'], 400),
+      fromSeat: 2,
+      claimedTileId: 402,
+    };
+    const state = makeCustomHand({
+      rulesetId: 'riichi',
+      activeSeat: 0,
+      phase: 'discard',
+      players: {
+        0: makeSeat(
+          0,
+          [...makeTiles(['1m', '2m', '3m', '4s', '5s', '6s', '7s', '8s', '9s', '2p'], 0), kongTile],
+          { melds: [seat0Pong], drawnTileId: kongTile.id },
+        ),
+        1: makeSeat(
+          1,
+          makeTiles(['2m', '3m', '4m', '5m', '6m', '7m', '3p', '4p', '6s', '7s', '8s', '9s', '9s'], 100),
+          { isRiichi: true, ippatsuEligible: true, riichiTurn: 2 },
+        ),
+        2: makeSeat(2, makeTiles(['1m', '2m', '3m', '4p', '5p', '6p', '7s', '8s', '9s', 'E', 'S', 'W', 'N'], 200)),
+        3: makeSeat(3, makeTiles(['1m', '2m', '3m', '4p', '5p', '6p', '7s', '8s', '9s', 'E', 'S', 'W', 'N'], 300)),
+      },
+    });
+
+    const afterKong = applyAction(state, 0, { type: 'kong_added', tileId: kongTile.id }, 2000);
+    expect(afterKong.phase).toBe('claim');
+    expect(afterKong.pendingClaim?.kind).toBe('robbing_kong');
+    expect(afterKong.players[1].ippatsuEligible).toBe(true);
+
+    const afterRob = applyAction(afterKong, 1, { type: 'win_ron' }, 2100);
+    expect(afterRob.phase).toBe('finished');
+    expect(afterRob.result?.type).toBe('win');
+    if (afterRob.result?.type === 'win') {
+      expect(afterRob.result.winMethod).toBe('robbing_kong');
+      expect(afterRob.result.fans.some((f) => f.code === 'ippatsu')).toBe(true);
+      expect(afterRob.result.fans.some((f) => f.code === 'chankan')).toBe(true);
+    }
+    // Seat 0's robbed kong_added MUST revert back to its original 3-tile Pong!
+    expect(afterRob.players[0].melds[0]?.type).toBe('pong');
+    expect(afterRob.players[0].melds[0]?.tiles).toHaveLength(3);
   });
 });

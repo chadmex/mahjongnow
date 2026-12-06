@@ -47,6 +47,7 @@ import type {
   SeatPresence,
   TileKind,
   VrAvatarStyle,
+  VrEmoteKind,
   WhiteboardStroke,
 } from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
@@ -86,7 +87,12 @@ interface GameTableProps {
     kind: ChaosEventKind,
     targetSeat: SeatIndex | null,
     tileKind?: TileKind,
-    extra?: { stingerId?: string; comboCount?: number },
+    extra?: {
+      stingerId?: string;
+      comboCount?: number;
+      rantText?: string;
+      originPos?: [number, number, number];
+    },
   ) => void;
   onSendPresence?: (payload: {
     activity: SeatActivityKind;
@@ -95,6 +101,11 @@ interface GameTableProps {
     aimTargetSeat?: SeatIndex | null;
     lookX?: number;
     lookY?: number;
+    roamX?: number;
+    roamY?: number;
+    roamZ?: number;
+    roamRotY?: number;
+    emote?: VrEmoteKind | null;
   }) => void;
   onSendWhiteboardStroke?: (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) => void;
   onSendWhiteboardClear?: () => void;
@@ -232,6 +243,7 @@ export function GameTable({
   const [coachMode, setCoachMode] = useState<'off' | 'sensei' | 'devil'>('off');
   const [commentatorLine, setCommentatorLine] = useState<{ id: number; text: string } | null>(null);
   const [dismissedLoanId, setDismissedLoanId] = useState<string | null>(null);
+  const [loanExpiredTick, setLoanExpiredTick] = useState(0);
   const [celebratingHandNum, setCelebratingHandNum] = useState<number | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [externalFlipNonce, setExternalFlipNonce] = useState(0);
@@ -303,9 +315,24 @@ export function GameTable({
     };
   }, [mobileMenuOpen, autoPopoverOpen]);
 
-  // 1.6s Celebration Beat + Anime Win Cut-In before popping RoundResultModal so confetti & reactions shine!
+  // Auto-hide expired Loan Shark bailout toast right at expiresAt
   useEffect(() => {
-    if (!hand || hand.phase !== 'finished' || !hand.result) {
+    const offer = room.loanSharkOffer;
+    if (!offer || offer.accepted) return;
+    const remaining = offer.expiresAt - Date.now();
+    if (remaining <= 0) {
+      setLoanExpiredTick((t) => t + 1);
+      return;
+    }
+    const timer = window.setTimeout(() => setLoanExpiredTick((t) => t + 1), remaining + 60);
+    return () => window.clearTimeout(timer);
+  }, [room.loanSharkOffer?.id, room.loanSharkOffer?.expiresAt, room.loanSharkOffer?.accepted]);
+
+  const isWebGl3D = themeId === 'table-3d' || themeId === 'vr-chaos';
+
+  // 1.6s Celebration Beat + Anime Win Cut-In in 3D before popping RoundResultModal so confetti & reactions shine!
+  useEffect(() => {
+    if (!isWebGl3D || !hand || hand.phase !== 'finished' || !hand.result) {
       setCelebratingHandNum(null);
       return;
     }
@@ -315,7 +342,7 @@ export function GameTable({
     setCelebratingHandNum(hand.handNumber);
     const t = window.setTimeout(() => setCelebratingHandNum(null), 1600);
     return () => window.clearTimeout(t);
-  }, [hand?.handNumber, hand?.phase, hand?.result]);
+  }, [isWebGl3D, hand?.handNumber, hand?.phase, hand?.result]);
 
   // Stephen Chow commentator reaction to VR table flips
   useEffect(() => {
@@ -768,6 +795,12 @@ export function GameTable({
       }
 
       const key = e.key.toLowerCase();
+      // While walking in 360° VR Parlor Freeroam, WASD / Escape belong to movement — never hijack W for Win or Escape for Pass!
+      if (document.body.dataset.mjFreeroam === '1') {
+        if (key === 'w' || key === 'a' || key === 's' || key === 'd' || key === 'escape') {
+          return;
+        }
+      }
       if (key === 't') {
         e.preventDefault();
         toggleTheme();
@@ -896,7 +929,9 @@ export function GameTable({
       ? room.voiceParticipants.find((v) => v.guestId === participant.guestId)
       : undefined;
     const isSpeaking = Boolean(participant.guestId && speakingGuestIds?.has(participant.guestId));
-    const reaction = participant.guestId ? seatReactions?.[participant.guestId] : undefined;
+    const reactionKey =
+      participant.guestId ?? (participant.personaId ? `bot:${participant.personaId}` : null);
+    const reaction = reactionKey ? seatReactions?.[reactionKey] : undefined;
 
     const plateEl = (
       <div className={`mj-seat-plate ${isSpeaking ? 'is-speaking' : ''}`}>
@@ -1058,7 +1093,13 @@ export function GameTable({
     </button>
   );
 
-  const isWebGl3D = themeId === 'table-3d' || themeId === 'vr-chaos';
+  const loanOfferActive =
+    Boolean(room.loanSharkOffer) &&
+    !room.loanSharkOffer!.accepted &&
+    room.loanSharkOffer!.targetSeat === room.viewerSeat &&
+    dismissedLoanId !== room.loanSharkOffer!.id &&
+    Date.now() <= room.loanSharkOffer!.expiresAt &&
+    loanExpiredTick >= 0;
 
   return (
     <div className={`mj-game-shell mj-view--${theme.perspective}`} data-theme={theme.id}>
@@ -1797,10 +1838,7 @@ export function GameTable({
                     onFallbackToClub={() => setThemeId('club')}
                     bottomHud={bottomHudContent}
                     rightColumnExtra={
-                      room.loanSharkOffer &&
-                      !room.loanSharkOffer.accepted &&
-                      room.loanSharkOffer.targetSeat === room.viewerSeat &&
-                      dismissedLoanId !== room.loanSharkOffer.id ? (
+                      loanOfferActive && room.loanSharkOffer ? (
                         <div className="mj-loanshark-toast" role="alert">
                           <div className="mj-loanshark-toast__body">
                             <strong>🍲 Boss Ah Fatt (Loan Shark)</strong>
