@@ -93,8 +93,30 @@ export function LobbyView({
   const nameDirtyRef = useRef(false);
   const [lobbyChatInput, setLobbyChatInput] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const lobbyChatRef = useRef<HTMLOListElement | null>(null);
   const rulesetMeta = getRulesetMeta(room.rulesetId);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [mobileMenuOpen]);
 
   // Sync guestName once /api/session resolves if user hasn't manually edited the input yet!
   useEffect(() => {
@@ -178,7 +200,7 @@ export function LobbyView({
               <BookOpen size={16} />
             </button>
           </div>
-          <div className="mj-mobile-more-wrap">
+          <div ref={mobileMenuRef} className="mj-mobile-more-wrap">
             <button
               type="button"
               className={`mj-icon-btn ${mobileMenuOpen ? 'is-active' : ''}`}

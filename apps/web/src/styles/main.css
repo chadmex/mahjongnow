@@ -77,6 +77,7 @@ body,
   margin: 0;
   padding: 0;
   min-height: 100%;
+  overscroll-behavior: none;
   background: var(--bg-app);
   background-image: var(--bg-app-radial);
   color: var(--text-primary);
@@ -499,6 +500,7 @@ input:focus-visible {
   padding: 4px 10px;
   border-radius: 999px;
   cursor: pointer;
+  white-space: nowrap;
   transition: background-color 140ms ease, color 140ms ease;
 }
 
@@ -641,16 +643,18 @@ input:focus-visible {
   z-index: 2;
 }
 
-.mj-poster-fan__tile--0:hover {
-  transform: rotate(-10deg) translate(9px, -2px);
-}
+@media (hover: hover) and (pointer: fine) {
+  .mj-poster-fan__tile--0:hover {
+    transform: rotate(-10deg) translate(9px, -2px);
+  }
 
-.mj-poster-fan__tile--1:hover {
-  transform: translateY(-12px);
-}
+  .mj-poster-fan__tile--1:hover {
+    transform: translateY(-12px);
+  }
 
-.mj-poster-fan__tile--2:hover {
-  transform: rotate(10deg) translate(-9px, -2px);
+  .mj-poster-fan__tile--2:hover {
+    transform: rotate(10deg) translate(-9px, -2px);
+  }
 }
 
 .mj-poster-fan__tile.is-clacked {
@@ -1064,17 +1068,31 @@ input:focus-visible {
 /* Mobile Responsive Polish (390px iPhone & Tablets) */
 @media (max-width: 720px) {
   .mj-landing-nav__inner {
-    padding: 13px 16px 0;
+    padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+    gap: 8px;
+  }
+  .mj-landing-brand {
+    gap: 6px;
+    min-width: 0;
+  }
+  .mj-landing-brand__word {
+    font-size: 12px;
+    letter-spacing: 0.04em;
   }
   .mj-landing-nav__links {
-    gap: 10px;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .mj-mode-pill__btn {
+    padding: 5px 8px;
+    font-size: 11px;
   }
   .mj-landing-nav__links .mj-nav-link:nth-child(2),
   .mj-landing-nav__links .mj-nav-link:nth-child(3) {
     display: none;
   }
   .mj-landing-stage {
-    padding: 16px 16px 20px;
+    padding: 16px max(14px, env(safe-area-inset-right)) 20px max(14px, env(safe-area-inset-left));
   }
   .mj-poster-fan {
     height: 70px;
@@ -1092,10 +1110,11 @@ input:focus-visible {
   }
   .mj-poster-rules {
     margin-top: 20px;
-    gap: 4px 13px;
+    gap: 4px 12px;
   }
   .mj-poster-rule {
     font-size: 12.5px;
+    padding: 6px 3px;
   }
   .mj-tile-actions {
     margin-top: 22px;
@@ -1109,7 +1128,7 @@ input:focus-visible {
     padding: 12px 18px 12px 13px;
   }
   .mj-landing-dock__inner {
-    padding: 12px 16px max(14px, env(safe-area-inset-bottom));
+    padding: 12px max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
     justify-content: center;
   }
   .mj-dock-join {
@@ -1120,6 +1139,23 @@ input:focus-visible {
     flex: 1;
     max-width: 210px;
     font-size: 16px;
+  }
+}
+
+@media (max-width: 390px) {
+  .mj-landing-brand__word {
+    font-size: 11px;
+    letter-spacing: 0.02em;
+  }
+  .mj-landing-nav__links {
+    gap: 6px;
+  }
+  .mj-mode-pill__btn {
+    padding: 4px 7px;
+    font-size: 10.5px;
+  }
+  .mj-nav-link {
+    font-size: 11.5px;
   }
 }
 
@@ -2737,8 +2773,10 @@ input:focus-visible {
   transform: rotateX(-7deg);
 }
 
-.mj-rack-tile-btn:hover:not(.is-dragging) {
-  transform: translateY(-10px) rotateX(0deg);
+@media (hover: hover) and (pointer: fine) {
+  .mj-rack-tile-btn:hover:not(.is-dragging) {
+    transform: translateY(-10px) rotateX(0deg);
+  }
 }
 
 .mj-rack-tile-btn.is-selected:not(.is-dragging) {
@@ -4393,6 +4431,7 @@ input:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 6px;
   font-size: 11px;
   font-weight: 700;
@@ -4402,6 +4441,7 @@ input:focus-visible {
 .mj-voice-mic-meter__actions {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
@@ -6003,7 +6043,7 @@ input:focus-visible {
 
 .mj-peek-float {
   position: fixed;
-  bottom: 24px;
+  bottom: max(24px, calc(12px + env(safe-area-inset-bottom)));
   left: 50%;
   transform: translateX(-50%);
   z-index: 120;
@@ -6152,6 +6192,7 @@ input:focus-visible {
 
 @media (max-width: 1120px) {
   .mj-desktop-controls,
+  .mj-lobby-desktop-controls,
   .mj-desktop-only-pill {
     display: none;
   }
@@ -6516,7 +6557,9 @@ input:focus-visible {
     flex-direction: row;
   }
 
-  .mj-opp-rack {
+  .mj-opp-rack,
+  .mj-seat-zone--left .mj-pill-bot,
+  .mj-seat-zone--right .mj-pill-bot {
     display: none;
   }
 
@@ -6781,7 +6824,8 @@ input:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding: 5px 8px;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.04);
@@ -7270,6 +7314,7 @@ input:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
 }
@@ -7311,8 +7356,10 @@ input:focus-visible {
 
 .mj-receipt-canvas {
   width: min(260px, 68vw);
+  max-height: 46dvh;
   aspect-ratio: 9 / 16;
   height: auto;
+  object-fit: contain;
   border-radius: 14px;
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.6);
   border: 1px solid rgba(217, 169, 89, 0.45);
@@ -7369,8 +7416,10 @@ input:focus-visible {
   transition: transform 120ms ease;
 }
 
-.mj-nanikiru-tile-btn:not(:disabled):hover {
-  transform: translateY(-6px);
+@media (hover: hover) and (pointer: fine) {
+  .mj-nanikiru-tile-btn:not(:disabled):hover {
+    transform: translateY(-6px);
+  }
 }
 
 .mj-nanikiru-tile-btn.is-best .mj-tile__body {
@@ -7698,6 +7747,50 @@ input:focus-visible {
   align-items: center;
 }
 
+.mj-vr-toggle-pill__short {
+  display: none;
+}
+
+.mj-chaos-dock__toggle.mj-mobile-only-btn {
+  display: none;
+}
+
+.mj-chaos-mobile-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(8, 6, 5, 0.52);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: max(54px, calc(46px + env(safe-area-inset-top))) max(12px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
+
+.mj-chaos-mobile-backdrop .mj-chaos-dock.is-mobile-open {
+  display: flex;
+  position: relative;
+  left: auto;
+  top: auto;
+  bottom: auto;
+  width: min(232px, calc(100vw - 24px));
+  max-height: calc(100dvh - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  padding: 8px;
+  align-items: stretch;
+  z-index: 96;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.72);
+}
+
+.mj-chaos-mobile-backdrop .mj-chaos-dock__toggle.mj-mobile-only-btn {
+  display: inline-flex;
+}
+
+.mj-drawer-backdrop {
+  display: none;
+}
+
 .mj-chaos-dock__head {
   display: flex;
   align-items: center;
@@ -7782,6 +7875,15 @@ input:focus-visible {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
+}
+
+.mj-chaos-primary-row .mj-chaos-btn {
+  height: 32px;
+}
+
+.mj-chaos-btn.is-slam {
+  padding: 0 6px;
+  font-size: 11.5px;
 }
 
 .mj-chaos-primary-row.is-single {
@@ -7929,9 +8031,9 @@ input:focus-visible {
 }
 
 .mj-mobile-dpad {
-  position: fixed;
-  right: 12px;
-  bottom: 196px;
+  position: absolute;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: calc(var(--mj-bottom-hud-h, 150px) + 10px);
   z-index: 28;
   display: flex;
   flex-direction: column;
@@ -7948,19 +8050,20 @@ input:focus-visible {
 }
 
 .mj-dpad-btn {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 224, 185, 0.32);
-  background: rgba(18, 13, 11, 0.84);
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 224, 185, 0.34);
+  background: rgba(18, 13, 11, 0.86);
   color: #fff7ed;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 900;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   backdrop-filter: blur(8px);
+  touch-action: none;
 }
 
 .mj-dpad-btn.is-jump {
@@ -8036,8 +8139,7 @@ input:focus-visible {
 .mj-table-viewport.is-full-room-stage .mj-rack {
   width: fit-content;
   max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: visible;
   margin: 0 auto;
   padding: 7px 12px 10px;
   background: rgba(18, 13, 11, 0.76);
@@ -8116,13 +8218,20 @@ input:focus-visible {
   font-weight: 700;
 }
 
-/* Full-Room Overlay Safe Zones (Zero Overlap With Tile Rack, Dock, or Neon Sign!) */
+/* Full-Room Overlay Safe Zones (Dynamically Track Live Bottom HUD Height — Zero Hardcoded Collisions!) */
 .mj-table-viewport.is-full-room-stage .mj-parry-btn {
-  bottom: 164px;
+  bottom: calc(var(--mj-bottom-hud-h, 150px) + 12px);
+  z-index: 35;
 }
 
 .mj-table-viewport.is-full-room-stage .mj-commentator-bar {
-  bottom: 150px;
+  bottom: calc(var(--mj-bottom-hud-h, 150px) + 10px);
+  z-index: 27;
+}
+
+.mj-table-viewport.is-full-room-stage .mj-grab-hint-pill {
+  bottom: calc(var(--mj-bottom-hud-h, 150px) + 10px);
+  z-index: 27;
 }
 
 .mj-table-viewport.is-full-room-stage .mj-chaos-popover {
@@ -8472,11 +8581,12 @@ input:focus-visible {
   background: rgba(17, 13, 12, 0.92);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border-left: 1px solid rgba(217, 169, 89, 0.16);
+  border-left: none;
 }
 
 .mj-history-drawer.is-open {
   width: 268px;
+  border-left: 1px solid rgba(217, 169, 89, 0.18);
 }
 
 @media (min-width: 1024px) and (max-width: 1279px) {
@@ -8515,59 +8625,130 @@ input:focus-visible {
   line-height: 1;
 }
 
-/* Mobile Responsive Polish (<= 820px) */
-@media (max-width: 1120px) {
-  .mj-desktop-controls,
-  .mj-desktop-only-pill {
-    display: none;
-  }
-
-  .mj-mobile-more-wrap {
-    display: inline-flex;
-  }
-}
-
+/* Mobile Responsive Polish (Portrait <= 820px, Small Phones <= 520px, & Landscape Phones max-height <= 500px) */
 @media (max-width: 820px) {
-  .mj-desktop-only-btn {
+  .mj-topbar {
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+    padding-top: env(safe-area-inset-top);
+    height: calc(46px + env(safe-area-inset-top));
+  }
+
+  .mj-topbar--game {
+    min-height: calc(46px + env(safe-area-inset-top));
+    padding-top: max(4px, env(safe-area-inset-top));
+  }
+
+  .mj-topbar__left {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+  }
+
+  .mj-topbar__actions {
+    flex-shrink: 0;
+  }
+
+  .mj-hud-capsule {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .mj-desktop-only-btn,
+  .mj-chaos-dock__toggle.mj-desktop-only-btn {
     display: none;
   }
 
-  .mj-mobile-only-btn {
+  .mj-mobile-only-btn,
+  .mj-chaos-dock__toggle.mj-mobile-only-btn {
     display: inline-flex;
   }
 
+  /* Row 1: Compact Centered Top Opponent Pill — NEVER collides with Left or Right badges! */
+  .mj-table-viewport.is-full-room-stage .mj-3d-badge--top {
+    top: 6px;
+    padding: 3px 8px 3px 4px;
+    gap: 5px;
+    max-width: calc(100% - 16px);
+    z-index: 24;
+  }
+
+  .mj-table-viewport.is-full-room-stage .mj-3d-badge--top .mj-pill-bot,
+  .mj-table-viewport.is-full-room-stage .mj-3d-badge--top .mj-seat-activity-pill {
+    display: none;
+  }
+
+  .mj-table-viewport.is-full-room-stage .mj-3d-badge--top .mj-3d-badge__name {
+    max-width: 96px;
+    font-size: 11.5px;
+  }
+
+  .mj-table-viewport.is-full-room-stage .mj-3d-badge--top .mj-3d-badge__meta {
+    font-size: 10px;
+    white-space: nowrap;
+  }
+
+  .mj-table-viewport.is-full-room-stage .mj-3d-badge--top .mj-3d-badge__meta > span:nth-child(n + 2) {
+    display: none;
+  }
+
+  /* Row 2: Left & Right HUD Columns sit cleanly BELOW the Top Opponent Pill (zero collision!) */
   .mj-left-hud-column {
-    top: 8px;
-    left: 6px;
+    top: 40px;
+    left: max(6px, env(safe-area-inset-left));
     bottom: auto;
     width: auto;
   }
 
   .mj-right-hud-column {
-    top: 8px;
-    right: 6px;
+    top: 40px;
+    right: max(6px, env(safe-area-inset-right));
     bottom: auto;
+    gap: 5px;
   }
 
+  .mj-left-hud-column .mj-3d-badge--left,
   .mj-right-hud-column .mj-3d-badge--right {
+    width: auto;
     min-width: 0;
+    max-width: 136px;
   }
 
   .mj-right-hud-column .mj-last-discard-card {
-    padding: 4px 7px 4px 5px;
+    padding: 3px 7px 3px 4px;
+    gap: 5px;
+    border-radius: 8px;
+  }
+
+  .mj-right-hud-column .mj-last-discard-card .mj-tile--md {
+    --tile-w: 26px;
+    --tile-h: 36px;
+    --tile-radius: 4px;
+    --slab-ivory: 1px;
+    --slab-back: 2px;
+  }
+
+  .mj-right-hud-column .mj-last-discard-card__meta span {
+    font-size: 9.5px;
+    max-width: 56px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .mj-right-hud-column .mj-loanshark-toast {
-    width: 180px;
+    width: 170px;
   }
 
-  /* Compact Left-Edge Quick VR Chaos FAB on Phones */
+  /* Left-Edge Quick VR Chaos FAB tucked neatly below Left Opponent Badge (outside z-24 trap!) */
   .mj-mobile-chaos-fab {
-    position: fixed;
-    left: 6px;
-    top: 46%;
-    transform: translateY(-50%);
-    z-index: 18;
+    position: absolute;
+    left: max(6px, env(safe-area-inset-left));
+    top: 82px;
+    z-index: 28;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -8575,18 +8756,18 @@ input:focus-visible {
   }
 
   .mj-mobile-fab-btn {
-    width: 38px;
-    height: 38px;
+    width: 40px;
+    height: 40px;
     border-radius: 999px;
     border: 1px solid rgba(244, 152, 86, 0.45);
-    background: rgba(18, 13, 11, 0.86);
+    background: rgba(18, 13, 11, 0.88);
     color: #fff3e4;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     font-size: 16px;
     cursor: pointer;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
     backdrop-filter: blur(10px);
   }
 
@@ -8604,56 +8785,216 @@ input:focus-visible {
     background: #d85a2b;
   }
 
-  /* Slide-over VR Chaos Drawer on Mobile (Hidden until FAB tapped; NEVER crushed to 48px!) */
-  .mj-chaos-dock,
-  .mj-chaos-dock.is-collapsed {
-    display: none;
-    position: fixed;
-    left: 50px;
-    top: 56px;
-    bottom: auto;
-    max-height: calc(100dvh - 190px);
-    width: 204px;
-    padding: 7px;
-    align-items: stretch;
-    z-index: 38;
+  /* Banners & Toasts Clear Top & Side Badges Cleanly */
+  .mj-freeroam-bar,
+  .mj-freeroam-bar.is-360 {
+    top: 82px;
+    z-index: 32;
+    padding: 4px 7px;
+    gap: 5px;
+    max-width: calc(100% - 16px);
+    flex-wrap: nowrap;
+    border-radius: 999px;
   }
 
-  .mj-chaos-dock.is-mobile-open,
-  .mj-chaos-dock.is-collapsed.is-mobile-open {
-    display: flex;
-    width: 204px;
-    padding: 7px;
-    align-items: stretch;
+  .mj-freeroam-bar .mj-btn--sm {
+    padding: 4px 8px;
+    font-size: 11px;
+    white-space: nowrap;
   }
 
   .mj-freeroam-tip {
     display: none;
   }
 
+  .mj-raid-banner,
+  .mj-chaos-banner {
+    top: 82px;
+    z-index: 32;
+    max-width: calc(100% - 16px);
+    flex-wrap: wrap;
+    justify-content: center;
+    text-align: center;
+    border-radius: 12px;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  .mj-chat-toast,
+  .mj-floating-toast,
+  .mj-vr-bait-toast,
+  .mj-clip-toast {
+    top: 42px;
+    max-width: calc(100% - 16px);
+    z-index: 34;
+  }
+
+  /* Ultra-Compact Mobile Bottom HUD Stack (Gives Back +45px of 3D Table!) */
   .mj-table-viewport.is-full-room-stage .mj-fullroom-bottom-stack {
-    padding: 4px 5px max(5px, env(safe-area-inset-bottom));
+    padding: 4px max(5px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom)) max(5px, env(safe-area-inset-left));
     gap: 4px;
   }
 
-  .mj-table-viewport.is-full-room-stage .mj-parry-btn {
-    bottom: 196px;
+  .mj-table-viewport.is-full-room-stage .mj-turn-bar,
+  .mj-table-viewport.is-full-room-stage .mj-claim-bar,
+  .mj-turn-bar,
+  .mj-claim-bar {
+    padding: 5px 8px;
+    gap: 5px 6px;
+    flex-wrap: wrap;
+    align-items: center;
   }
 
-  .mj-table-viewport.is-full-room-stage .mj-commentator-bar {
-    bottom: 186px;
+  .mj-turn-bar__status {
+    flex: 1 1 200px;
+    min-width: 0;
+    font-size: 11px;
+    gap: 4px 6px;
   }
 
+  .mj-turn-bar__buttons {
+    width: auto;
+    flex-shrink: 0;
+    margin-left: auto;
+    justify-content: flex-end;
+    gap: 5px;
+  }
+
+  .mj-turn-bar__buttons .mj-btn {
+    min-height: 32px;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+
+  .mj-auto-pill {
+    min-height: 26px;
+    padding: 2px 7px;
+  }
+
+  /* Restore Non-Clipping 2-Row Mobile Rack & Comfortable Selected-Tile Clearance */
+  .mj-table-viewport.is-full-room-stage .mj-rack-wrapper {
+    width: 100%;
+    padding-top: 2px;
+  }
+
+  .mj-table-viewport.is-full-room-stage .mj-rack,
+  .mj-rack {
+    width: 100%;
+    overflow: visible;
+    padding: 12px 6px 7px;
+    gap: 12px 3px;
+    min-height: 0;
+  }
+
+  .mj-rack.is-sixteen-tile {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    gap: 10px 2px;
+  }
+
+  .mj-rack.is-sixteen-tile .mj-tile--rack {
+    --tile-w: clamp(30px, 9.2vw, 39px);
+    --tile-h: clamp(41px, 12.6vw, 53px);
+  }
+
+  .mj-rack-tile-btn.is-selected:not(.is-dragging) {
+    transform: translateY(-10px) rotateX(0deg) scale(1.03);
+  }
+
+  .mj-rack-tile-btn.is-drawn-slot .mj-tile__body {
+    box-shadow: 0 0 0 1.5px rgba(235, 184, 92, 0.72);
+  }
+
+  /* Full-Width Bottom Sheets for Soundboard, Drip & Auto Popover on Phones */
   .mj-table-viewport.is-full-room-stage .mj-chaos-popover,
   .mj-table-viewport.is-full-room-stage .mj-chaos-popover.is-dock-collapsed {
-    left: 8px;
-    right: 8px;
-    bottom: 175px;
-    width: auto;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    width: 100%;
+    max-height: 70dvh;
+    overflow-y: auto;
+    border-radius: 16px 16px 0 0;
+    padding: 14px 14px max(16px, env(safe-area-inset-bottom));
+    z-index: 110;
   }
 
+  .mj-auto-popover {
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    top: auto;
+    width: auto;
+    max-height: 72dvh;
+    overflow-y: auto;
+    z-index: 110;
+  }
+
+  /* Music Popover keeps sticky volume footer pinned inside scrolling body */
+  .mj-media-popover.mj-music-popover:not(.is-hidden-keep-audio) {
+    overflow: hidden;
+  }
+
+  .mj-music-popover .mj-popover-head {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  /* Full-Width Mobile Chat Side Drawer + Tap-Outside Scrim (Beats Earlier 268px Desktop Rule!) */
+  .mj-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    top: calc(46px + env(safe-area-inset-top));
+    z-index: 88;
+    background: rgba(6, 5, 4, 0.52);
+    backdrop-filter: blur(2px);
+  }
+
+  .mj-history-drawer.is-open {
+    position: fixed;
+    right: 0;
+    top: calc(46px + env(safe-area-inset-top));
+    bottom: 0;
+    width: min(90vw, 320px);
+    z-index: 90;
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.55);
+  }
+
+  .mj-history-drawer.is-open .mj-drawer-tab {
+    padding: 5px 7px;
+    font-size: 11.5px;
+  }
+
+  .mj-reaction-strip--docked {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  /* Crisp 2D Club / Zen Mobile Table (No iOS rotateX scroll glitch, no truncated side plates!) */
+  [data-theme='club'] .mj-table-frame {
+    transform: none;
+  }
+
+  .mj-seat-zone--left .mj-pill-bot,
+  .mj-seat-zone--right .mj-pill-bot {
+    display: none;
+  }
+
+  .mj-seat-zone .mj-wind-medallion {
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
+  }
+
+  .mj-compass-ring {
+    height: 36px;
+  }
+
+  /* Modals & Whiteboard Touch Polish */
   .mj-viewer-inline-chip__name {
-    max-width: 62px;
+    max-width: 60px;
   }
 
   .mj-seat-activity-pill {
@@ -8663,8 +9004,6 @@ input:focus-visible {
   }
 
   .mj-grab-hint-pill {
-    bottom: 178px;
-    top: auto;
     font-size: 11px;
     padding: 4px 10px;
     max-width: calc(100% - 20px);
@@ -8673,12 +9012,512 @@ input:focus-visible {
   }
 
   .mj-wb-backdrop {
-    padding: 8px;
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   }
 
   .mj-wb-card {
     padding: 10px;
     gap: 8px;
+  }
+
+  .mj-wb-swatch {
+    width: 32px;
+    height: 32px;
+  }
+
+  .mj-wb-chip {
+    height: 34px;
+    min-width: 34px;
+  }
+}
+
+@media (max-width: 600px) {
+  /* Daily Nanikiru Modal: Clean 7-Column 2-Row Tile Grid with Non-Overlapping 3D Slabs */
+  .mj-nanikiru-hand {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    justify-items: center;
+    row-gap: 12px;
+    column-gap: 3px;
+    padding: 10px 6px;
+  }
+
+  .mj-nanikiru-hand .mj-tile--md {
+    --tile-w: clamp(34px, 10.6vw, 44px);
+    --tile-h: clamp(46px, 14.5vw, 60px);
+    --slab-ivory: 1.5px;
+    --slab-back: 3.5px;
+    --tile-radius: 5px;
+  }
+
+  .mj-nanikiru-meta .mj-hud-pill {
+    white-space: normal;
+  }
+}
+
+@media (max-width: 520px) {
+  /* Zero-Overflow Mobile Game Topbar (Fits 360px / 375px iPhone SE Even With Active Voice & Music!) */
+  .mj-topbar--game {
+    padding-left: max(6px, env(safe-area-inset-left));
+    padding-right: max(6px, env(safe-area-inset-right));
+    gap: 3px;
+  }
+
+  .mj-topbar--game .mj-topbar__left,
+  .mj-topbar--game .mj-topbar__actions {
+    gap: 3px;
+  }
+
+  .mj-topbar--game .mj-hud-capsule {
+    padding: 0 7px;
+    height: 28px;
+    font-size: 11px;
+  }
+
+  .mj-topbar--game .mj-icon-btn {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+  }
+
+  .mj-topbar--game .mj-media-pill {
+    min-width: 32px;
+    height: 32px;
+    padding: 0 6px;
+  }
+
+  .mj-topbar--game .mj-eq-bars {
+    display: none;
+  }
+
+  .mj-vr-toggle-pill {
+    height: 32px;
+    padding: 0 7px;
+    font-size: 11px;
+    gap: 3px;
+  }
+
+  /* LobbyView 375px Overflow Fixes */
+  .mj-lobby-name-controls {
+    width: 100%;
+  }
+
+  .mj-lobby-name-controls .mj-input {
+    flex: 1;
+    width: 0;
+    min-width: 0;
+  }
+
+  .mj-lobby-footer .mj-btn {
+    width: 100%;
+    white-space: normal;
+    text-align: center;
+    padding: 11px 14px;
+    font-size: 14px;
+  }
+
+  .mj-lobby-ruleset-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  /* TableSettingsModal 375px Footer & 2x2 Perspective Grid */
+  .mj-modal-footer--split {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .mj-modal-footer--split .mj-saved-note {
+    display: none;
+  }
+
+  .mj-settings-modal .mj-seg-control {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 410px) {
+  .mj-vr-toggle-pill__full {
+    display: none;
+  }
+
+  .mj-vr-toggle-pill__short {
+    display: inline;
+  }
+
+  .mj-vr-toggle-pill {
+    padding: 0 6px;
+  }
+}
+
+/* Dedicated Mobile Landscape Mode (844×390 iPhone, 915×412 Android, 667×375 SE Landscape!) */
+@media (max-height: 500px) and (orientation: landscape) {
+  .mj-topbar,
+  .mj-topbar--game {
+    height: 36px;
+    min-height: 36px;
+    padding: 2px max(10px, env(safe-area-inset-right)) 2px max(10px, env(safe-area-inset-left));
+    gap: 6px;
+  }
+
+  .mj-desktop-controls,
+  .mj-lobby-desktop-controls,
+  .mj-desktop-only-pill,
+  .mj-desktop-only-btn,
+  .mj-chaos-dock__toggle.mj-desktop-only-btn,
+  .mj-topbar--game .mj-brand--compact,
+  .mj-topbar--game .mj-conn-pill,
+  .mj-media-pill:not(.is-audio-blocked):not(.is-warn) .mj-media-pill__label {
+    display: none;
+  }
+
+  .mj-mobile-more-wrap {
+    display: inline-flex;
+  }
+
+  .mj-topbar--game .mj-icon-btn {
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+  }
+
+  .mj-topbar--game .mj-media-pill,
+  .mj-vr-toggle-pill {
+    height: 30px;
+    min-width: 30px;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+
+  .mj-hud-capsule {
+    height: 26px;
+    font-size: 11px;
+    padding: 0 8px;
+  }
+
+  /* Compact Perimeter Badges & Left FAB (Zero Overlap With Turn Bar!) */
+  .mj-table-viewport.is-full-room-stage .mj-3d-badge--top {
+    top: 4px;
+    padding: 2px 8px 2px 4px;
+    font-size: 11px;
+  }
+
+  .mj-table-viewport.is-full-room-stage .mj-3d-badge--top .mj-pill-bot,
+  .mj-table-viewport.is-full-room-stage .mj-3d-badge--top .mj-seat-activity-pill {
+    display: none;
+  }
+
+  .mj-left-hud-column {
+    top: 6px;
+    left: max(8px, env(safe-area-inset-left));
+    bottom: auto;
+    width: auto;
+  }
+
+  .mj-right-hud-column {
+    top: 6px;
+    right: max(8px, env(safe-area-inset-right));
+    bottom: auto;
+    gap: 4px;
+  }
+
+  .mj-left-hud-column .mj-3d-badge--left,
+  .mj-right-hud-column .mj-3d-badge--right {
+    padding: 3px 7px;
+    min-width: 0;
+    width: auto;
+    max-width: 152px;
+  }
+
+  .mj-3d-badge--left .mj-3d-badge__meta,
+  .mj-3d-badge--right .mj-3d-badge__meta,
+  .mj-3d-badge--left .mj-pill-bot,
+  .mj-3d-badge--right .mj-pill-bot {
+    display: none;
+  }
+
+  .mj-3d-badge .mj-wind-medallion {
+    width: 20px;
+    height: 20px;
+    font-size: 11px;
+  }
+
+  .mj-right-hud-column .mj-last-discard-card {
+    flex-direction: row;
+    padding: 3px 6px 3px 4px;
+    gap: 5px;
+    border-radius: 8px;
+  }
+
+  .mj-right-hud-column .mj-last-discard-card__eyebrow {
+    display: none;
+  }
+
+  .mj-right-hud-column .mj-last-discard-card .mj-tile--md {
+    --tile-w: 24px;
+    --tile-h: 33px;
+    --tile-radius: 4px;
+    --slab-ivory: 1px;
+    --slab-back: 2px;
+  }
+
+  .mj-mobile-chaos-fab {
+    position: absolute;
+    left: max(8px, env(safe-area-inset-left));
+    top: 44px;
+    z-index: 28;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    pointer-events: auto;
+  }
+
+  .mj-mobile-fab-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
+    border: 1px solid rgba(244, 152, 86, 0.45);
+    background: rgba(18, 13, 11, 0.88);
+    color: #fff3e4;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48);
+    backdrop-filter: blur(8px);
+  }
+
+  .mj-mobile-fab-btn.is-primary {
+    background: linear-gradient(180deg, #e05a2b 0%, #b83422 100%);
+  }
+
+  .mj-mobile-fab-btn.is-rant {
+    background: linear-gradient(180deg, #d97706 0%, #b45309 100%);
+  }
+
+  .mj-mobile-fab-btn.is-open {
+    border-color: #fbbf24;
+    background: #d85a2b;
+  }
+
+  /* Ultra-Slim Single-Row Bottom HUD Stack (~94px Total!) Leaving >65% of Screen for 3D Table! */
+  .mj-table-viewport.is-full-room-stage .mj-fullroom-bottom-stack {
+    padding: 3px max(10px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    gap: 3px;
+  }
+
+  .mj-table-viewport.is-full-room-stage .mj-turn-bar,
+  .mj-table-viewport.is-full-room-stage .mj-claim-bar,
+  .mj-turn-bar,
+  .mj-claim-bar {
+    padding: 3px 8px;
+    gap: 6px;
+    flex-wrap: nowrap;
+    min-height: 30px;
+  }
+
+  .mj-turn-bar__status {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 11px;
+    gap: 5px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .mj-turn-bar__buttons {
+    width: auto;
+    flex-shrink: 0;
+  }
+
+  .mj-turn-bar__buttons .mj-btn,
+  .mj-claim-bar__buttons .mj-btn {
+    min-height: 26px;
+    padding: 3px 9px;
+    font-size: 11px;
+  }
+
+  /* Single-Row Compact Tile Rack in Landscape (NEVER triggers 2-row 160px portrait grid!) */
+  .mj-table-viewport.is-full-room-stage .mj-rack-wrapper {
+    width: fit-content;
+    max-width: 100%;
+    padding-top: 1px;
+    padding-bottom: 0;
+  }
+
+  .mj-table-viewport.is-full-room-stage .mj-rack,
+  .mj-rack {
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: center;
+    align-items: flex-end;
+    width: fit-content;
+    max-width: 100%;
+    min-height: 0;
+    padding: 6px 8px 5px;
+    gap: 2px;
+    overflow: visible;
+  }
+
+  .mj-rack-main,
+  .mj-rack-drawn-group {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+  }
+
+  .mj-rack-divider {
+    display: block;
+    height: 30px;
+    margin: 0 3px;
+  }
+
+  .mj-tile--rack,
+  .mj-rack.is-sixteen-tile .mj-tile--rack {
+    --tile-w: clamp(28px, 4.7vw, 40px);
+    --tile-h: clamp(38px, 6.4vw, 54px);
+    --slab-ivory: 1.5px;
+    --slab-back: 3px;
+    --tile-radius: 5px;
+  }
+
+  .mj-rack-tile-btn.is-selected:not(.is-dragging) {
+    transform: translateY(-9px) rotateX(0deg) scale(1.03);
+  }
+
+  /* Landscape Freeroam Bar & Compact D-Pad Clear Topbar & Bottom Stack */
+  .mj-freeroam-bar,
+  .mj-freeroam-bar.is-360 {
+    top: 38px;
+    padding: 3px 8px;
+    gap: 5px;
+    z-index: 32;
+  }
+
+  .mj-freeroam-tip {
+    display: none;
+  }
+
+  .mj-mobile-dpad {
+    right: max(12px, env(safe-area-inset-right));
+    bottom: calc(var(--mj-bottom-hud-h, 96px) + 6px);
+  }
+
+  .mj-dpad-btn {
+    width: 36px;
+    height: 36px;
+    font-size: 14px;
+  }
+
+  /* Landscape Chat Drawer, Popovers & Watch PiP Stay Fixed Overlays */
+  .mj-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    top: 36px;
+    z-index: 88;
+    background: rgba(6, 5, 4, 0.5);
+  }
+
+  .mj-history-drawer.is-open {
+    position: fixed;
+    top: 36px;
+    right: 0;
+    bottom: 0;
+    width: min(300px, 56vw);
+    z-index: 90;
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.55);
+  }
+
+  .mj-auto-popover,
+  .mj-table-viewport.is-full-room-stage .mj-chaos-popover,
+  .mj-table-viewport.is-full-room-stage .mj-chaos-popover.is-dock-collapsed {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    top: auto;
+    width: auto;
+    max-height: 78dvh;
+    overflow-y: auto;
+    z-index: 110;
+  }
+
+  .mj-media-popover:not(.is-hidden-keep-audio) {
+    position: fixed;
+    top: 40px;
+    right: max(10px, env(safe-area-inset-right));
+    left: auto;
+    width: min(360px, calc(100vw - 24px));
+    max-height: calc(100dvh - 48px);
+  }
+
+  .mj-watch-pip {
+    max-height: 46dvh;
+  }
+
+  .mj-watch-pip--sm,
+  .mj-watch-pip--md,
+  .mj-watch-pip--lg {
+    width: min(230px, 38vw);
+  }
+
+  /* Landscape 2D Club / Zen Board Fits All 4 Seats Cleanly in 390px Height! */
+  [data-theme='club'] .mj-table-frame {
+    transform: none;
+    padding: 4px;
+    border-radius: 10px;
+  }
+
+  .mj-table-felt {
+    padding: 5px;
+    gap: 4px;
+    grid-template-columns: minmax(110px, 168px) minmax(200px, 1fr) minmax(110px, 168px);
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas:
+      'left top right'
+      'left center right'
+      'left bottom right';
+    overflow-y: auto;
+  }
+
+  .mj-opp-rack,
+  .mj-seat-zone--left .mj-pill-bot,
+  .mj-seat-zone--right .mj-pill-bot {
+    display: none;
+  }
+
+  .mj-compass-ring {
+    width: 100%;
+    height: 36px;
+    border-radius: 8px;
+    padding: 0 10px;
+  }
+
+  .mj-compass-dir {
+    display: none;
+  }
+
+  .mj-center-core {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .mj-tile--xs {
+    --tile-w: 18px;
+    --tile-h: 25px;
+    --slab-ivory: 1px;
+    --slab-back: 2px;
+  }
+
+  .mj-modal {
+    max-height: 92dvh;
+    padding: 12px 14px max(12px, env(safe-area-inset-bottom));
   }
 }
 

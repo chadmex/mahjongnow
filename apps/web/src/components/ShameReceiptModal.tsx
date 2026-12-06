@@ -344,6 +344,19 @@ export function ShameReceiptModal({
     ctx.fillText('PLAY FREE IN BROWSER · MAHJONGNOW.VERCEL.APP', W / 2, cardY + cardH - 34);
   }, [open, result, room, seed]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, onClose]);
+
   if (!open || !result) return null;
 
   const handleDownloadPng = () => {
@@ -371,7 +384,15 @@ export function ShameReceiptModal({
   };
 
   return (
-    <div className="mj-modal-backdrop mj-receipt-backdrop" role="dialog" aria-modal="true" aria-label="9:16 Shame Receipt">
+    <div
+      className="mj-modal-backdrop mj-receipt-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="9:16 Shame Receipt"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="mj-modal mj-receipt-modal">
         <div className="mj-modal-header">
           <div className="mj-modal-title">

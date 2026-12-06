@@ -670,12 +670,18 @@ export function MahjongTable3D({
   const botRetaliateTimerRef = useRef<number | null>(null);
   const comboRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
   const processedChaosIdsRef = useRef<Set<number>>(new Set());
-  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth <= 820 : false,
-  );
+  const isCompactPhoneViewport = () =>
+    typeof window !== 'undefined' && (window.innerWidth <= 820 || window.innerHeight <= 500);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(isCompactPhoneViewport);
   const effectiveCollapsed = dockCollapsed && !isMobileViewport;
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const bottomStackRef = useRef<HTMLDivElement | null>(null);
+  const bottomHudHeightRef = useRef<number>(0);
+  const canvasSizeRef = useRef<{ w: number; h: number }>({ w: 800, h: 600 });
   const chaosPopoverRef = useRef<HTMLDivElement | null>(null);
   const leftColumnRef = useRef<HTMLDivElement | null>(null);
+  const mobileFabRef = useRef<HTMLDivElement | null>(null);
+  const mobileDrawerRef = useRef<HTMLElement | null>(null);
   const isFreeWalkingRef = useRef(false);
   isFreeWalkingRef.current = isFreeWalking;
   const activeEmoteRef = useRef<VrEmoteKind | null>(null);
@@ -700,10 +706,30 @@ export function MahjongTable3D({
   >([]);
 
   useEffect(() => {
-    const onResize = () => setIsMobileViewport(window.innerWidth <= 820);
+    const onResize = () => setIsMobileViewport(isCompactPhoneViewport());
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  // Measure the live Bottom HUD Stack height so Three.js camera framing & floating mobile controls NEVER collide with Turn Bar / Rack!
+  useEffect(() => {
+    const stackEl = bottomStackRef.current;
+    const shellEl = shellRef.current;
+    if (!stackEl || !shellEl) {
+      bottomHudHeightRef.current = 0;
+      shellEl?.style.setProperty('--mj-bottom-hud-h', '0px');
+      return;
+    }
+    const syncHeight = () => {
+      const h = Math.round(stackEl.getBoundingClientRect().height);
+      bottomHudHeightRef.current = h;
+      shellEl.style.setProperty('--mj-bottom-hud-h', `${h}px`);
+    };
+    syncHeight();
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(stackEl);
+    return () => ro.disconnect();
+  }, [bottomHud]);
 
   // Dismiss Big Discard Inspector with Escape key
   useEffect(() => {
@@ -1031,7 +1057,9 @@ export function MahjongTable3D({
       if (!target) return;
       const inPopover = Boolean(chaosPopoverRef.current?.contains(target));
       const inLeft = Boolean(leftColumnRef.current?.contains(target));
-      if (!inPopover && !inLeft) {
+      const inMobileFab = Boolean(mobileFabRef.current?.contains(target));
+      const inMobileDrawer = Boolean(mobileDrawerRef.current?.contains(target));
+      if (!inPopover && !inLeft && !inMobileFab && !inMobileDrawer) {
         setSoundboardOpen(false);
         setAvatarPickerOpen(false);
         setMobileDockOpen(false);
@@ -1987,13 +2015,19 @@ export function MahjongTable3D({
     window.addEventListener('pointercancel', cancelActiveGrabOrLook);
     window.addEventListener('blur', cancelActiveGrabOrLook);
 
+    let appliedViewOffsetY = 0;
     const updateSize = () => {
       const rect = container.getBoundingClientRect();
       const w = Math.max(240, Math.floor(rect.width));
-      const h = Math.max(200, Math.floor(rect.height));
+      const h = Math.max(160, Math.floor(rect.height));
+      canvasSizeRef.current = { w, h };
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
-      camera.updateProjectionMatrix();
+      if (appliedViewOffsetY !== 0) {
+        camera.setViewOffset(w, h, 0, appliedViewOffsetY, w, h);
+      } else {
+        camera.updateProjectionMatrix();
+      }
     };
     updateSize();
     const resizeObserver = new ResizeObserver(updateSize);
@@ -2024,6 +2058,7 @@ export function MahjongTable3D({
     let smoothPitch = targetPitchRef.current;
     let smoothLookY = chaosModeRef.current ? 1.35 : -0.1;
     let smoothLookZ = chaosModeRef.current ? -1.7 : 0.45;
+    let smoothViewOffsetY = 0;
 
     const tick = (now: number) => {
       rafId = window.requestAnimationFrame(tick);
@@ -2032,12 +2067,44 @@ export function MahjongTable3D({
 
       const inChaos = chaosModeRef.current;
       const aspect = camera.aspect;
-      // Decouple mobile detection from transient stage height changes (e.g. claim bar opening!)
-      const isCompactMobile = window.innerWidth <= 820;
-      const isPortrait = aspect < 0.96 || isCompactMobile;
-      const desiredFov = isPortrait ? (inChaos ? 52 : 40) : inChaos ? 46 : 34;
+      const isCompactMobile = window.innerWidth <= 820 || window.innerHeight <= 500;
+      const isPortrait = aspect < 0.96;
+      const walkingNow = inChaos && isFreeWalkingRef.current;
+      const desiredFov = walkingNow
+        ? isPortrait
+          ? 70
+          : 54
+        : isPortrait
+          ? inChaos
+            ? 56
+            : 46
+          : inChaos
+            ? 46
+            : 34;
+      let projDirty = false;
       if (Math.abs(camera.fov - desiredFov) > 0.15) {
         camera.fov += (desiredFov - camera.fov) * 0.12;
+        projDirty = true;
+      }
+
+      // Shift projection center upward on portrait & short landscape phones so the Bottom HUD NEVER buries the 3D table!
+      const spotNow = freeroamSpotRef.current;
+      const targetOffsetY =
+        !walkingNow && spotNow === 'seat' && isCompactMobile && bottomHudHeightRef.current > 0
+          ? Math.round(bottomHudHeightRef.current * (isPortrait ? 0.44 : 0.46))
+          : 0;
+      smoothViewOffsetY += (targetOffsetY - smoothViewOffsetY) * 0.16;
+      const nextOffsetY = Math.abs(smoothViewOffsetY) > 1 ? Math.round(smoothViewOffsetY) : 0;
+      if (nextOffsetY !== appliedViewOffsetY || (projDirty && nextOffsetY !== 0)) {
+        appliedViewOffsetY = nextOffsetY;
+        const { w: cw, h: ch } = canvasSizeRef.current;
+        if (nextOffsetY !== 0) {
+          camera.setViewOffset(cw, ch, 0, nextOffsetY, cw, ch);
+        } else {
+          camera.clearViewOffset();
+        }
+        projDirty = false;
+      } else if (projDirty) {
         camera.updateProjectionMatrix();
       }
 
@@ -2088,23 +2155,30 @@ export function MahjongTable3D({
       }
 
       smoothPitch += (targetPitchRef.current - smoothPitch) * 0.1;
-      smoothLookY += ((inChaos ? (isPortrait ? 1.55 : 1.35) : -0.05) - smoothLookY) * 0.1;
-      smoothLookZ += ((inChaos ? (isPortrait ? -1.45 : -1.7) : isCompactMobile ? -0.15 : 0.42) - smoothLookZ) * 0.1;
+      smoothLookY += ((inChaos ? (isPortrait ? 0.55 : 1.25) : -0.08) - smoothLookY) * 0.1;
+      smoothLookZ += ((inChaos ? (isPortrait ? -0.95 : -1.7) : isPortrait ? 0.15 : 0.42) - smoothLookZ) * 0.1;
 
-      const clampedAspect = Math.max(0.58, Math.min(1.35, aspect));
-      const distScale = clampedAspect < 1.08 ? 1 + (1.08 - clampedAspect) * 0.72 : 1;
-      const mobileZoomBoost = isCompactMobile ? (inChaos ? 1.12 : 0.83) : 1.0;
-      const baseDist = (inChaos ? 18.8 : 16.4) * distScale * mobileZoomBoost;
+      const desktopBaseDist = inChaos ? 18.8 : 16.4;
+      const tanHalfV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const safeAspect = Math.max(0.42, aspect);
+      const requiredHalfW = inChaos ? 7.6 : 6.55;
+      const minHorizDist = requiredHalfW / (tanHalfV * safeAspect);
+      const baseDist = isPortrait
+        ? Math.max(desktopBaseDist, minHorizDist)
+        : isCompactMobile
+          ? desktopBaseDist * (inChaos ? 1.04 : 0.98)
+          : aspect < 1.08
+            ? desktopBaseDist * (1 + (1.08 - Math.max(0.58, aspect)) * 0.72)
+            : desktopBaseDist;
       let camX = 0;
       let camY = Math.sin(smoothPitch) * baseDist;
-      let camZ = Math.cos(smoothPitch) * baseDist + (inChaos ? 1.6 : isCompactMobile ? 0.25 : 0.88);
+      let camZ = Math.cos(smoothPitch) * baseDist + (inChaos ? (isPortrait ? 1.0 : 1.6) : isPortrait ? 0.15 : 0.88);
       let lookX = 0;
       let lookY = smoothLookY;
       let lookZ = smoothLookZ;
 
       // True 360° WASD + Space Jump + Drag-to-Look Parlor Freeroam!
-      const spot = freeroamSpotRef.current;
-      const walkingNow = inChaos && isFreeWalkingRef.current;
+      const spot = spotNow;
       if (walkingNow) {
         const r = roamRef.current;
         const held = keysHeldRef.current;
@@ -4056,134 +4130,74 @@ export function MahjongTable3D({
     triggerLocalChaos(weapon, seatBySideRef.current[chaosTargetSide], null);
   };
 
-  return (
-    <div className="mj-3d-shell">
-      <div className="mj-3d-stage" data-testid="mahjong-table-3d">
-        <div ref={mountRef} className="mj-3d-canvas-mount" aria-label="3D Traditional Mahjong Table" />
+  const bindDpadKey = (code: string) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      keysHeldRef.current.add(code);
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+      keysHeldRef.current.delete(code);
+    },
+    onPointerCancel: () => {
+      keysHeldRef.current.delete(code);
+    },
+    onLostPointerCapture: () => {
+      keysHeldRef.current.delete(code);
+    },
+  });
 
-        {/* Physical 3D Prop & Parlor Toy Hover / Drag-to-Throw Floating Hint */}
-        {chaosMode && (grabbingProp || hoveredWorldTip) && (
-          <div className={`mj-grab-hint-pill ${grabbingProp ? 'is-grabbing' : ''}`} role="status">
-            {grabbingProp ? (
-              <span>
-                ✋ Dragging <strong>{grabbingProp.emoji} {grabbingProp.label}</strong> —{' '}
-                {grabAimSide
-                  ? `release to fling at ${room.seats[seatBySideRef.current[grabAimSide]].name}!`
-                  : 'aim at a player & release to throw!'}
-              </span>
-            ) : hoveredWorldTip?.isProp ? (
-              <span>
-                ✋ Grab <strong>{hoveredWorldTip.emoji} {hoveredWorldTip.label}</strong> & drag to throw!
-              </span>
-            ) : hoveredWorldTip ? (
-              <span>
-                {hoveredWorldTip.emoji} {hoveredWorldTip.label}
-              </span>
-            ) : null}
-          </div>
+  const chaosDockNode = chaosMode ? (
+    <aside
+      ref={isMobileViewport ? mobileDrawerRef : undefined}
+      className={`mj-chaos-dock ${!isMobileViewport && effectiveCollapsed ? 'is-collapsed' : ''} ${isMobileViewport && mobileDockOpen ? 'is-mobile-open' : ''}`}
+      role="toolbar"
+      aria-label="VR Chaos slapstick arsenal"
+    >
+      <div className="mj-chaos-dock__head">
+        {(isMobileViewport || !effectiveCollapsed) && (
+          <span className="mj-chaos-dock__eyebrow">
+            <Zap size={11} />
+            <span>VR PARLOR</span>
+          </span>
         )}
+        {!isMobileViewport ? (
+          <button
+            type="button"
+            className="mj-chaos-dock__toggle mj-desktop-only-btn"
+            onClick={() => {
+              soundEngine.playSelect();
+              setDockCollapsed((c) => !c);
+            }}
+            title={effectiveCollapsed ? 'Expand VR Fun dock' : 'Collapse VR Fun dock to icon rail'}
+            aria-label={effectiveCollapsed ? 'Expand VR Fun dock' : 'Collapse VR Fun dock'}
+          >
+            {effectiveCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="mj-chaos-dock__toggle mj-mobile-only-btn"
+            onClick={() => setMobileDockOpen(false)}
+            aria-label="Close VR Fun drawer"
+          >
+            <X size={14} />
+          </button>
+        )}
+      </div>
 
-        {/* Shared Interactive Back-Wall Whiteboard Drawing Overlay (Portaled to body for rock-solid stacking!) */}
-        <WhiteboardOverlay
-          open={whiteboardOpen}
-          strokes={wbStrokes}
-          localGuestId={room.viewerGuestId}
-          localName={room.viewerName}
-          onStroke={(stroke) => {
-            liveWbStrokeRef.current = null;
-            onSendWhiteboardStroke?.(stroke);
-          }}
-          onLiveStrokePreview={(live) => {
-            liveWbStrokeRef.current = live;
-            parlorWorldRef.current?.redrawWhiteboard(wbStrokesRef.current, live);
-          }}
-          onClear={() => {
-            liveWbStrokeRef.current = null;
-            onSendWhiteboardClear?.();
-          }}
-          onClose={() => setWhiteboardOpen(false)}
-        />
-
-        {/* Top Opponent Seat Pill (Single-row above Kowloon Neon Sign!) */}
-        {renderFloatingBadge(topSeat, 'top')}
-
-        {/* Unified Collision-Proof LEFT HUD Column: Left Opponent Badge + Sleek 3-Tab VR Parlor 4.0 Dock! */}
-        <div ref={leftColumnRef} className={`mj-left-hud-column ${effectiveCollapsed ? 'is-dock-collapsed' : ''}`}>
-          {renderFloatingBadge(leftSeat, 'left')}
-
-          {chaosMode && (
-            <>
-              {/* Mobile Left-Edge Quick Trigger Rail (<= 820px): Fire Weapon / Instant Scold / Open Arsenal */}
-              <div className="mj-mobile-chaos-fab" role="group" aria-label="Quick VR Chaos actions">
-                <button
-                  type="button"
-                  className="mj-mobile-fab-btn is-primary"
-                  onClick={() => fireArmedWeapon(armedWeapon)}
-                  title={`Fire ${WEAPON_LABEL[armedWeapon]}`}
-                  aria-label={`Fire ${WEAPON_LABEL[armedWeapon]}`}
-                >
-                  <span>{WEAPON_EMOJI[armedWeapon]}</span>
-                </button>
-                <button
-                  type="button"
-                  className="mj-mobile-fab-btn is-rant"
-                  onClick={() => handleFireScold()}
-                  title="Scold with bleeped parlor rant!"
-                  aria-label="Scold with bleeped parlor rant"
-                >
-                  <span>🤬</span>
-                </button>
-                <button
-                  type="button"
-                  className={`mj-mobile-fab-btn ${mobileDockOpen ? 'is-open' : ''}`}
-                  onClick={() => {
-                    soundEngine.playSelect();
-                    setMobileDockOpen((o) => !o);
-                  }}
-                  title="Open VR Parlor Arsenal, Rants & 360° Walk"
-                  aria-label="Open VR Chaos Arsenal"
-                  aria-expanded={mobileDockOpen}
-                >
-                  <Zap size={15} />
-                </button>
-              </div>
-
-              {/* Left-Side Floating VR Chaos Dock (Desktop Collapsible Rail + Mobile Slide-Over Drawer) */}
-              <aside
-                className={`mj-chaos-dock ${effectiveCollapsed ? 'is-collapsed' : ''} ${mobileDockOpen ? 'is-mobile-open' : ''}`}
-                role="toolbar"
-                aria-label="VR Chaos slapstick arsenal"
-              >
-                <div className="mj-chaos-dock__head">
-                  {!effectiveCollapsed && (
-                    <span className="mj-chaos-dock__eyebrow">
-                      <Zap size={11} />
-                      <span>VR PARLOR</span>
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    className="mj-chaos-dock__toggle mj-desktop-only-btn"
-                    onClick={() => {
-                      soundEngine.playSelect();
-                      setDockCollapsed((c) => !c);
-                    }}
-                    title={effectiveCollapsed ? 'Expand VR Fun dock' : 'Collapse VR Fun dock to icon rail'}
-                    aria-label={effectiveCollapsed ? 'Expand VR Fun dock' : 'Collapse VR Fun dock'}
-                  >
-                    {effectiveCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
-                  </button>
-                  <button
-                    type="button"
-                    className="mj-chaos-dock__toggle mj-mobile-only-btn"
-                    onClick={() => setMobileDockOpen(false)}
-                    aria-label="Close VR Fun drawer"
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-
-                {effectiveCollapsed ? (
+      {!isMobileViewport && effectiveCollapsed ? (
                   <div className="mj-chaos-rail">
                     <button
                       type="button"
@@ -4334,7 +4348,7 @@ export function MahjongTable3D({
                           </button>
                           <button
                             type="button"
-                            className="mj-chaos-btn is-tool"
+                            className="mj-chaos-btn is-slam"
                             onClick={() => triggerLocalChaos('table_slam', null, null)}
                             title="Slam both hands on the Mahjong table!"
                           >
@@ -4599,9 +4613,117 @@ export function MahjongTable3D({
                   </div>
                 )}
               </aside>
-            </>
-          )}
+  ) : null;
+
+  return (
+    <div ref={shellRef} className="mj-3d-shell">
+      <div className="mj-3d-stage" data-testid="mahjong-table-3d">
+        <div ref={mountRef} className="mj-3d-canvas-mount" aria-label="3D Traditional Mahjong Table" />
+
+        {/* Physical 3D Prop & Parlor Toy Hover / Drag-to-Throw Floating Hint */}
+        {chaosMode && (grabbingProp || hoveredWorldTip) && (
+          <div className={`mj-grab-hint-pill ${grabbingProp ? 'is-grabbing' : ''}`} role="status">
+            {grabbingProp ? (
+              <span>
+                ✋ Dragging <strong>{grabbingProp.emoji} {grabbingProp.label}</strong> —{' '}
+                {grabAimSide
+                  ? `release to fling at ${room.seats[seatBySideRef.current[grabAimSide]].name}!`
+                  : 'aim at a player & release to throw!'}
+              </span>
+            ) : hoveredWorldTip?.isProp ? (
+              <span>
+                ✋ Grab <strong>{hoveredWorldTip.emoji} {hoveredWorldTip.label}</strong> & drag to throw!
+              </span>
+            ) : hoveredWorldTip ? (
+              <span>
+                {hoveredWorldTip.emoji} {hoveredWorldTip.label}
+              </span>
+            ) : null}
+          </div>
+        )}
+
+        {/* Shared Interactive Back-Wall Whiteboard Drawing Overlay (Portaled to body for rock-solid stacking!) */}
+        <WhiteboardOverlay
+          open={whiteboardOpen}
+          strokes={wbStrokes}
+          localGuestId={room.viewerGuestId}
+          localName={room.viewerName}
+          onStroke={(stroke) => {
+            liveWbStrokeRef.current = null;
+            onSendWhiteboardStroke?.(stroke);
+          }}
+          onLiveStrokePreview={(live) => {
+            liveWbStrokeRef.current = live;
+            parlorWorldRef.current?.redrawWhiteboard(wbStrokesRef.current, live);
+          }}
+          onClear={() => {
+            liveWbStrokeRef.current = null;
+            onSendWhiteboardClear?.();
+          }}
+          onClose={() => setWhiteboardOpen(false)}
+        />
+
+        {/* Top Opponent Seat Pill (Single-row above Kowloon Neon Sign!) */}
+        {renderFloatingBadge(topSeat, 'top')}
+
+        {/* Unified Collision-Proof LEFT HUD Column: Left Opponent Badge + Desktop Collapsible VR Dock */}
+        <div ref={leftColumnRef} className={`mj-left-hud-column ${effectiveCollapsed ? 'is-dock-collapsed' : ''}`}>
+          {renderFloatingBadge(leftSeat, 'left')}
+          {chaosMode && !isMobileViewport && chaosDockNode}
         </div>
+
+        {/* Mobile/Landscape Left-Edge Quick Trigger Rail — direct child of stage (NEVER trapped in z-24 left column!) */}
+        {chaosMode && isMobileViewport && (
+          <div ref={mobileFabRef} className="mj-mobile-chaos-fab" role="group" aria-label="Quick VR Chaos actions">
+            <button
+              type="button"
+              className="mj-mobile-fab-btn is-primary"
+              onClick={() => fireArmedWeapon(armedWeapon)}
+              title={`Fire ${WEAPON_LABEL[armedWeapon]}`}
+              aria-label={`Fire ${WEAPON_LABEL[armedWeapon]}`}
+            >
+              <span>{WEAPON_EMOJI[armedWeapon]}</span>
+            </button>
+            <button
+              type="button"
+              className="mj-mobile-fab-btn is-rant"
+              onClick={() => handleFireScold()}
+              title="Scold with bleeped parlor rant!"
+              aria-label="Scold with bleeped parlor rant"
+            >
+              <span>🤬</span>
+            </button>
+            <button
+              type="button"
+              className={`mj-mobile-fab-btn ${mobileDockOpen ? 'is-open' : ''}`}
+              onClick={() => {
+                soundEngine.playSelect();
+                setMobileDockOpen((o) => !o);
+              }}
+              title="Open VR Parlor Arsenal, Rants & 360° Walk"
+              aria-label="Open VR Chaos Arsenal"
+              aria-expanded={mobileDockOpen}
+            >
+              <Zap size={15} />
+            </button>
+          </div>
+        )}
+
+        {/* Mobile/Landscape Slide-Over VR Chaos Drawer (Portaled to body with dismiss backdrop — NEVER buried behind Turn Bar!) */}
+        {chaosMode &&
+          isMobileViewport &&
+          mobileDockOpen &&
+          createPortal(
+            <div
+              className="mj-chaos-mobile-backdrop"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setMobileDockOpen(false);
+              }}
+            >
+              {chaosDockNode}
+            </div>,
+            document.body,
+          )}
 
         {/* Unified Collision-Proof RIGHT HUD Column: Right Opponent Badge + Last Discard + Loan Shark Toast */}
         <div className="mj-right-hud-column">
@@ -4813,10 +4935,7 @@ export function MahjongTable3D({
                 <button
                   type="button"
                   className="mj-dpad-btn is-up"
-                  onPointerDown={() => keysHeldRef.current.add('KeyW')}
-                  onPointerUp={() => keysHeldRef.current.delete('KeyW')}
-                  onPointerCancel={() => keysHeldRef.current.delete('KeyW')}
-                  onPointerLeave={() => keysHeldRef.current.delete('KeyW')}
+                  {...bindDpadKey('KeyW')}
                   aria-label="Walk forward"
                 >
                   ↑
@@ -4825,10 +4944,7 @@ export function MahjongTable3D({
                   <button
                     type="button"
                     className="mj-dpad-btn"
-                    onPointerDown={() => keysHeldRef.current.add('KeyA')}
-                    onPointerUp={() => keysHeldRef.current.delete('KeyA')}
-                    onPointerCancel={() => keysHeldRef.current.delete('KeyA')}
-                    onPointerLeave={() => keysHeldRef.current.delete('KeyA')}
+                    {...bindDpadKey('KeyA')}
                     aria-label="Strafe left"
                   >
                     ←
@@ -4836,10 +4952,7 @@ export function MahjongTable3D({
                   <button
                     type="button"
                     className="mj-dpad-btn is-jump"
-                    onPointerDown={() => keysHeldRef.current.add('Space')}
-                    onPointerUp={() => keysHeldRef.current.delete('Space')}
-                    onPointerCancel={() => keysHeldRef.current.delete('Space')}
-                    onPointerLeave={() => keysHeldRef.current.delete('Space')}
+                    {...bindDpadKey('Space')}
                     aria-label="Jump"
                   >
                     ⬆
@@ -4847,10 +4960,7 @@ export function MahjongTable3D({
                   <button
                     type="button"
                     className="mj-dpad-btn"
-                    onPointerDown={() => keysHeldRef.current.add('KeyD')}
-                    onPointerUp={() => keysHeldRef.current.delete('KeyD')}
-                    onPointerCancel={() => keysHeldRef.current.delete('KeyD')}
-                    onPointerLeave={() => keysHeldRef.current.delete('KeyD')}
+                    {...bindDpadKey('KeyD')}
                     aria-label="Strafe right"
                   >
                     →
@@ -4859,10 +4969,7 @@ export function MahjongTable3D({
                 <button
                   type="button"
                   className="mj-dpad-btn is-down"
-                  onPointerDown={() => keysHeldRef.current.add('KeyS')}
-                  onPointerUp={() => keysHeldRef.current.delete('KeyS')}
-                  onPointerCancel={() => keysHeldRef.current.delete('KeyS')}
-                  onPointerLeave={() => keysHeldRef.current.delete('KeyS')}
+                  {...bindDpadKey('KeyS')}
                   aria-label="Walk backward"
                 >
                   ↓
@@ -5165,7 +5272,11 @@ export function MahjongTable3D({
       </div>
 
       {/* Ultra-Slim Floating Bottom HUD Stack Over Full-Bleed 3D Parlor Room (Zero Table Obstruction!) */}
-      {bottomHud && <div className="mj-fullroom-bottom-stack">{bottomHud}</div>}
+      {bottomHud && (
+        <div ref={bottomStackRef} className="mj-fullroom-bottom-stack">
+          {bottomHud}
+        </div>
+      )}
     </div>
   );
 }

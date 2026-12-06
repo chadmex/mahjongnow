@@ -614,9 +614,9 @@ export function createParlorWorld(): ParlorWorld {
     lanterns.push(lGroup);
   }
 
-  // 5. Spinning Parlor Ceiling Fan (positioned cleanly in-frame & clickable to crank up!)
+  // 5. Spinning Parlor Ceiling Fan (positioned cleanly above Kowloon Neon Sign on both Desktop & Portrait Mobile!)
   const fanPivot = new THREE.Group();
-  fanPivot.position.set(0, 8.65, -8.2);
+  fanPivot.position.set(0, 9.65, -7.8);
   const fanHub = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.55, 0.45, 14), brassMat);
   fanPivot.add(fanHub);
   const bladeMat = new THREE.MeshStandardMaterial({ color: 0x5c361d, roughness: 0.55 });

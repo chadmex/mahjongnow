@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   BookOpen,
@@ -110,10 +110,31 @@ export function LearnModal({ open, onClose, activeRuleset = 'hk-136-v1' }: Learn
   const activeMeta = getRulesetMeta(activeRuleset);
   const cheatSheet = SCORING_CHEAT_SHEETS[activeRuleset];
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
-    <div className="mj-modal-backdrop" role="dialog" aria-modal="true" aria-label="How to Play MahjongNOW">
+    <div
+      className="mj-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="How to Play MahjongNOW"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="mj-modal mj-learn-modal">
         <div className="mj-modal-header">
           <div className="mj-modal-title">

@@ -247,9 +247,9 @@ export function GameTable({
   const [celebratingHandNum, setCelebratingHandNum] = useState<number | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [externalFlipNonce, setExternalFlipNonce] = useState(0);
-  // Open live table Chat sidebar by default on desktop (>= 1024px)
+  // Open live table Chat sidebar by default on desktop (>= 1024px wide AND > 500px tall — never landscape phones!)
   const [drawerOpen, setDrawerOpen] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 && window.innerHeight > 500 : true,
   );
   const [drawerTab, setDrawerTab] = useState<'chat' | 'scores' | 'log'>('chat');
   const typingPresenceTimerRef = useRef<number | null>(null);
@@ -1195,7 +1195,8 @@ export function GameTable({
             }
           >
             <Hand size={14} />
-            <span>{themeId === 'vr-chaos' ? 'VR ON' : 'VR Fun'}</span>
+            <span className="mj-vr-toggle-pill__full">{themeId === 'vr-chaos' ? 'VR ON' : 'VR Fun'}</span>
+            <span className="mj-vr-toggle-pill__short" aria-hidden="true">VR</span>
           </button>
 
           {mediaControls}
@@ -2011,6 +2012,15 @@ export function GameTable({
             </main>
           );
         })()}
+
+        {/* Mobile/Landscape tap-outside scrim for Side Chat Drawer */}
+        {drawerOpen && (
+          <div
+            className="mj-drawer-backdrop"
+            aria-hidden="true"
+            onClick={() => setDrawerOpen(false)}
+          />
+        )}
 
         {/* Collapsible Table Chat, Quick Banter Reactions & Hand Log Drawer */}
         <aside className={`mj-history-drawer ${drawerOpen ? 'is-open' : ''}`} aria-label="Table Chat and Hand Log">

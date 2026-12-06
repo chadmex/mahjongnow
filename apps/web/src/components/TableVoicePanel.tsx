@@ -123,7 +123,7 @@ export function TableVoicePanel({
                 title="Your browser paused voice audio — tap to hear friends!"
               >
                 <Volume2 size={14} />
-                <span>Tap Audio</span>
+                <span className="mj-media-pill__label">Tap Audio</span>
               </button>
             ) : (
               <button

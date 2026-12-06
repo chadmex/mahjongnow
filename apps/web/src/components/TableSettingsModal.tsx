@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, Volume2, VolumeX, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { useTheme } from '../theme/ThemeContext';
 import {
@@ -18,6 +18,19 @@ interface TableSettingsModalProps {
 
 export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
   const { themeId, setThemeId, prefs, updatePrefs, resetPrefs } = useTheme();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, onClose]);
 
   if (!open) return null;
 

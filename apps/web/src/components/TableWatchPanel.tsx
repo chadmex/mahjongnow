@@ -68,7 +68,9 @@ export function TableWatchPanel({
   const [menuOpen, setMenuOpen] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const [pipSize, setPipSize] = useState<PipSize>(() =>
-    typeof window !== 'undefined' && window.innerWidth <= 680 ? 'sm' : 'md',
+    typeof window !== 'undefined' && (window.innerWidth <= 680 || window.innerHeight <= 500)
+      ? 'sm'
+      : 'md',
   );
   const [urlInput, setUrlInput] = useState('');
   const [muted, setMuted] = useState(false);
