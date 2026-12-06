@@ -7,6 +7,8 @@ import {
   Volume2,
   VolumeX,
   RefreshCw,
+  Video,
+  VideoOff,
   X,
 } from 'lucide-react';
 import { SEAT_WINDS, WIND_LABELS } from '@mahjongnow/engine';
@@ -18,6 +20,8 @@ export interface TableVoicePanelProps {
   voiceParticipants: VoiceParticipant[];
   inVoice: boolean;
   isMuted: boolean;
+  isCameraOn?: boolean;
+  cameraBusy?: boolean;
   joining: boolean;
   voiceError: string | null;
   audioBlocked: boolean;
@@ -33,6 +37,7 @@ export interface TableVoicePanelProps {
   onJoinVoice: () => void;
   onLeaveVoice: () => void;
   onToggleMute: () => void;
+  onToggleCamera?: () => void;
   onTogglePeerLocalMute: (guestId: string) => void;
   onToggleForceRelay?: () => void;
   onUnlockAudio: () => void;
@@ -47,6 +52,8 @@ export function TableVoicePanel({
   voiceParticipants,
   inVoice,
   isMuted,
+  isCameraOn = false,
+  cameraBusy = false,
   joining,
   voiceError,
   audioBlocked,
@@ -62,6 +69,7 @@ export function TableVoicePanel({
   onJoinVoice,
   onLeaveVoice,
   onToggleMute,
+  onToggleCamera,
   onTogglePeerLocalMute,
   onToggleForceRelay,
   onUnlockAudio,
@@ -148,6 +156,20 @@ export function TableVoicePanel({
               <Headphones size={14} />
             </button>
           </>
+        )}
+        {onToggleCamera && (
+          <button
+            type="button"
+            className={`mj-media-pill mj-cam-pill ${isCameraOn ? 'is-live' : ''}`}
+            disabled={cameraBusy || joining}
+            onClick={onToggleCamera}
+            aria-pressed={isCameraOn}
+            aria-label={isCameraOn ? 'Turn off avatar webcam' : 'Turn on live video call on top of avatar'}
+            title={isCameraOn ? 'Camera ON — tap to turn off' : 'Video Call — float your live webcam on top of your avatar!'}
+          >
+            {isCameraOn ? <Video size={14} /> : <VideoOff size={14} />}
+            <span className="mj-media-pill__label">{cameraBusy ? 'Cam…' : isCameraOn ? 'Cam ON' : 'Cam'}</span>
+          </button>
         )}
       </div>
 
@@ -335,18 +357,42 @@ export function TableVoicePanel({
 
           <div className="mj-voice-footer">
             {!inVoice ? (
-              <button
-                type="button"
-                className="mj-btn mj-btn--primary mj-btn--sm"
-                style={{ width: '100%' }}
-                disabled={joining}
-                onClick={onJoinVoice}
-              >
-                <Mic size={14} />
-                <span>{joining ? 'Connecting Mic…' : 'Join Table Voice'}</span>
-              </button>
+              <div className="mj-voice-footer-row">
+                <button
+                  type="button"
+                  className="mj-btn mj-btn--primary mj-btn--sm"
+                  style={{ flex: 1 }}
+                  disabled={joining}
+                  onClick={onJoinVoice}
+                >
+                  <Mic size={14} />
+                  <span>{joining ? 'Connecting…' : 'Join Voice'}</span>
+                </button>
+                {onToggleCamera && (
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn--secondary mj-btn--sm"
+                    disabled={joining || cameraBusy}
+                    onClick={onToggleCamera}
+                  >
+                    <Video size={14} />
+                    <span>Video Call</span>
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="mj-voice-footer-row">
+                {onToggleCamera && (
+                  <button
+                    type="button"
+                    className={`mj-btn ${isCameraOn ? 'mj-btn--primary' : 'mj-btn--secondary'} mj-btn--sm`}
+                    disabled={cameraBusy}
+                    onClick={onToggleCamera}
+                  >
+                    {isCameraOn ? <Video size={14} /> : <VideoOff size={14} />}
+                    <span>{isCameraOn ? 'Cam ON' : 'Cam'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="mj-btn mj-btn--secondary mj-btn--sm"

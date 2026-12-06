@@ -10377,5 +10377,387 @@ input:focus-visible {
   }
 }
 
+/* ==========================================================================
+   Readability Upgrade, Table Zoom Controls & Live Avatar Video Bubbles
+   ========================================================================== */
+
+/* 1. Bigger, clearer default typography across HUD, badges, chat, modals & dock */
+:root {
+  --mj-text-scale: 1;
+  --mj-table-zoom: 1;
+}
+
+body {
+  font-size: calc(15px * var(--mj-text-scale));
+}
+
+.mj-topbar {
+  font-size: calc(13.5px * var(--mj-text-scale));
+}
+
+.mj-hud-capsule,
+.mj-hud-pill,
+.mj-media-pill,
+.mj-vr-toggle-pill {
+  font-size: calc(13px * var(--mj-text-scale));
+}
+
+.mj-3d-badge__name,
+.mj-seat-plate__name {
+  font-size: calc(14px * var(--mj-text-scale));
+}
+
+.mj-3d-badge__meta,
+.mj-seat-plate__meta {
+  font-size: calc(12.5px * var(--mj-text-scale));
+}
+
+.mj-seat-activity-pill {
+  font-size: calc(11.5px * var(--mj-text-scale));
+}
+
+.mj-turn-bar__status,
+.mj-claim-bar__title {
+  font-size: calc(14px * var(--mj-text-scale));
+}
+
+.mj-viewer-inline-chip__name,
+.mj-viewer-inline-chip__pts {
+  font-size: calc(13px * var(--mj-text-scale));
+}
+
+.mj-btn {
+  font-size: calc(14px * var(--mj-text-scale));
+}
+
+.mj-btn--sm {
+  font-size: calc(13px * var(--mj-text-scale));
+}
+
+.mj-chat-msg {
+  font-size: calc(13.5px * var(--mj-text-scale));
+}
+
+.mj-chat-author {
+  font-size: calc(12px * var(--mj-text-scale));
+}
+
+.mj-history-item {
+  font-size: calc(13.5px * var(--mj-text-scale));
+}
+
+.mj-chaos-tab,
+.mj-chaos-target-btn,
+.mj-chaos-btn,
+.mj-rant-chip {
+  font-size: calc(12.5px * var(--mj-text-scale));
+}
+
+.mj-modal p,
+.mj-modal li,
+.mj-fan-desc,
+.mj-setting-label span,
+.mj-cheat-row span,
+.mj-popover-hint {
+  font-size: calc(13.5px * var(--mj-text-scale));
+  line-height: 1.5;
+}
+
+.mj-fan-name,
+.mj-setting-label strong,
+.mj-cheat-row strong {
+  font-size: calc(14.5px * var(--mj-text-scale));
+}
+
+/* Text Scale presets (Large / XL) smoothly scale up tile rack slightly too! */
+html[data-text-scale='large'] .mj-tile--rack {
+  --tile-w: clamp(42px, 5.2vw, 60px);
+  --tile-h: clamp(58px, 7.2vw, 82px);
+}
+
+html[data-text-scale='xlarge'] .mj-tile--rack {
+  --tile-w: clamp(46px, 5.6vw, 66px);
+  --tile-h: clamp(64px, 7.8vw, 90px);
+}
+
+/* 2. Live Table Zoom Control Pill (Topbar + Settings + Mobile Menu + 2D Board Zoom) */
+.mj-zoom-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface-elevated);
+  flex-shrink: 0;
+}
+
+.mj-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 130ms var(--ease-bounce);
+}
+
+.mj-zoom-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.mj-zoom-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.mj-zoom-readout {
+  min-width: 44px;
+  padding: 2px 5px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mj-zoom-readout.is-zoomed {
+  color: var(--accent-gold);
+  background: rgba(217, 169, 89, 0.16);
+}
+
+.mj-zoom-settings-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mj-zoom-slider {
+  flex: 1;
+  min-width: 110px;
+  accent-color: var(--accent-gold);
+  cursor: pointer;
+}
+
+.mj-mobile-zoom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.mj-mobile-zoom-row > button {
+  flex: 1;
+}
+
+.mj-mobile-text-scale {
+  margin-bottom: 8px;
+}
+
+/* Smooth 2D Club / Zen Board Zoom */
+.mj-view--perspective-3d .mj-table-frame,
+.mj-view--top-down .mj-table-frame {
+  transform-origin: center center;
+  zoom: var(--mj-table-zoom, 1);
+}
+
+/* 3. Live Video Call Webcam Bubbles Floating On Top of Avatars & Seat Badges */
+.mj-cam-pill.is-live {
+  border-color: #22c55e;
+  background: rgba(22, 163, 74, 0.24);
+  color: #bbf7d0;
+}
+
+.mj-3d-badge,
+.mj-seat-plate {
+  overflow: visible;
+}
+
+.mj-avatar-video-bubble {
+  position: relative;
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 2.5px solid rgba(217, 169, 89, 0.85);
+  background: #0c0d10;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.62);
+  flex-shrink: 0;
+  cursor: pointer;
+  z-index: 12;
+  transition:
+    width 200ms var(--ease-bounce),
+    height 200ms var(--ease-bounce),
+    border-radius 200ms ease,
+    border-color 150ms ease,
+    box-shadow 180ms ease;
+}
+
+.mj-avatar-video-bubble.is-speaking {
+  border-color: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.45), 0 12px 26px rgba(0, 0, 0, 0.65);
+}
+
+.mj-avatar-video-bubble.is-expanded {
+  width: 148px;
+  height: 118px;
+  border-radius: 14px;
+  z-index: 45;
+}
+
+/* Float opponent webcam right on top of their 3D avatar & badge! */
+.mj-3d-badge--top .mj-avatar-video-bubble {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translate(-50%, 6px);
+}
+
+.mj-3d-badge--left .mj-avatar-video-bubble,
+.mj-3d-badge--right .mj-avatar-video-bubble {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.mj-self-video-anchor {
+  position: absolute;
+  right: 16px;
+  bottom: calc(var(--mj-bottom-hud-h, 132px) + 12px);
+  z-index: 34;
+  pointer-events: auto;
+}
+
+.mj-self-video-anchor .mj-avatar-video-bubble {
+  width: 82px;
+  height: 82px;
+  border-color: rgba(56, 189, 248, 0.85);
+}
+
+.mj-self-video-anchor .mj-avatar-video-bubble.is-expanded {
+  width: 160px;
+  height: 126px;
+}
+
+.mj-avatar-video-bubble__video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mj-avatar-video-bubble__video.is-mirrored {
+  transform: scaleX(-1);
+}
+
+.mj-avatar-video-bubble__live {
+  position: absolute;
+  top: 6px;
+  left: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+.mj-avatar-video-bubble__zoom {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(12, 14, 16, 0.72);
+  color: #f8f5ee;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 150ms ease;
+  pointer-events: none;
+}
+
+.mj-avatar-video-bubble:hover .mj-avatar-video-bubble__zoom,
+.mj-avatar-video-bubble.is-expanded .mj-avatar-video-bubble__zoom {
+  opacity: 1;
+}
+
+.mj-avatar-video-bubble__label {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(10, 12, 15, 0.78);
+  color: #f8f5ee;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+  max-width: calc(100% - 10px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  .mj-avatar-video-bubble {
+    width: 54px;
+    height: 54px;
+    border-width: 2px;
+  }
+
+  .mj-avatar-video-bubble.is-expanded {
+    width: 118px;
+    height: 94px;
+  }
+
+  .mj-self-video-anchor {
+    right: 10px;
+    bottom: calc(var(--mj-bottom-hud-h, 140px) + 8px);
+  }
+
+  .mj-self-video-anchor .mj-avatar-video-bubble {
+    width: 58px;
+    height: 58px;
+  }
+
+  .mj-self-video-anchor .mj-avatar-video-bubble.is-expanded {
+    width: 124px;
+    height: 98px;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .mj-avatar-video-bubble {
+    width: 44px;
+    height: 44px;
+  }
+
+  .mj-self-video-anchor {
+    right: 8px;
+    bottom: calc(var(--mj-bottom-hud-h, 96px) + 6px);
+  }
+
+  .mj-self-video-anchor .mj-avatar-video-bubble {
+    width: 48px;
+    height: 48px;
+  }
+}
+
 
 

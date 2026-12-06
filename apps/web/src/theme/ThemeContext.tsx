@@ -4,9 +4,11 @@ import {
   DEFAULT_THEME_ID,
   DEPTH_LEVEL_VARS,
   FELT_PRESETS,
+  TEXT_SCALE_VARS,
   THEME_CONFIGS,
   THEME_LIST,
   TILE_BACK_PRESETS,
+  clampTableZoom,
 } from './themes';
 import type { TablePreferences, ThemeConfig, ThemeId } from './themes';
 import { soundEngine } from '../lib/sound';
@@ -65,6 +67,14 @@ function readInitialPrefs(): TablePreferences {
         typeof parsed.soundEnabled === 'boolean'
           ? parsed.soundEnabled
           : DEFAULT_TABLE_PREFERENCES.soundEnabled,
+      textScale:
+        parsed.textScale && parsed.textScale in TEXT_SCALE_VARS
+          ? parsed.textScale
+          : DEFAULT_TABLE_PREFERENCES.textScale,
+      tableZoom:
+        typeof parsed.tableZoom === 'number'
+          ? clampTableZoom(parsed.tableZoom)
+          : DEFAULT_TABLE_PREFERENCES.tableZoom,
     };
   } catch {
     return DEFAULT_TABLE_PREFERENCES;
@@ -79,6 +89,11 @@ function applyThemeAndPrefsToDom(config: ThemeConfig, prefs: TablePreferences): 
   root.dataset.tileBack = prefs.tileBack;
   root.dataset.feltColor = prefs.feltColor;
   root.dataset.depth = prefs.depthLevel;
+  root.dataset.textScale = prefs.textScale;
+
+  const textScaleVar = TEXT_SCALE_VARS[prefs.textScale] ?? TEXT_SCALE_VARS.normal;
+  root.style.setProperty('--mj-text-scale', String(textScaleVar.scale));
+  root.style.setProperty('--mj-table-zoom', String(clampTableZoom(prefs.tableZoom)));
 
   for (const [key, value] of Object.entries(config.tokens)) {
     root.style.setProperty(key, value);

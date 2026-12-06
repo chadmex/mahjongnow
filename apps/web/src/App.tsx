@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, ArrowLeft } from 'lucide-react';
 import { isValidRulesetId } from '@mahjongnow/engine';
 import type { BotSpeedMode, RulesetId, SeatIndex, SeatPresence, VrAvatarStyle } from '@mahjongnow/engine';
@@ -462,6 +462,14 @@ function MahjongNowApp() {
     }
   }, [roomCode, setRoomState]);
 
+  const videoStreamsByGuestId = useMemo(() => {
+    const map: Record<string, MediaStream> = { ...voice.remoteVideoStreams };
+    if (voice.localVideoStream && roomState?.viewerGuestId) {
+      map[roomState.viewerGuestId] = voice.localVideoStream;
+    }
+    return map;
+  }, [voice.remoteVideoStreams, voice.localVideoStream, roomState?.viewerGuestId]);
+
   const roomMediaControls = roomState ? (
     <>
       <TableWatchPanel
@@ -485,6 +493,8 @@ function MahjongNowApp() {
         voiceParticipants={roomState.voiceParticipants}
         inVoice={voice.inVoice}
         isMuted={voice.isMuted}
+        isCameraOn={voice.isCameraOn}
+        cameraBusy={voice.cameraBusy}
         joining={voice.joining}
         voiceError={voice.voiceError}
         audioBlocked={voice.audioBlocked}
@@ -500,6 +510,7 @@ function MahjongNowApp() {
         onJoinVoice={() => void voice.joinVoice()}
         onLeaveVoice={voice.leaveVoice}
         onToggleMute={voice.toggleMute}
+        onToggleCamera={() => void voice.toggleCamera()}
         onTogglePeerLocalMute={voice.togglePeerLocalMute}
         onToggleForceRelay={voice.toggleForceRelay}
         onUnlockAudio={voice.unlockAudio}
@@ -584,6 +595,7 @@ function MahjongNowApp() {
           onOpenSettings={() => setSettingsOpen(true)}
           mediaControls={roomMediaControls}
           speakingGuestIds={voice.speakingGuestIds}
+          videoStreamsByGuestId={videoStreamsByGuestId}
           seatReactions={seatReactions}
           seatPresences={seatPresences}
           chaosEvents={chaosEvents}

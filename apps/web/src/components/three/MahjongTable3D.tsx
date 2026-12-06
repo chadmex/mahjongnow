@@ -36,8 +36,9 @@ import type {
 } from '@mahjongnow/engine';
 import { MahjongTile } from '../MahjongTile';
 import { WhiteboardOverlay } from '../WhiteboardOverlay';
+import { AvatarVideoBubble } from '../AvatarVideoBubble';
 import { useTheme } from '../../theme/ThemeContext';
-import { DEPTH_LEVEL_VARS, FELT_PRESETS, TILE_BACK_PRESETS } from '../../theme/themes';
+import { DEPTH_LEVEL_VARS, FELT_PRESETS, TILE_BACK_PRESETS, clampTableZoom } from '../../theme/themes';
 import { soundEngine } from '../../lib/sound';
 import { startVerticalClipRecording } from '../../lib/clipRecorder';
 import type { ActiveClipRecorder } from '../../lib/clipRecorder';
@@ -82,6 +83,7 @@ interface MahjongTable3DProps {
   lockedTileId?: number | null;
   highlightedTileKind?: TileKind | null;
   speakingGuestIds?: Set<string>;
+  videoStreamsByGuestId?: Record<string, MediaStream>;
   seatReactions?: Record<string, IncomingTableReaction>;
   seatPresences?: Record<string, SeatPresence>;
   onSelectTile: (tileId: number | null) => void;
@@ -610,6 +612,7 @@ export function MahjongTable3D({
   lockedTileId = null,
   highlightedTileKind = null,
   speakingGuestIds,
+  videoStreamsByGuestId,
   seatReactions,
   seatPresences,
   onSelectTile,
@@ -637,7 +640,11 @@ export function MahjongTable3D({
   bottomHud,
   rightColumnExtra,
 }: MahjongTable3DProps) {
-  const { prefs } = useTheme();
+  const { prefs, updatePrefs } = useTheme();
+  const tableZoomRef = useRef<number>(prefs.tableZoom);
+  tableZoomRef.current = clampTableZoom(prefs.tableZoom);
+  const updatePrefsRef = useRef(updatePrefs);
+  updatePrefsRef.current = updatePrefs;
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState(false);
   const [discardInspectorOpen, setDiscardInspectorOpen] = useState(false);
@@ -2134,10 +2141,58 @@ export function MahjongTable3D({
       }
     };
 
+    const handleCanvasWheel = (e: WheelEvent) => {
+      if (isFreeWalkingRef.current) return;
+      if (document.querySelector('[role="dialog"]:not([aria-hidden="true"]):not(.is-hidden-keep-audio)')) {
+        return;
+      }
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 0.08 : -0.08;
+      const next = clampTableZoom(tableZoomRef.current + step);
+      if (next !== tableZoomRef.current) {
+        tableZoomRef.current = next;
+        updatePrefsRef.current({ tableZoom: next });
+      }
+    };
+
+    let pinchStartDist: number | null = null;
+    let pinchStartZoom = 1;
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0]!.clientX - e.touches[1]!.clientX;
+        const dy = e.touches[0]!.clientY - e.touches[1]!.clientY;
+        pinchStartDist = Math.hypot(dx, dy);
+        pinchStartZoom = tableZoomRef.current;
+      } else {
+        pinchStartDist = null;
+      }
+    };
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 2 || pinchStartDist === null) return;
+      e.preventDefault();
+      const dx = e.touches[0]!.clientX - e.touches[1]!.clientX;
+      const dy = e.touches[0]!.clientY - e.touches[1]!.clientY;
+      const dist = Math.hypot(dx, dy);
+      if (pinchStartDist > 12) {
+        const next = clampTableZoom(pinchStartZoom * (dist / pinchStartDist));
+        if (Math.abs(next - tableZoomRef.current) >= 0.02) {
+          tableZoomRef.current = next;
+          updatePrefsRef.current({ tableZoom: next });
+        }
+      }
+    };
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) pinchStartDist = null;
+    };
+
     container.addEventListener('pointermove', handlePointerMove);
     container.addEventListener('pointerleave', handlePointerLeave);
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
     renderer.domElement.addEventListener('click', handleCanvasClick);
+    renderer.domElement.addEventListener('wheel', handleCanvasWheel, { passive: false });
+    renderer.domElement.addEventListener('touchstart', handleTouchStart, { passive: true });
+    renderer.domElement.addEventListener('touchmove', handleTouchMove, { passive: false });
+    renderer.domElement.addEventListener('touchend', handleTouchEnd, { passive: true });
     window.addEventListener('pointermove', handleWindowPointerMove);
     window.addEventListener('pointerup', handleWindowPointerUp);
     window.addEventListener('pointercancel', cancelActiveGrabOrLook);
@@ -2187,6 +2242,7 @@ export function MahjongTable3D({
     let smoothLookY = chaosModeRef.current ? 1.35 : -0.1;
     let smoothLookZ = chaosModeRef.current ? -1.7 : 0.45;
     let smoothViewOffsetY = 0;
+    let smoothZoom = tableZoomRef.current;
     const rimNormalColor = new THREE.Color(0xcddcf0);
     const rimFinalLapColor = new THREE.Color(0xff6b4a);
 
@@ -2288,21 +2344,28 @@ export function MahjongTable3D({
       }
 
       smoothPitch += (targetPitchRef.current - smoothPitch) * 0.1;
-      smoothLookY += ((inChaos ? (isPortrait ? 0.55 : 1.25) : -0.08) - smoothLookY) * 0.1;
-      smoothLookZ += ((inChaos ? (isPortrait ? -0.95 : -1.7) : isPortrait ? 0.15 : 0.42) - smoothLookZ) * 0.1;
+      smoothZoom += (tableZoomRef.current - smoothZoom) * 0.14;
+      const zoomLookShift = Math.max(0, smoothZoom - 1) * 0.85;
+      smoothLookY +=
+        ((inChaos ? (isPortrait ? 0.55 : 1.25) - zoomLookShift : -0.08) - smoothLookY) * 0.1;
+      smoothLookZ +=
+        ((inChaos ? (isPortrait ? -0.95 : -1.7) + zoomLookShift * 1.4 : isPortrait ? 0.15 : 0.42) -
+          smoothLookZ) *
+        0.1;
 
       const desktopBaseDist = inChaos ? 18.8 : 16.4;
       const tanHalfV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
       const safeAspect = Math.max(0.42, aspect);
       const requiredHalfW = inChaos ? 7.6 : 6.55;
       const minHorizDist = requiredHalfW / (tanHalfV * safeAspect);
-      const baseDist = isPortrait
+      const rawBaseDist = isPortrait
         ? Math.max(desktopBaseDist, minHorizDist)
         : isCompactMobile
           ? desktopBaseDist * (inChaos ? 1.04 : 0.98)
           : aspect < 1.08
             ? desktopBaseDist * (1 + (1.08 - Math.max(0.58, aspect)) * 0.72)
             : desktopBaseDist;
+      const baseDist = rawBaseDist / Math.max(0.75, smoothZoom);
       let camX = 0;
       let camY = Math.sin(smoothPitch) * baseDist;
       let camZ = Math.cos(smoothPitch) * baseDist + (inChaos ? (isPortrait ? 1.0 : 1.6) : isPortrait ? 0.15 : 0.88);
@@ -2552,6 +2615,10 @@ export function MahjongTable3D({
       container.removeEventListener('pointerleave', handlePointerLeave);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('click', handleCanvasClick);
+      renderer.domElement.removeEventListener('wheel', handleCanvasWheel);
+      renderer.domElement.removeEventListener('touchstart', handleTouchStart);
+      renderer.domElement.removeEventListener('touchmove', handleTouchMove);
+      renderer.domElement.removeEventListener('touchend', handleTouchEnd);
       window.removeEventListener('pointermove', handleWindowPointerMove);
       window.removeEventListener('pointerup', handleWindowPointerUp);
       window.removeEventListener('pointercancel', cancelActiveGrabOrLook);
@@ -4274,6 +4341,7 @@ export function MahjongTable3D({
     const reactionKey = p.guestId ?? (p.personaId ? `bot:${p.personaId}` : null);
     const reaction = reactionKey ? seatReactions?.[reactionKey] : undefined;
     const livePresence = p.guestId ? seatPresences?.[p.guestId] : undefined;
+    const videoStream = p.guestId ? videoStreamsByGuestId?.[p.guestId] : undefined;
 
     const isSlappableOpp = chaosMode && side !== 'bottom';
     const isChaosSelectedTarget = isSlappableOpp && chaosTargetSide === side;
@@ -4421,6 +4489,16 @@ export function MahjongTable3D({
             : undefined
         }
       >
+        {videoStream && (
+          <AvatarVideoBubble
+            stream={videoStream}
+            name={p.name}
+            isSelf={isMe}
+            isSpeaking={isSpeaking}
+            isMuted={Boolean(voicePeer?.muted)}
+            position={side}
+          />
+        )}
         {reaction && (
           <div key={reaction.id} className="mj-reaction-bubble" aria-live="polite">
             <span>{reaction.emoji}</span>
@@ -5185,6 +5263,31 @@ export function MahjongTable3D({
         </div>
 
         {!bottomHud && renderFloatingBadge(bottomSeat, 'bottom')}
+
+        {/* Floating Self-Cam Live Video Bubble when player enables Video Call in full-bleed 3D! */}
+        {bottomHud &&
+          room.viewerSeat !== null &&
+          (() => {
+            const me = room.seats[bottomSeat];
+            const myStream = me.guestId ? videoStreamsByGuestId?.[me.guestId] : undefined;
+            if (!myStream) return null;
+            const myVoice = me.guestId
+              ? room.voiceParticipants.find((v) => v.guestId === me.guestId)
+              : undefined;
+            const mySpeaking = Boolean(me.guestId && speakingGuestIds?.has(me.guestId));
+            return (
+              <div className="mj-self-video-anchor">
+                <AvatarVideoBubble
+                  stream={myStream}
+                  name={me.name}
+                  isSelf
+                  isSpeaking={mySpeaking}
+                  isMuted={Boolean(myVoice?.muted)}
+                  position="bottom"
+                />
+              </div>
+            );
+          })()}
 
         {/* Full Crisp 2D Discard Inspector Overlay (Portaled to body so it never clips under Topbar/Toasts!) */}
         {discardInspectorOpen &&

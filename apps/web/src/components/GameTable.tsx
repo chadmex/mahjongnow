@@ -23,6 +23,8 @@ import {
   WifiOff,
   X,
   Zap,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   ANIMAL_LABELS,
@@ -51,6 +53,13 @@ import type {
   WhiteboardStroke,
 } from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
+import {
+  MAX_TABLE_ZOOM,
+  MIN_TABLE_ZOOM,
+  TEXT_SCALE_VARS,
+  clampTableZoom,
+} from '../theme/themes';
+import type { TextScaleId } from '../theme/themes';
 import { soundEngine } from '../lib/sound';
 import type {
   ChaosEventKind,
@@ -64,6 +73,7 @@ import { ThemeSwitcher } from './ThemeSwitcher';
 import { RoundResultModal } from './RoundResultModal';
 import { MahjongTable3D } from './three/MahjongTable3D';
 import { ArcadeItemBox } from './ArcadeItemBox';
+import { AvatarVideoBubble } from './AvatarVideoBubble';
 import { computeSeatStandings, formatRankOrdinal } from '../lib/arcadeRank';
 import type { ArcadeItemDef, RankOrdinal } from '../lib/arcadeRank';
 
@@ -79,6 +89,7 @@ interface GameTableProps {
   onOpenSettings: () => void;
   mediaControls?: React.ReactNode;
   speakingGuestIds?: Set<string>;
+  videoStreamsByGuestId?: Record<string, MediaStream>;
   seatReactions?: Record<string, IncomingTableReaction>;
   seatPresences?: Record<string, SeatPresence>;
   chaosEvents?: IncomingChaosEvent[];
@@ -212,6 +223,7 @@ export function GameTable({
   onOpenSettings,
   mediaControls,
   speakingGuestIds,
+  videoStreamsByGuestId,
   seatReactions,
   seatPresences,
   chaosEvents = [],
@@ -968,6 +980,21 @@ export function GameTable({
         onOpenSettings();
         return;
       }
+      if (key === '+' || key === '=') {
+        e.preventDefault();
+        updatePrefs({ tableZoom: clampTableZoom(prefs.tableZoom + 0.1) });
+        return;
+      }
+      if (key === '-' || key === '_') {
+        e.preventDefault();
+        updatePrefs({ tableZoom: clampTableZoom(prefs.tableZoom - 0.1) });
+        return;
+      }
+      if (key === '0') {
+        e.preventDefault();
+        updatePrefs({ tableZoom: 1 });
+        return;
+      }
       if (key === 'r' && categorizedLegal.riichiOptions.length > 0) {
         e.preventDefault();
         setRiichiArmed((prev) => !prev);
@@ -1016,6 +1043,7 @@ export function GameTable({
     autoPopoverOpen,
     onToggleVoiceMute,
     prefs.soundEnabled,
+    prefs.tableZoom,
     riichiArmed,
     toggleTheme,
     updatePrefs,
@@ -1079,9 +1107,20 @@ export function GameTable({
     const reactionKey =
       participant.guestId ?? (participant.personaId ? `bot:${participant.personaId}` : null);
     const reaction = reactionKey ? seatReactions?.[reactionKey] : undefined;
+    const videoStream = participant.guestId ? videoStreamsByGuestId?.[participant.guestId] : undefined;
 
     const plateEl = (
       <div className={`mj-seat-plate ${isSpeaking ? 'is-speaking' : ''}`}>
+        {videoStream && (
+          <AvatarVideoBubble
+            stream={videoStream}
+            name={participant.name}
+            isSelf={isMe}
+            isSpeaking={isSpeaking}
+            isMuted={Boolean(voicePeer?.muted)}
+            position={position}
+          />
+        )}
         {reaction && (
           <div key={reaction.id} className="mj-reaction-bubble" aria-live="polite">
             <span>{reaction.emoji}</span>
@@ -1373,6 +1412,47 @@ export function GameTable({
           </span>
 
           <div className="mj-desktop-controls">
+            <div className="mj-zoom-control" role="group" aria-label="Table zoom controls">
+              <button
+                type="button"
+                className="mj-zoom-btn"
+                disabled={prefs.tableZoom <= MIN_TABLE_ZOOM}
+                onClick={() => {
+                  updatePrefs({ tableZoom: clampTableZoom(prefs.tableZoom - 0.1) });
+                  soundEngine.playSelect();
+                }}
+                aria-label="Zoom out table"
+                title="Zoom out (-)"
+              >
+                <ZoomOut size={14} />
+              </button>
+              <button
+                type="button"
+                className={`mj-zoom-readout ${prefs.tableZoom !== 1 ? 'is-zoomed' : ''}`}
+                onClick={() => {
+                  updatePrefs({ tableZoom: 1 });
+                  soundEngine.playSelect();
+                }}
+                aria-label={`Table zoom ${Math.round(prefs.tableZoom * 100)} percent. Click to reset.`}
+                title="Click to reset zoom to 100% (0)"
+              >
+                {Math.round(prefs.tableZoom * 100)}%
+              </button>
+              <button
+                type="button"
+                className="mj-zoom-btn"
+                disabled={prefs.tableZoom >= MAX_TABLE_ZOOM}
+                onClick={() => {
+                  updatePrefs({ tableZoom: clampTableZoom(prefs.tableZoom + 0.1) });
+                  soundEngine.playSelect();
+                }}
+                aria-label="Zoom in table"
+                title="Zoom in (+)"
+              >
+                <ZoomIn size={14} />
+              </button>
+            </div>
+
             <ThemeSwitcher compact />
 
             <button
@@ -1447,6 +1527,60 @@ export function GameTable({
               <div className="mj-mobile-menu" role="menu">
                 <div className="mj-mobile-menu__label">Table View</div>
                 <ThemeSwitcher compact />
+                <div className="mj-mobile-menu__label">Zoom &amp; Text Size</div>
+                <div className="mj-mobile-zoom-row">
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn--secondary mj-btn--sm"
+                    disabled={prefs.tableZoom <= MIN_TABLE_ZOOM}
+                    onClick={() => {
+                      updatePrefs({ tableZoom: clampTableZoom(prefs.tableZoom - 0.1) });
+                      soundEngine.playSelect();
+                    }}
+                    aria-label="Zoom out"
+                  >
+                    <ZoomOut size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn--ghost mj-btn--sm"
+                    onClick={() => {
+                      updatePrefs({ tableZoom: 1 });
+                      soundEngine.playSelect();
+                    }}
+                  >
+                    {Math.round(prefs.tableZoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn--secondary mj-btn--sm"
+                    disabled={prefs.tableZoom >= MAX_TABLE_ZOOM}
+                    onClick={() => {
+                      updatePrefs({ tableZoom: clampTableZoom(prefs.tableZoom + 0.1) });
+                      soundEngine.playSelect();
+                    }}
+                    aria-label="Zoom in"
+                  >
+                    <ZoomIn size={14} />
+                  </button>
+                </div>
+                <div className="mj-seg-control mj-mobile-text-scale" role="radiogroup" aria-label="Text Size">
+                  {(['normal', 'large', 'xlarge'] as TextScaleId[]).map((scaleId) => (
+                    <button
+                      key={scaleId}
+                      type="button"
+                      role="radio"
+                      aria-checked={prefs.textScale === scaleId}
+                      className={`mj-seg-btn ${prefs.textScale === scaleId ? 'is-active' : ''}`}
+                      onClick={() => {
+                        updatePrefs({ textScale: scaleId });
+                        soundEngine.playSelect();
+                      }}
+                    >
+                      {TEXT_SCALE_VARS[scaleId].label}
+                    </button>
+                  ))}
+                </div>
                 <div className="mj-mobile-menu__grid">
                   <button
                     type="button"
@@ -1980,6 +2114,7 @@ export function GameTable({
                     lockedTileId={lockedTileId}
                     highlightedTileKind={activeHighlightKind}
                     speakingGuestIds={speakingGuestIds}
+                    videoStreamsByGuestId={videoStreamsByGuestId}
                     seatReactions={seatReactions}
                     seatPresences={seatPresences}
                     onSelectTile={setSelectedTileId}

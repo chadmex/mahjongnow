@@ -78,8 +78,16 @@ export function useVoiceChat({
   const [rxPackets, setRxPackets] = useState(0);
   const [loopbackTesting, setLoopbackTesting] = useState(false);
   const [voiceEffect, setVoiceEffect] = useState<VoiceFilterEffect>('normal');
+  const [isCameraOn, setIsCameraOn] = useState(false);
+  const [cameraBusy, setCameraBusy] = useState(false);
+  const [localVideoStream, setLocalVideoStream] = useState<MediaStream | null>(null);
+  const [remoteVideoStreams, setRemoteVideoStreams] = useState<Record<string, MediaStream>>({});
 
   const localStreamRef = useRef<MediaStream | null>(null);
+  const localVideoTrackRef = useRef<MediaStreamTrack | null>(null);
+  const peerVideoSendersRef = useRef<Map<string, RTCRtpSender>>(new Map());
+  const isCameraOnRef = useRef(false);
+  isCameraOnRef.current = isCameraOn;
   const audioCtxRef = useRef<AudioContext | null>(null);
   const localAnalyserRef = useRef<AnalyserNode | null>(null);
   const localSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
@@ -259,6 +267,13 @@ export function useVoiceChat({
       const entry = peersRef.current.get(remoteGuestId);
       if (!entry) return;
       peersRef.current.delete(remoteGuestId);
+      peerVideoSendersRef.current.delete(remoteGuestId);
+      setRemoteVideoStreams((prev) => {
+        if (!(remoteGuestId in prev)) return prev;
+        const next = { ...prev };
+        delete next[remoteGuestId];
+        return next;
+      });
       if (!keepRelay) {
         setPeerState(remoteGuestId, null);
       }
@@ -320,10 +335,13 @@ export function useVoiceChat({
         setPeerState(remoteGuestId, 'connecting');
       }
 
-      // Attach local mic tracks
+      // Attach local mic (and active webcam video!) tracks
       if (localStreamRef.current) {
         for (const track of localStreamRef.current.getTracks()) {
-          pc.addTrack(track, localStreamRef.current);
+          const sender = pc.addTrack(track, localStreamRef.current);
+          if (track.kind === 'video') {
+            peerVideoSendersRef.current.set(remoteGuestId, sender);
+          }
         }
       }
 
@@ -337,16 +355,41 @@ export function useVoiceChat({
       };
 
       pc.ontrack = (ev) => {
+        if (ev.track.kind === 'video') {
+          const vStream = new MediaStream([ev.track]);
+          setRemoteVideoStreams((prev) => ({ ...prev, [remoteGuestId]: vStream }));
+          const clearVideo = () => {
+            setRemoteVideoStreams((prev) => {
+              const cur = prev[remoteGuestId];
+              if (!cur || !cur.getVideoTracks().some((t) => t.id === ev.track.id)) return prev;
+              const next = { ...prev };
+              delete next[remoteGuestId];
+              return next;
+            });
+          };
+          ev.track.onended = clearVideo;
+          ev.track.onmute = clearVideo;
+          ev.track.onunmute = () => {
+            if (ev.track.readyState === 'live') {
+              setRemoteVideoStreams((prev) => ({
+                ...prev,
+                [remoteGuestId]: new MediaStream([ev.track]),
+              }));
+            }
+          };
+          return;
+        }
+
         const incomingStream = ev.streams[0];
         if (incomingStream) {
-          for (const t of incomingStream.getTracks()) {
-            if (!assembledStream.getTracks().some((e) => e.id === t.id)) {
+          for (const t of incomingStream.getAudioTracks()) {
+            if (!assembledStream.getAudioTracks().some((e) => e.id === t.id)) {
               assembledStream.addTrack(t);
             }
           }
-          audioEl.srcObject = incomingStream;
+          audioEl.srcObject = assembledStream;
         } else {
-          if (!assembledStream.getTracks().some((e) => e.id === ev.track.id)) {
+          if (!assembledStream.getAudioTracks().some((e) => e.id === ev.track.id)) {
             assembledStream.addTrack(ev.track);
           }
           audioEl.srcObject = assembledStream;
@@ -400,7 +443,10 @@ export function useVoiceChat({
       if (entry.makingOffer) return;
       entry.makingOffer = true;
       try {
-        const offer = await entry.pc.createOffer({ offerToReceiveAudio: true });
+        const offer = await entry.pc.createOffer({
+          offerToReceiveAudio: true,
+          offerToReceiveVideo: true,
+        });
         if (peersRef.current.get(remoteGuestId) !== entry) return;
         await entry.pc.setLocalDescription(offer);
         sendVoiceSignal(remoteGuestId, { kind: 'offer', sdp: offer });
@@ -874,6 +920,20 @@ export function useVoiceChat({
     relayGainsRef.current.clear();
     relaySpeakingUntilRef.current.clear();
 
+    if (localVideoTrackRef.current) {
+      try {
+        localVideoTrackRef.current.stop();
+      } catch {
+        // ignore
+      }
+      localVideoTrackRef.current = null;
+    }
+    peerVideoSendersRef.current.clear();
+    isCameraOnRef.current = false;
+    setIsCameraOn(false);
+    setLocalVideoStream(null);
+    setRemoteVideoStreams({});
+
     if (localStreamRef.current) {
       for (const track of localStreamRef.current.getTracks()) {
         track.stop();
@@ -1272,11 +1332,136 @@ export function useVoiceChat({
     }
   }, []);
 
+  /** Toggle live webcam bubble floating above your avatar (auto-joins Voice Call if not yet connected!) */
+  const toggleCamera = useCallback(async () => {
+    if (cameraBusy) return;
+    setVoiceError(null);
+
+    // Turn OFF active webcam cleanly across all peers
+    if (isCameraOnRef.current && localVideoTrackRef.current) {
+      const oldTrack = localVideoTrackRef.current;
+      localVideoTrackRef.current = null;
+      isCameraOnRef.current = false;
+      setIsCameraOn(false);
+      setLocalVideoStream(null);
+      try {
+        localStreamRef.current?.removeTrack(oldTrack);
+      } catch {
+        // ignore
+      }
+      try {
+        oldTrack.stop();
+      } catch {
+        // ignore
+      }
+      for (const [peerId, entry] of peersRef.current.entries()) {
+        const sender = peerVideoSendersRef.current.get(peerId);
+        if (sender) {
+          try {
+            await sender.replaceTrack(null);
+          } catch {
+            try {
+              entry.pc.removeTrack(sender);
+              peerVideoSendersRef.current.delete(peerId);
+            } catch {
+              // ignore
+            }
+          }
+          void sendFreshOffer(peerId, false);
+        }
+      }
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setVoiceError('Camera access requires HTTPS or localhost in a modern browser.');
+      return;
+    }
+
+    setCameraBusy(true);
+    try {
+      if (!inVoiceRef.current) {
+        await joinVoice();
+        if (!inVoiceRef.current) return;
+      }
+
+      const camStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: { ideal: 320, max: 480 },
+          height: { ideal: 240, max: 360 },
+          frameRate: { ideal: 20, max: 24 },
+          facingMode: 'user',
+        },
+        audio: false,
+      });
+
+      const videoTrack = camStream.getVideoTracks()[0];
+      if (!videoTrack) {
+        setVoiceError('No camera track available.');
+        return;
+      }
+      if (unmountedRef.current || !inVoiceRef.current) {
+        videoTrack.stop();
+        return;
+      }
+
+      localVideoTrackRef.current = videoTrack;
+      if (localStreamRef.current) {
+        localStreamRef.current.addTrack(videoTrack);
+      }
+      videoTrack.onended = () => {
+        if (localVideoTrackRef.current === videoTrack) {
+          localVideoTrackRef.current = null;
+          isCameraOnRef.current = false;
+          setIsCameraOn(false);
+          setLocalVideoStream(null);
+        }
+      };
+
+      isCameraOnRef.current = true;
+      setIsCameraOn(true);
+      setLocalVideoStream(new MediaStream([videoTrack]));
+
+      // Attach webcam track to every active WebRTC peer & renegotiate cleanly!
+      for (const [peerId, entry] of peersRef.current.entries()) {
+        const existingSender = peerVideoSendersRef.current.get(peerId);
+        if (existingSender) {
+          try {
+            await existingSender.replaceTrack(videoTrack);
+          } catch {
+            if (localStreamRef.current) {
+              const s = entry.pc.addTrack(videoTrack, localStreamRef.current);
+              peerVideoSendersRef.current.set(peerId, s);
+            }
+          }
+        } else if (localStreamRef.current) {
+          const sender = entry.pc.addTrack(videoTrack, localStreamRef.current);
+          peerVideoSendersRef.current.set(peerId, sender);
+        }
+        void sendFreshOffer(peerId, false);
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error && err.name === 'NotAllowedError'
+          ? 'Camera permission denied — allow webcam access in your browser settings.'
+          : 'Could not start camera. Make sure no other app is locking your webcam.';
+      setVoiceError(msg);
+    } finally {
+      if (!unmountedRef.current) {
+        setCameraBusy(false);
+      }
+    }
+  }, [cameraBusy, joinVoice, sendFreshOffer]);
+
   const clearVoiceError = useCallback(() => setVoiceError(null), []);
 
   return {
     inVoice,
     isMuted,
+    isCameraOn,
+    cameraBusy,
+    localVideoStream,
+    remoteVideoStreams,
     joining,
     voiceError,
     audioBlocked,
@@ -1293,6 +1478,7 @@ export function useVoiceChat({
     joinVoice,
     leaveVoice,
     toggleMute,
+    toggleCamera,
     togglePeerLocalMute,
     toggleForceRelay,
     unlockAudio,

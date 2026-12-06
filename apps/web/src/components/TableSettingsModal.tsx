@@ -1,13 +1,17 @@
 import React, { useEffect } from 'react';
-import { X, Volume2, VolumeX, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { X, Volume2, VolumeX, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from 'lucide-react';
 import { useTheme } from '../theme/ThemeContext';
 import {
   DEPTH_LEVEL_VARS,
   FELT_LIST,
+  MAX_TABLE_ZOOM,
+  MIN_TABLE_ZOOM,
+  TEXT_SCALE_VARS,
   THEME_LIST,
   TILE_BACK_LIST,
+  clampTableZoom,
 } from '../theme/themes';
-import type { DepthLevel, TileStyleId } from '../theme/themes';
+import type { DepthLevel, TextScaleId, TileStyleId } from '../theme/themes';
 import { soundEngine } from '../lib/sound';
 import { MahjongTile } from './MahjongTile';
 
@@ -86,6 +90,89 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
         </div>
 
         <div className="mj-settings-grid">
+          {/* 0a. Text & UI Size */}
+          <div className="mj-setting-row">
+            <div className="mj-setting-label">
+              <strong>Text &amp; UI Size</strong>
+              <span>Make words, badges, chat, and rules bigger and easier to read</span>
+            </div>
+            <div className="mj-seg-control" role="radiogroup" aria-label="Text and UI Size">
+              {(['normal', 'large', 'xlarge'] as TextScaleId[]).map((scaleId) => (
+                <button
+                  key={scaleId}
+                  type="button"
+                  role="radio"
+                  aria-checked={prefs.textScale === scaleId}
+                  className={`mj-seg-btn ${prefs.textScale === scaleId ? 'is-active' : ''}`}
+                  onClick={() => {
+                    updatePrefs({ textScale: scaleId });
+                    soundEngine.playSelect();
+                  }}
+                >
+                  {TEXT_SCALE_VARS[scaleId].label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 0b. Table Camera / Board Zoom */}
+          <div className="mj-setting-row">
+            <div className="mj-setting-label">
+              <strong>Table Zoom ({Math.round(prefs.tableZoom * 100)}%)</strong>
+              <span>Zoom closer into tiles &amp; table (or scroll mouse wheel / pinch)</span>
+            </div>
+            <div className="mj-zoom-settings-bar">
+              <button
+                type="button"
+                className="mj-btn mj-btn--secondary mj-btn--sm"
+                disabled={prefs.tableZoom <= MIN_TABLE_ZOOM}
+                onClick={() => {
+                  updatePrefs({ tableZoom: clampTableZoom(prefs.tableZoom - 0.1) });
+                  soundEngine.playSelect();
+                }}
+                aria-label="Zoom out table"
+              >
+                <ZoomOut size={14} />
+              </button>
+              <input
+                type="range"
+                className="mj-zoom-slider"
+                min={Math.round(MIN_TABLE_ZOOM * 100)}
+                max={Math.round(MAX_TABLE_ZOOM * 100)}
+                step={5}
+                value={Math.round(prefs.tableZoom * 100)}
+                aria-label="Table zoom percentage"
+                onChange={(e) => {
+                  updatePrefs({ tableZoom: clampTableZoom(Number(e.target.value) / 100) });
+                }}
+              />
+              <button
+                type="button"
+                className="mj-btn mj-btn--secondary mj-btn--sm"
+                disabled={prefs.tableZoom >= MAX_TABLE_ZOOM}
+                onClick={() => {
+                  updatePrefs({ tableZoom: clampTableZoom(prefs.tableZoom + 0.1) });
+                  soundEngine.playSelect();
+                }}
+                aria-label="Zoom in table"
+              >
+                <ZoomIn size={14} />
+              </button>
+              {prefs.tableZoom !== 1 && (
+                <button
+                  type="button"
+                  className="mj-btn mj-btn--ghost mj-btn--sm"
+                  onClick={() => {
+                    updatePrefs({ tableZoom: 1 });
+                    soundEngine.playSelect();
+                  }}
+                >
+                  100%
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* 1. Table View / Theme Mode */}
           <div className="mj-setting-row">
             <div className="mj-setting-label">

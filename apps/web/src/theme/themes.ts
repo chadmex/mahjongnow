@@ -4,6 +4,21 @@ export type TileStyleId = 'sculpted-3d' | 'classic-flat';
 export type TileBackMaterial = 'jade' | 'cobalt' | 'amber' | 'obsidian';
 export type FeltMaterial = 'crimson' | 'emerald' | 'navy' | 'charcoal';
 export type DepthLevel = 'subtle' | 'standard' | 'deep';
+export type TextScaleId = 'normal' | 'large' | 'xlarge';
+
+export const MIN_TABLE_ZOOM = 0.75;
+export const MAX_TABLE_ZOOM = 1.6;
+
+export function clampTableZoom(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.round(Math.min(MAX_TABLE_ZOOM, Math.max(MIN_TABLE_ZOOM, value)) * 100) / 100;
+}
+
+export const TEXT_SCALE_VARS: Record<TextScaleId, { scale: number; label: string }> = {
+  normal: { scale: 1.0, label: 'Standard' },
+  large: { scale: 1.14, label: 'Large' },
+  xlarge: { scale: 1.28, label: 'XL' },
+};
 
 export interface TablePreferences {
   tileStyle: TileStyleId;
@@ -12,6 +27,8 @@ export interface TablePreferences {
   depthLevel: DepthLevel;
   showTileIndices: boolean;
   soundEnabled: boolean;
+  textScale: TextScaleId;
+  tableZoom: number;
 }
 
 export const DEFAULT_THEME_ID: ThemeId = 'vr-chaos';
@@ -23,6 +40,8 @@ export const DEFAULT_TABLE_PREFERENCES: TablePreferences = {
   depthLevel: 'standard',
   showTileIndices: true,
   soundEnabled: true,
+  textScale: 'normal',
+  tableZoom: 1,
 };
 
 export interface FeltPreset {
@@ -184,13 +203,13 @@ const SHARED_PARLOR_TOKENS: Record<string, string> = {
   '--bg-surface-muted': '#101417',
   '--border-subtle': 'rgba(255, 255, 255, 0.09)',
   '--border-strong': 'rgba(255, 255, 255, 0.18)',
-  '--text-primary': '#f6f3ec',
-  '--text-secondary': '#9aa4ad',
-  '--text-muted': '#6f7982',
-  '--accent-primary': '#e03a2d',
-  '--accent-primary-hover': '#c82f23',
+  '--text-primary': '#f8f5ee',
+  '--text-secondary': '#c2cbd4',
+  '--text-muted': '#96a3b0',
+  '--accent-primary': '#c93025',
+  '--accent-primary-hover': '#b3271d',
   '--accent-primary-fg': '#fffaf4',
-  '--accent-warm': '#e03a2d',
+  '--accent-warm': '#c93025',
   '--accent-gold': '#d9a959',
   '--accent-gold-bg': 'rgba(217, 169, 89, 0.14)',
   '--stamp-ink': '#e03a2d',
@@ -229,8 +248,8 @@ const VR_CHAOS_TOKENS: Record<string, string> = {
   '--bg-app': '#120e10',
   '--bg-app-radial':
     'radial-gradient(ellipse at 50% 24%, #1e1316 0%, #120e10 62%, #0c090a 100%)',
-  '--accent-primary': '#e03a2d',
-  '--accent-primary-hover': '#c82f23',
+  '--accent-primary': '#c93025',
+  '--accent-primary-hover': '#b3271d',
   '--landing-aura-primary': 'rgba(224, 58, 45, 0.14)',
   '--landing-aura-secondary': 'rgba(217, 169, 89, 0.08)',
   '--landing-chaos-glow': 'rgba(224, 58, 45, 0.22)',
