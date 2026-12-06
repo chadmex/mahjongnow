@@ -20,11 +20,55 @@ export interface PartyModifiers {
 
 export interface ParlorRaidState {
   id: string;
-  kind: 'police_raid' | 'blackout' | 'musical_chairs';
+  kind: 'police_raid' | 'blackout' | 'musical_chairs' | 'hot_bomb';
   startedAt: number;
   endsAt: number;
   hiddenSeats: SeatIndex[];
   triggeredBy: string;
+  /** Fall Guys Hot Potato Bomb fields when kind === 'hot_bomb' */
+  bombHolderSeat?: SeatIndex;
+  bombPassCount?: number;
+  bombLockedUntil?: number;
+}
+
+export interface ParlorRouletteState {
+  id: string;
+  chambersTotal: number;
+  currentIndex: number;
+  turnSeat: SeatIndex;
+  pot: number;
+  turnDeadlineAt: number;
+  startedBy: string;
+  finished?: boolean;
+  lastShot?: {
+    seq: number;
+    actorSeat: SeatIndex;
+    actorName: string;
+    targetSeat: SeatIndex;
+    targetName: string;
+    wasLive: boolean;
+    delta: number;
+  } | null;
+}
+
+export type TableJokerId =
+  | 'red_dragon'
+  | 'speed_demon'
+  | 'chaotic_menace'
+  | 'underdog_miracle'
+  | 'silent_assassin'
+  | 'final_lap_clutch'
+  | 'leader_tax'
+  | 'self_draw_magic';
+
+export interface TableJokerState {
+  id: TableJokerId;
+  emoji: string;
+  title: string;
+  desc: string;
+  bonusPoints: number;
+  awardedToSeat?: SeatIndex | null;
+  awardedName?: string | null;
 }
 
 export interface LoanSharkOffer {
@@ -483,6 +527,9 @@ export interface ClientRoomState {
   botSpeed?: BotSpeedMode;
   partyModifiers?: PartyModifiers;
   activeRaid?: ParlorRaidState | null;
+  roulette?: ParlorRouletteState | null;
+  tableJoker?: TableJokerState | null;
+  bluffCalledSeats?: SeatIndex[];
   loanSharkOffer?: LoanSharkOffer | null;
   whiteboardStrokes?: WhiteboardStroke[];
 }

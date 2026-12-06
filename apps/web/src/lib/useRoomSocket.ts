@@ -82,7 +82,18 @@ export type ChaosEventKind =
   | 'scold_rant'
   | 'chair_throw'
   | 'bottle_smash'
-  | 'rude_finger';
+  | 'rude_finger'
+  | 'blue_shell'
+  | 'lightning_shrink'
+  | 'blooper_ink'
+  | 'rainbow_star'
+  | 'banana_slip'
+  | 'golden_cat'
+  | 'hot_bomb_toss'
+  | 'hot_bomb_boom'
+  | 'roulette_click'
+  | 'roulette_boom'
+  | 'bluff_call';
 
 export interface IncomingChaosEvent {
   id: number;
@@ -757,12 +768,30 @@ export function useRoomConnection(roomCode: string | null) {
   );
 
   const sendRaidTrigger = useCallback(
-    (raidKind: 'police_raid' | 'blackout' | 'musical_chairs') =>
+    (raidKind: 'police_raid' | 'blackout' | 'musical_chairs' | 'hot_bomb') =>
       sendRaw({ type: 'raid_trigger', raidKind }),
     [sendRaw],
   );
 
   const sendRaidHide = useCallback(() => sendRaw({ type: 'raid_hide' }), [sendRaw]);
+
+  const sendRaidBombPass = useCallback(
+    (targetSeat: SeatIndex) => sendRaw({ type: 'raid_bomb_pass', targetSeat }),
+    [sendRaw],
+  );
+
+  const sendRouletteStart = useCallback(() => sendRaw({ type: 'roulette_start' }), [sendRaw]);
+
+  const sendRoulettePull = useCallback(
+    (rouletteTarget: SeatIndex | 'self') => sendRaw({ type: 'roulette_pull', rouletteTarget }),
+    [sendRaw],
+  );
+
+  const sendBluffCall = useCallback(
+    (targetSeat: SeatIndex, bluffClaim: 'tenpai' | 'bluff' = 'tenpai') =>
+      sendRaw({ type: 'bluff_call', targetSeat, bluffClaim }),
+    [sendRaw],
+  );
 
   const sendLoanSharkAccept = useCallback(
     () => sendRaw({ type: 'loan_shark_accept' }),
@@ -876,6 +905,10 @@ export function useRoomConnection(roomCode: string | null) {
     sendVoiceAudio,
     sendRaidTrigger,
     sendRaidHide,
+    sendRaidBombPass,
+    sendRouletteStart,
+    sendRoulettePull,
+    sendBluffCall,
     sendLoanSharkAccept,
     sendBotSpeed,
     sendWhiteboardStroke,

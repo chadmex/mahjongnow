@@ -63,6 +63,9 @@ import { PlayerRack } from './PlayerRack';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { RoundResultModal } from './RoundResultModal';
 import { MahjongTable3D } from './three/MahjongTable3D';
+import { ArcadeItemBox } from './ArcadeItemBox';
+import { computeSeatStandings, formatRankOrdinal } from '../lib/arcadeRank';
+import type { ArcadeItemDef, RankOrdinal } from '../lib/arcadeRank';
 
 interface GameTableProps {
   room: ClientRoomState;
@@ -110,8 +113,12 @@ interface GameTableProps {
   onSendWhiteboardStroke?: (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) => void;
   onSendWhiteboardClear?: () => void;
   onTakeOverBotSeat?: (seat?: SeatIndex) => Promise<void>;
-  onTriggerRaid?: (kind: 'police_raid' | 'blackout' | 'musical_chairs') => void;
+  onTriggerRaid?: (kind: 'police_raid' | 'blackout' | 'musical_chairs' | 'hot_bomb') => void;
   onRaidHide?: () => void;
+  onPassRaidBomb?: (targetSeat: SeatIndex) => void;
+  onStartRoulette?: () => void;
+  onPullRoulette?: (target: SeatIndex | 'self') => void;
+  onCallBluff?: (targetSeat: SeatIndex, claim: 'tenpai' | 'bluff') => void;
   onAcceptLoanShark?: () => void;
   onChangeBotSpeed?: (speed: BotSpeedMode) => void;
   onVoiceEffect?: (effect: 'normal' | 'helium' | 'demon', durationMs?: number) => void;
@@ -219,6 +226,10 @@ export function GameTable({
   onTakeOverBotSeat,
   onTriggerRaid,
   onRaidHide,
+  onPassRaidBomb,
+  onStartRoulette,
+  onPullRoulette,
+  onCallBluff,
   onAcceptLoanShark,
   onChangeBotSpeed,
   onVoiceEffect,
@@ -266,6 +277,17 @@ export function GameTable({
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [callBanner, setCallBanner] = useState<CallBannerState | null>(null);
+  const [itemCharge, setItemCharge] = useState<number>(2);
+  const [finalLapRibbon, setFinalLapRibbon] = useState<{ id: number; remaining: number } | null>(null);
+  const [roundRibbon, setRoundRibbon] = useState<{
+    id: number;
+    handNum: number;
+    windZh: string;
+    jokerLine: string | null;
+  } | null>(null);
+  const [floatCallouts, setFloatCallouts] = useState<
+    { id: number; text: string; tone: 'gold' | 'crimson' | 'emerald' | 'chaos' }[]
+  >([]);
 
   const lastHandNumRef = useRef<number>(hand?.handNumber ?? 0);
   const lastHistoryIdRef = useRef<number>(0);
@@ -273,6 +295,13 @@ export function GameTable({
   const lastAutoActionKeyRef = useRef<string>('');
   const lastCelebratedHandRef = useRef<number>(0);
   const lastChaosFlipIdRef = useRef<number>(0);
+  const finalLapShownHandRef = useRef<number>(0);
+  const roundRibbonHandRef = useRef<number>(0);
+  const prevViewerRankRef = useRef<RankOrdinal | null>(null);
+  const lastClaimTickSecRef = useRef<number>(99);
+  const externalChaosActionRef = useRef<
+    ((kind: ChaosEventKind, targetSeat: SeatIndex | null) => void) | null
+  >(null);
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const autoMenuRef = useRef<HTMLDivElement | null>(null);
   const lastSeenChatIdRef = useRef<number>(
@@ -409,6 +438,106 @@ export function GameTable({
   const topSeat = ((bottomSeat + 2) % 4) as SeatIndex;
   const leftSeat = ((bottomSeat + 3) % 4) as SeatIndex;
 
+  const standings = useMemo(() => computeSeatStandings(room.seats), [room.seats]);
+  const seatRanks = useMemo<Record<SeatIndex, RankOrdinal>>(
+    () => ({
+      0: standings.bySeat[0].rank,
+      1: standings.bySeat[1].rank,
+      2: standings.bySeat[2].rank,
+      3: standings.bySeat[3].rank,
+    }),
+    [standings],
+  );
+  const viewerRank: RankOrdinal = standings.bySeat[bottomSeat].rank;
+
+  const pushFloatCallout = (
+    text: string,
+    tone: 'gold' | 'crimson' | 'emerald' | 'chaos' = 'gold',
+  ) => {
+    const id = Date.now() + Math.random();
+    setFloatCallouts((prev) => [...prev.slice(-3), { id, text, tone }]);
+    window.setTimeout(() => {
+      setFloatCallouts((prev) => prev.filter((c) => c.id !== id));
+    }, 1750);
+  };
+
+  // Detect live Mario Kart standings climbs / drops & fire rank-change audio + perimeter toast!
+  useEffect(() => {
+    if (room.viewerSeat === null) return;
+    const prev = prevViewerRankRef.current;
+    prevViewerRankRef.current = viewerRank;
+    if (prev === null || prev === viewerRank) return;
+    const climbed = viewerRank < prev;
+    soundEngine.playRankChange(climbed ? 'up' : 'down', viewerRank);
+    if (viewerRank === 1 && standings.strictLeaderSeat === room.viewerSeat) {
+      pushFloatCallout('👑 TOOK 1ST PLACE!', 'gold');
+    } else if (climbed) {
+      pushFloatCallout(`▲ CLIMBED TO ${formatRankOrdinal(viewerRank).toUpperCase()}!`, 'emerald');
+    } else {
+      pushFloatCallout(`▼ DROPPED TO ${formatRankOrdinal(viewerRank).toUpperCase()}`, 'crimson');
+    }
+  }, [viewerRank, room.viewerSeat, standings.strictLeaderSeat]);
+
+  // Non-blocking Round-Start Broadcast Ribbon announcing Hand # + active Balatro Table Joker!
+  useEffect(() => {
+    if (!hand || hand.phase === 'finished') return;
+    if (roundRibbonHandRef.current === hand.handNumber) return;
+    roundRibbonHandRef.current = hand.handNumber;
+    if (hand.handNumber > 1) {
+      soundEngine.playRoundStartGong();
+    }
+    const joker = room.tableJoker;
+    setRoundRibbon({
+      id: Date.now() + hand.handNumber,
+      handNum: hand.handNumber,
+      windZh: WIND_LABELS[hand.prevalentWind].zh,
+      jokerLine: joker
+        ? `🃏 ${joker.emoji} ${joker.title}: ${joker.desc} (+${joker.bonusPoints})`
+        : null,
+    });
+    const t = window.setTimeout(() => setRoundRibbon(null), 2200);
+    return () => window.clearTimeout(t);
+  }, [hand?.handNumber, hand?.phase, hand?.prevalentWind, room.tableJoker]);
+
+  // Mario Kart "FINAL LAP" warning at <= 16 tiles remaining (once per hand!)
+  const isFinalLap = Boolean(
+    hand && hand.wallRemaining <= 16 && hand.wallRemaining > 0 && hand.phase !== 'finished',
+  );
+  const isLastFour = Boolean(
+    hand && hand.wallRemaining <= 4 && hand.wallRemaining > 0 && hand.phase !== 'finished',
+  );
+  useEffect(() => {
+    if (!isFinalLap || !hand) return;
+    if (finalLapShownHandRef.current === hand.handNumber) return;
+    finalLapShownHandRef.current = hand.handNumber;
+    soundEngine.playFinalLapFanfare();
+    setFinalLapRibbon({ id: Date.now(), remaining: hand.wallRemaining });
+    const t = window.setTimeout(() => setFinalLapRibbon(null), 2100);
+    return () => window.clearTimeout(t);
+  }, [isFinalLap, hand?.handNumber, hand?.wallRemaining]);
+
+  const handleUseArcadeItem = (item: ArcadeItemDef) => {
+    let targetSeat: SeatIndex | null = null;
+    if (!item.selfBuff && item.id !== 'lightning_shrink') {
+      const oppSeats = ([0, 1, 2, 3] as SeatIndex[]).filter((s) => s !== bottomSeat);
+      if (item.autoLeaderTarget) {
+        if (standings.strictLeaderSeat !== null && standings.strictLeaderSeat !== bottomSeat) {
+          targetSeat = standings.strictLeaderSeat;
+        } else {
+          targetSeat = [...oppSeats].sort((a, b) => room.seats[b].score - room.seats[a].score)[0] ?? topSeat;
+        }
+      } else {
+        targetSeat = [...oppSeats].sort((a, b) => room.seats[b].score - room.seats[a].score)[0] ?? topSeat;
+      }
+    }
+    if (externalChaosActionRef.current) {
+      externalChaosActionRef.current(item.chaosKind, targetSeat);
+    } else {
+      onSendChaos?.(item.chaosKind, targetSeat);
+    }
+    pushFloatCallout(`${item.emoji} ${item.name.toUpperCase()}!`, item.rarity === 'jackpot' ? 'gold' : 'chaos');
+  };
+
   const myHandView = hand ? hand.players[bottomSeat] : null;
   const myTiles = myHandView?.concealed ?? [];
 
@@ -481,10 +610,15 @@ export function GameTable({
       } else if (entry.kind === 'draw') {
         if (entry.seat === room.viewerSeat) {
           soundEngine.playDraw();
+          // Mario Kart rubber-band charge: +2 pips in 3rd/4th place, +1 pip in 1st/2nd!
+          setItemCharge((c) => Math.min(3, c + (viewerRank >= 3 ? 2 : 1)));
         }
       } else if (entry.kind === 'chow' || entry.kind === 'pong' || entry.kind === 'kong') {
         soundEngine.playClaim();
         soundEngine.speakCallout(entry.kind);
+        if (entry.seat === room.viewerSeat) {
+          setItemCharge((c) => Math.min(3, c + 1));
+        }
         const map = {
           chow: { zh: isRiichi ? 'チー' : '上', en: isRiichi ? 'CHI' : 'CHOW', tone: 'claim' as const },
           pong: { zh: isRiichi ? 'ポン' : '碰', en: isRiichi ? 'PON' : 'PONG', tone: 'claim' as const },
@@ -518,11 +652,24 @@ export function GameTable({
   }, [callBanner]);
 
   useEffect(() => {
-    if (!hand?.pendingClaim) return;
+    if (!hand?.pendingClaim) {
+      lastClaimTickSecRef.current = 99;
+      return;
+    }
     setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 120);
     return () => window.clearInterval(id);
   }, [hand?.pendingClaim?.deadlineAt]);
+
+  // Tactile Mario Kart final-3-seconds countdown ticks during urgent claim windows!
+  useEffect(() => {
+    if (!hand?.pendingClaim?.canViewerAct) return;
+    const remSec = Math.max(0, Math.ceil((hand.pendingClaim.deadlineAt - nowMs) / 1000));
+    if (remSec >= 1 && remSec <= 3 && remSec < lastClaimTickSecRef.current) {
+      lastClaimTickSecRef.current = remSec;
+      soundEngine.playCountdownTick(remSec === 1);
+    }
+  }, [hand?.pendingClaim?.canViewerAct, hand?.pendingClaim?.deadlineAt, nowMs]);
 
   const legalActions = hand?.legalActions ?? [];
 
@@ -943,6 +1090,12 @@ export function GameTable({
         )}
         <span className={`mj-wind-medallion ${isActive ? 'is-lit' : ''}`} title={`${wind.en} Wind`}>
           {wind.zh}
+          <span
+            className={`mj-rank-pill is-rank-${seatRanks[seatIdx]}`}
+            aria-label={`Rank ${formatRankOrdinal(seatRanks[seatIdx])}`}
+          >
+            {formatRankOrdinal(seatRanks[seatIdx])}
+          </span>
         </span>
         <div className="mj-seat-plate__info">
           <div className="mj-seat-plate__name-row">
@@ -1124,7 +1277,10 @@ export function GameTable({
           </div>
 
           <div className="mj-hud-pills">
-            <div className="mj-hud-capsule" title={room.rulesetName}>
+            <div
+              className={`mj-hud-capsule ${isFinalLap ? 'is-final-lap' : ''} ${isLastFour ? 'is-last-four' : ''}`}
+              title={room.rulesetName}
+            >
               <span className="mj-hud-capsule__seg is-ruleset">
                 <strong>{room.rulesetShortName}</strong>
               </span>
@@ -1135,7 +1291,8 @@ export function GameTable({
               </span>
               <span className="mj-hud-capsule__sep" aria-hidden="true">·</span>
               <span className="mj-hud-capsule__seg" data-testid="wall-remaining">
-                Wall <strong>{hand.wallRemaining}</strong>
+                {isFinalLap ? '🏁 ' : 'Wall '}
+                <strong>{hand.wallRemaining}</strong>
               </span>
             </div>
 
@@ -1410,6 +1567,10 @@ export function GameTable({
                             )}
                             <span className={`mj-wind-medallion is-xs ${isMyTurn ? 'is-lit' : ''}`}>
                               {myWind.zh}
+                            </span>
+                            <span className={`mj-viewer-rank-crest is-rank-${viewerRank}`}>
+                              {standings.strictLeaderSeat === bottomSeat ? '👑 ' : ''}
+                              {formatRankOrdinal(viewerRank)}
                             </span>
                             <span className="mj-viewer-inline-chip__name">{me.name}</span>
                             {hand.dealerSeat === bottomSeat && <span className="mj-dealer-badge">莊</span>}
@@ -1830,7 +1991,27 @@ export function GameTable({
                     onSendReaction={onSendReaction}
                     onTriggerRaid={onTriggerRaid}
                     onRaidHide={onRaidHide}
+                    onPassRaidBomb={onPassRaidBomb}
+                    onStartRoulette={onStartRoulette}
+                    onPullRoulette={onPullRoulette}
+                    onCallBluff={onCallBluff}
                     onVoiceEffect={onVoiceEffect}
+                    seatRanks={seatRanks}
+                    leaderSeat={standings.strictLeaderSeat}
+                    isFinalLap={isFinalLap}
+                    externalChaosActionRef={externalChaosActionRef}
+                    itemBoxNode={
+                      themeId === 'vr-chaos' && room.viewerSeat !== null ? (
+                        <ArcadeItemBox
+                          chargeCount={itemCharge}
+                          maxCharges={3}
+                          viewerRank={viewerRank}
+                          enabled={hand.phase !== 'finished'}
+                          onUseItem={handleUseArcadeItem}
+                          onConsumeCharge={() => setItemCharge(0)}
+                        />
+                      ) : null
+                    }
                     onEnterChaos={() => {
                       setThemeId('vr-chaos');
                       soundEngine.playSlap();
@@ -1839,39 +2020,83 @@ export function GameTable({
                     onFallbackToClub={() => setThemeId('club')}
                     bottomHud={bottomHudContent}
                     rightColumnExtra={
-                      loanOfferActive && room.loanSharkOffer ? (
-                        <div className="mj-loanshark-toast" role="alert">
-                          <div className="mj-loanshark-toast__body">
-                            <strong>🍲 Boss Ah Fatt (Loan Shark)</strong>
-                            <span>
-                              Need bailout chips? Take <strong>+{room.loanSharkOffer.amount} pts</strong>{' '}
-                              (wear the Metal Pot!).
+                      <>
+                        {room.tableJoker && hand.phase !== 'finished' && (
+                          <div
+                            className="mj-joker-mini-pill"
+                            title={`Hand #${hand.handNumber} Table Joker: ${room.tableJoker.title} — ${room.tableJoker.desc} (+${room.tableJoker.bonusPoints} bonus pts!)`}
+                          >
+                            <span className="mj-joker-mini-pill__emoji">{room.tableJoker.emoji}</span>
+                            <span className="mj-joker-mini-pill__text">
+                              <strong>{room.tableJoker.title}</strong>
+                              <small>+{room.tableJoker.bonusPoints}</small>
                             </span>
                           </div>
-                          <div className="mj-loanshark-toast__actions">
-                            <button
-                              type="button"
-                              className="mj-btn mj-btn--primary mj-btn--sm"
-                              onClick={() => {
-                                soundEngine.playLuckyCatBell();
-                                onAcceptLoanShark?.();
-                              }}
-                            >
-                              Take +{room.loanSharkOffer.amount}
-                            </button>
-                            <button
-                              type="button"
-                              className="mj-icon-btn"
-                              aria-label="Decline loan offer"
-                              onClick={() => setDismissedLoanId(room.loanSharkOffer?.id ?? null)}
-                            >
-                              <X size={14} />
-                            </button>
+                        )}
+                        {loanOfferActive && room.loanSharkOffer ? (
+                          <div className="mj-loanshark-toast" role="alert">
+                            <div className="mj-loanshark-toast__body">
+                              <strong>🍲 Boss Ah Fatt (Loan Shark)</strong>
+                              <span>
+                                Need bailout chips? Take <strong>+{room.loanSharkOffer.amount} pts</strong>{' '}
+                                (wear the Metal Pot!).
+                              </span>
+                            </div>
+                            <div className="mj-loanshark-toast__actions">
+                              <button
+                                type="button"
+                                className="mj-btn mj-btn--primary mj-btn--sm"
+                                onClick={() => {
+                                  soundEngine.playLuckyCatBell();
+                                  onAcceptLoanShark?.();
+                                }}
+                              >
+                                Take +{room.loanSharkOffer.amount}
+                              </button>
+                              <button
+                                type="button"
+                                className="mj-icon-btn"
+                                aria-label="Decline loan offer"
+                                onClick={() => setDismissedLoanId(room.loanSharkOffer?.id ?? null)}
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      ) : null
+                        ) : null}
+                      </>
                     }
                   />
+
+                  {/* Non-blocking Round-Start Broadcast Ribbon + Table Joker Reveal */}
+                  {roundRibbon && !finalLapRibbon && (
+                    <div key={roundRibbon.id} className="mj-round-ribbon" aria-live="polite">
+                      <span className="mj-round-ribbon__hand">
+                        {roundRibbon.windZh} · HAND #{roundRibbon.handNum}
+                      </span>
+                      {roundRibbon.jokerLine && (
+                        <span className="mj-round-ribbon__joker">{roundRibbon.jokerLine}</span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Mario Kart FINAL LAP Skewed Warning Ribbon (1-shot at <= 16 tiles left!) */}
+                  {finalLapRibbon && (
+                    <div key={finalLapRibbon.id} className="mj-final-lap-ribbon" role="status">
+                      <span>🏁 FINAL LAP · {finalLapRibbon.remaining} TILES LEFT!!</span>
+                    </div>
+                  )}
+
+                  {/* Floating Arcade Perimeter Callouts (Rank Climb / Item Fired / Crown!) */}
+                  {floatCallouts.length > 0 && (
+                    <div className="mj-float-callout-layer" aria-hidden="true">
+                      {floatCallouts.map((c) => (
+                        <div key={c.id} className={`mj-float-callout is-${c.tone}`}>
+                          {c.text}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {callBanner && (
                     <div
                       key={callBanner.id}

@@ -127,6 +127,10 @@ function MahjongNowApp() {
     sendVoiceAudio,
     sendRaidTrigger,
     sendRaidHide,
+    sendRaidBombPass,
+    sendRouletteStart,
+    sendRoulettePull,
+    sendBluffCall,
     sendLoanSharkAccept,
     sendBotSpeed,
     sendWhiteboardStroke,
@@ -594,6 +598,10 @@ function MahjongNowApp() {
           onTakeOverBotSeat={handleTakeOverBotSeat}
           onTriggerRaid={sendRaidTrigger}
           onRaidHide={sendRaidHide}
+          onPassRaidBomb={sendRaidBombPass}
+          onStartRoulette={sendRouletteStart}
+          onPullRoulette={sendRoulettePull}
+          onCallBluff={sendBluffCall}
           onAcceptLoanShark={sendLoanSharkAccept}
           onChangeBotSpeed={handleChangeBotSpeed}
           onVoiceEffect={voice.triggerVoiceEffect}

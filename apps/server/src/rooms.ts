@@ -12,6 +12,7 @@ import {
   createInitialHand,
   expirePendingClaim,
   getRulesetMeta,
+  getWaitingTiles,
   projectClientHandState,
 } from '@mahjongnow/engine';
 import type {
@@ -26,6 +27,7 @@ import type {
   LoanSharkOffer,
   MusicSource,
   ParlorRaidState,
+  ParlorRouletteState,
   PartyModifiers,
   PlayerAction,
   RoomMode,
@@ -37,6 +39,8 @@ import type {
   SeatIndex,
   SeatParticipant,
   SeatPresence,
+  TableJokerId,
+  TableJokerState,
   TileKind,
   VoiceParticipant,
   VrAvatarStyle,
@@ -287,10 +291,18 @@ interface RoomRecord {
   botTimer: ReturnType<typeof setTimeout> | null;
   claimTimer: ReturnType<typeof setTimeout> | null;
   raidTimer: ReturnType<typeof setTimeout> | null;
+  raidBombBotTimer: ReturnType<typeof setTimeout> | null;
+  rouletteTimer: ReturnType<typeof setTimeout> | null;
   disconnectGraceTimers: Map<string, ReturnType<typeof setTimeout>>;
   botSpeed: BotSpeedMode;
   partyModifiers: PartyModifiers;
   activeRaid: ParlorRaidState | null;
+  roulette: ParlorRouletteState | null;
+  rouletteLiveIndex: number;
+  rouletteSeq: number;
+  tableJoker: TableJokerState | null;
+  bluffCalledSeats: SeatIndex[];
+  lastItemChipBonusAt: Map<string, number>;
   loanSharkOffer: LoanSharkOffer | null;
   initialSeed?: string;
   createdAt: number;
@@ -339,7 +351,51 @@ export type ServerChaosKind =
   | 'scold_rant'
   | 'chair_throw'
   | 'bottle_smash'
-  | 'rude_finger';
+  | 'rude_finger'
+  | 'blue_shell'
+  | 'lightning_shrink'
+  | 'blooper_ink'
+  | 'rainbow_star'
+  | 'banana_slip'
+  | 'golden_cat'
+  | 'hot_bomb_toss'
+  | 'hot_bomb_boom'
+  | 'roulette_click'
+  | 'roulette_boom'
+  | 'bluff_call';
+
+interface JokerDef {
+  id: TableJokerId;
+  emoji: string;
+  title: string;
+  desc: string;
+  baseBonus: number;
+}
+
+const TABLE_JOKER_POOL: readonly JokerDef[] = [
+  { id: 'red_dragon', emoji: '🐉', title: 'Red Dragon Fever', desc: 'Win holding a Red Dragon (中)', baseBonus: 150 },
+  { id: 'speed_demon', emoji: '⚡', title: 'Speed Demon', desc: 'Win fast with 40+ tiles left in wall', baseBonus: 150 },
+  { id: 'chaotic_menace', emoji: '😈', title: 'Chaotic Menace', desc: 'Win after landing 2+ VR Chaos hits', baseBonus: 200 },
+  { id: 'underdog_miracle', emoji: '🪑', title: 'Underdog Miracle', desc: 'Win while sitting in 4th place', baseBonus: 250 },
+  { id: 'silent_assassin', emoji: '🥷', title: 'Silent Assassin', desc: 'Win with a fully concealed hand (0 exposed melds)', baseBonus: 180 },
+  { id: 'final_lap_clutch', emoji: '🏁', title: 'Final Lap Clutch', desc: 'Win during Final Lap (≤ 16 wall tiles left)', baseBonus: 250 },
+  { id: 'leader_tax', emoji: '👑', title: 'Crown Flex', desc: 'Win while holding 1st place', baseBonus: 120 },
+  { id: 'self_draw_magic', emoji: '🎲', title: 'Self-Draw Wizard', desc: 'Win by Self-Draw (Tsumo)', baseBonus: 150 },
+];
+
+function pickHandTableJoker(rulesetId: RulesetId, handNumber: number): TableJokerState {
+  const mult = rulesetId === 'riichi' ? 10 : 1;
+  const pick = TABLE_JOKER_POOL[(handNumber + crypto.randomInt(TABLE_JOKER_POOL.length)) % TABLE_JOKER_POOL.length]!;
+  return {
+    id: pick.id,
+    emoji: pick.emoji,
+    title: pick.title,
+    desc: pick.desc,
+    bonusPoints: pick.baseBonus * mult,
+    awardedToSeat: null,
+    awardedName: null,
+  };
+}
 
 function generateRoomCode(): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -393,6 +449,14 @@ export class RoomManager {
     if (room.raidTimer) {
       clearTimeout(room.raidTimer);
       room.raidTimer = null;
+    }
+    if (room.raidBombBotTimer) {
+      clearTimeout(room.raidBombBotTimer);
+      room.raidBombBotTimer = null;
+    }
+    if (room.rouletteTimer) {
+      clearTimeout(room.rouletteTimer);
+      room.rouletteTimer = null;
     }
   }
 
@@ -532,10 +596,18 @@ export class RoomManager {
       botTimer: null,
       claimTimer: null,
       raidTimer: null,
+      raidBombBotTimer: null,
+      rouletteTimer: null,
       disconnectGraceTimers: new Map(),
       botSpeed: options?.botSpeed ?? (mode === 'cage' ? 'snappy' : 'snappy'),
       partyModifiers: options?.partyModifiers ?? {},
       activeRaid: null,
+      roulette: null,
+      rouletteLiveIndex: 0,
+      rouletteSeq: 0,
+      tableJoker: null,
+      bluffCalledSeats: [],
+      lastItemChipBonusAt: new Map(),
       loanSharkOffer: null,
       initialSeed: cleanSeed,
       createdAt: now,
@@ -997,6 +1069,8 @@ export class RoomManager {
     });
     room.status = 'playing';
     room.appliedActionIds.clear();
+    room.bluffCalledSeats = [];
+    room.tableJoker = pickHandTableJoker(room.rulesetId, room.handCount);
     room.updatedAt = Date.now();
     this.scheduleAutomation(room);
   }
@@ -1067,6 +1141,66 @@ export class RoomManager {
         if (room.rulesetId === 'riichi') {
           room.carryoverRiichiSticks =
             nextHand.result.type === 'draw' ? nextHand.riichiSticksOnTable : 0;
+        }
+
+        // Evaluate Balatro-style Per-Hand Table Joker Side-Bounty (pure side bonus, zero Mahjong fan mutation!)
+        if (nextHand.result.type === 'win' && room.tableJoker) {
+          const wSeat = nextHand.result.winner;
+          const winnerHand = nextHand.players[wSeat];
+          const winnerSlot = room.seats[wSeat];
+          const scoresBefore = ([0, 1, 2, 3] as SeatIndex[]).map(
+            (s) => room.seats[s].score - nextHand.result!.scoreDeltas[s],
+          );
+          const minBefore = Math.min(...scoresBefore);
+          const maxBefore = Math.max(...scoresBefore);
+          const wBefore = scoresBefore[wSeat]!;
+          const allWinKinds = [
+            ...winnerHand.concealed.map((t) => t.kind),
+            ...winnerHand.melds.flatMap((m) => m.tiles.map((t) => t.kind)),
+            nextHand.result.winningTile.kind,
+          ];
+          const wTracker = room.chaosStatsByKey.get(this.getSlotChaosKey(winnerSlot));
+          let hitJoker = false;
+          switch (room.tableJoker.id) {
+            case 'red_dragon':
+              hitJoker = allWinKinds.includes('C');
+              break;
+            case 'speed_demon':
+              hitJoker = nextHand.wall.length >= 40;
+              break;
+            case 'chaotic_menace':
+              hitJoker = (wTracker?.hitsDealt ?? 0) >= 2;
+              break;
+            case 'underdog_miracle':
+              hitJoker = wBefore === minBefore && maxBefore > minBefore;
+              break;
+            case 'silent_assassin':
+              hitJoker = winnerHand.melds.every((m) => m.type === 'kong_concealed');
+              break;
+            case 'final_lap_clutch':
+              hitJoker = nextHand.wall.length <= 16;
+              break;
+            case 'leader_tax':
+              hitJoker = wBefore === maxBefore && maxBefore > minBefore;
+              break;
+            case 'self_draw_magic':
+              hitJoker = nextHand.result.winMethod === 'tsumo';
+              break;
+          }
+          if (hitJoker) {
+            winnerSlot.score += room.tableJoker.bonusPoints;
+            room.tableJoker = {
+              ...room.tableJoker,
+              awardedToSeat: wSeat,
+              awardedName: winnerSlot.name,
+            };
+            this.pushSystemOrBotChat(
+              room,
+              wSeat,
+              `🃏 ${room.tableJoker.title}`,
+              `${winnerSlot.name} triggered the Table Joker (${room.tableJoker.emoji} ${room.tableJoker.title}) for +${room.tableJoker.bonusPoints} bonus pts!!`,
+            );
+          }
         }
 
         // Record entry into the session Score Ledger
@@ -1834,18 +1968,33 @@ export class RoomManager {
     return true;
   }
 
-  /** Trigger a Live Parlor Raid event (Police Raid / Blackout / Musical Chairs) */
+  /** Trigger a Live Parlor Raid event (Police Raid / Blackout / Musical Chairs / Fall Guys Hot Potato Bomb!) */
   triggerParlorRaid(
     code: string,
     actor: GuestSession,
-    kind: 'police_raid' | 'blackout' | 'musical_chairs',
+    kind: 'police_raid' | 'blackout' | 'musical_chairs' | 'hot_bomb',
   ): boolean {
     const room = this.rooms.get(code.toUpperCase());
     if (!room || !this.isRoomMemberOrSpectator(room, actor.guestId)) return false;
     if (room.activeRaid && Date.now() < room.activeRaid.endsAt) return false;
 
     const now = Date.now();
-    const durationMs = kind === 'police_raid' ? 5200 : kind === 'blackout' ? 11000 : 4500;
+    const durationMs =
+      kind === 'police_raid'
+        ? 5200
+        : kind === 'blackout'
+          ? 11000
+          : kind === 'hot_bomb'
+            ? 8500 + crypto.randomInt(2600)
+            : 4500;
+    const actorSeat = this.findSeatForGuest(room, actor.guestId);
+    const starterSeat: SeatIndex =
+      kind === 'hot_bomb'
+        ? actorSeat !== null
+          ? (((actorSeat + 1 + crypto.randomInt(3)) % 4) as SeatIndex)
+          : (crypto.randomInt(4) as SeatIndex)
+        : 0;
+
     const raid: ParlorRaidState = {
       id: `raid_${now}`,
       kind,
@@ -1853,6 +2002,13 @@ export class RoomManager {
       endsAt: now + durationMs,
       hiddenSeats: [],
       triggeredBy: actor.name,
+      ...(kind === 'hot_bomb'
+        ? {
+            bombHolderSeat: starterSeat,
+            bombPassCount: 0,
+            bombLockedUntil: now + 350,
+          }
+        : {}),
     };
     room.activeRaid = raid;
 
@@ -1861,14 +2017,32 @@ export class RoomManager {
         ? '🚨 POLICE RAID!! Hide your tiles & drink tea in 5s!'
         : kind === 'blackout'
           ? '💡 FUSE BLEW!! Kowloon Parlor Blackout — Flashlights ON!'
-          : '🪑 MUSICAL CHAIRS!! Everyone scramble!';
+          : kind === 'hot_bomb'
+            ? `💣 HOT POTATO BOMB!! ${room.seats[starterSeat].name} is holding the live bomb — PASS IT FAST!!`
+            : '🪑 MUSICAL CHAIRS!! Everyone scramble!';
     this.pushSystemOrBotChat(room, null, '🚨 Parlor Event', label);
     this.broadcastRoom(room);
 
-    this.clearRaidTimer(room);
+    if (room.raidTimer) {
+      clearTimeout(room.raidTimer);
+      room.raidTimer = null;
+    }
+    if (room.raidBombBotTimer) {
+      clearTimeout(room.raidBombBotTimer);
+      room.raidBombBotTimer = null;
+    }
+
+    if (kind === 'hot_bomb') {
+      this.scheduleHotBombBotPass(room, raid.id);
+    }
+
     room.raidTimer = setTimeout(() => {
       const cur = this.rooms.get(room.code);
       if (!cur || cur.activeRaid?.id !== raid.id) return;
+      if (cur.raidBombBotTimer) {
+        clearTimeout(cur.raidBombBotTimer);
+        cur.raidBombBotTimer = null;
+      }
       if (raid.kind === 'police_raid') {
         const caughtNames: string[] = [];
         for (const s of [0, 1, 2, 3] as SeatIndex[]) {
@@ -1887,12 +2061,399 @@ export class RoomManager {
             ? `Busted ${caughtNames.join(', ')} holding tiles! Fine: -${cur.rulesetId === 'riichi' ? '500' : '50'} pts!`
             : 'Just drinking tea? Carry on, citizens! 🍵',
         );
+      } else if (raid.kind === 'hot_bomb' && cur.activeRaid.bombHolderSeat !== undefined) {
+        const boomSeat = cur.activeRaid.bombHolderSeat;
+        const victim = cur.seats[boomSeat];
+        const penalty = cur.rulesetId === 'riichi' ? 600 : 90;
+        const share = cur.rulesetId === 'riichi' ? 200 : 30;
+        victim.score =
+          cur.rulesetId === 'orama-18'
+            ? Math.max(0, victim.score - penalty)
+            : victim.score - penalty;
+        for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+          if (s !== boomSeat) {
+            cur.seats[s].score += share;
+          }
+        }
+        this.broadcastJson(cur, {
+          type: 'chaos_event',
+          id: Date.now() + Math.random(),
+          fromGuestId: 'parlor:bomb',
+          fromName: '💣 Hot Potato Bomb',
+          fromSeat: boomSeat,
+          targetSeat: boomSeat,
+          kind: 'hot_bomb_boom',
+          tileKind: null,
+          rantText: `💥 BOOM!! ${victim.name} blew up (-${penalty} pts)!`,
+          timestamp: Date.now(),
+        });
+        this.pushSystemOrBotChat(
+          cur,
+          boomSeat,
+          '💥 KABOOM!',
+          `${victim.name} was still holding the Hot Potato Bomb! -${penalty} pts split among survivors!`,
+        );
       }
       cur.activeRaid = null;
       cur.raidTimer = null;
       this.broadcastRoom(cur);
     }, durationMs);
 
+    return true;
+  }
+
+  /** Pass the sizzling Fall Guys Hot Potato Bomb onto another seat! */
+  passRaidBomb(code: string, actor: GuestSession, targetSeat: SeatIndex): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || !room.activeRaid || room.activeRaid.kind !== 'hot_bomb') return false;
+    const fromSeat = this.findSeatForGuest(room, actor.guestId);
+    if (fromSeat === null || room.activeRaid.bombHolderSeat !== fromSeat) return false;
+    if (![0, 1, 2, 3].includes(targetSeat) || targetSeat === fromSeat) return false;
+    const now = Date.now();
+    if (room.activeRaid.bombLockedUntil && now < room.activeRaid.bombLockedUntil) return false;
+    return this.executeBombTransfer(room, fromSeat, targetSeat, actor.guestId, actor.name);
+  }
+
+  private executeBombTransfer(
+    room: RoomRecord,
+    fromSeat: SeatIndex,
+    targetSeat: SeatIndex,
+    fromGuestId: string,
+    fromName: string,
+  ): boolean {
+    if (!room.activeRaid || room.activeRaid.kind !== 'hot_bomb') return false;
+    const now = Date.now();
+    room.activeRaid = {
+      ...room.activeRaid,
+      bombHolderSeat: targetSeat,
+      bombPassCount: (room.activeRaid.bombPassCount ?? 0) + 1,
+      bombLockedUntil: now + 500,
+    };
+    this.broadcastJson(room, {
+      type: 'chaos_event',
+      id: now + Math.random(),
+      fromGuestId,
+      fromName,
+      fromSeat,
+      targetSeat,
+      kind: 'hot_bomb_toss',
+      tileKind: null,
+      rantText: `💣 ${fromName} chucked the bomb at ${room.seats[targetSeat].name}!!`,
+      timestamp: now,
+    });
+    this.broadcastRoom(room);
+    this.scheduleHotBombBotPass(room, room.activeRaid.id);
+    return true;
+  }
+
+  private scheduleHotBombBotPass(room: RoomRecord, raidId: string): void {
+    if (room.raidBombBotTimer) {
+      clearTimeout(room.raidBombBotTimer);
+      room.raidBombBotTimer = null;
+    }
+    const holder = room.activeRaid?.bombHolderSeat;
+    if (holder === undefined || room.seats[holder].kind !== 'bot') return;
+    const delay = 850 + crypto.randomInt(750);
+    room.raidBombBotTimer = setTimeout(() => {
+      const cur = this.rooms.get(room.code);
+      if (!cur || cur.activeRaid?.id !== raidId || cur.activeRaid.bombHolderSeat !== holder) return;
+      const others = ([0, 1, 2, 3] as SeatIndex[]).filter((s) => s !== holder);
+      const humans = others.filter((s) => cur.seats[s].kind === 'human');
+      const target =
+        humans.length > 0 && crypto.randomInt(100) < 55
+          ? humans[crypto.randomInt(humans.length)]!
+          : others[crypto.randomInt(others.length)]!;
+      const botSlot = cur.seats[holder];
+      this.executeBombTransfer(
+        cur,
+        holder,
+        target,
+        `bot:${botSlot.personaId ?? holder}`,
+        botSlot.name,
+      );
+    }, delay);
+  }
+
+  /** Liar's Bar / Buckshot Roulette: Start a synced 6-Chamber Parlor Roulette Showdown! */
+  startParlorRoulette(code: string, actor: GuestSession): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || !this.isRoomMemberOrSpectator(room, actor.guestId)) return false;
+    if (room.roulette && !room.roulette.finished) return false;
+    const now = Date.now();
+    const actorSeat = this.findSeatForGuest(room, actor.guestId) ?? 0;
+    const pot = room.rulesetId === 'riichi' ? 1000 : 100;
+    room.rouletteLiveIndex = crypto.randomInt(6);
+    room.rouletteSeq += 1;
+    room.roulette = {
+      id: `roul_${now}`,
+      chambersTotal: 6,
+      currentIndex: 0,
+      turnSeat: actorSeat,
+      pot,
+      turnDeadlineAt: now + 7000,
+      startedBy: actor.name,
+      finished: false,
+      lastShot: null,
+    };
+    this.pushSystemOrBotChat(
+      room,
+      actorSeat,
+      '🎲 Parlor Roulette',
+      `${actor.name} slammed a 6-chamber cartoon revolver on the table! 1 Live, 5 Blanks — Pot: ${pot} pts!`,
+    );
+    this.broadcastRoom(room);
+    this.scheduleRouletteTurn(room, room.roulette.id);
+    return true;
+  }
+
+  /** Pull the cartoon revolver trigger on yourself (courage bonus!) OR aim at an opponent (Buckshot mind-game!) */
+  pullRouletteTrigger(code: string, actor: GuestSession, target: SeatIndex | 'self'): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || !room.roulette || room.roulette.finished) return false;
+    const seat = this.findSeatForGuest(room, actor.guestId);
+    if (seat === null || seat !== room.roulette.turnSeat) return false;
+    const targetSeat: SeatIndex =
+      target === 'self'
+        ? seat
+        : [0, 1, 2, 3].includes(target)
+          ? target
+          : seat;
+    return this.executeRoulettePull(room, seat, targetSeat);
+  }
+
+  private executeRoulettePull(
+    room: RoomRecord,
+    actorSeat: SeatIndex,
+    targetSeat: SeatIndex,
+  ): boolean {
+    const r = room.roulette;
+    if (!r || r.finished) return false;
+    if (room.rouletteTimer) {
+      clearTimeout(room.rouletteTimer);
+      room.rouletteTimer = null;
+    }
+
+    const now = Date.now();
+    const wasLive = r.currentIndex === room.rouletteLiveIndex || r.currentIndex >= r.chambersTotal - 1;
+    const actorSlot = room.seats[actorSeat];
+    const targetSlot = room.seats[targetSeat];
+    const isSelf = targetSeat === actorSeat;
+    const riichiMult = room.rulesetId === 'riichi' ? 10 : 1;
+    let delta = 0;
+
+    if (wasLive) {
+      const hitLoss = 150 * riichiMult;
+      const gain = isSelf ? 50 * riichiMult : r.pot + hitLoss;
+      targetSlot.score =
+        room.rulesetId === 'orama-18'
+          ? Math.max(0, targetSlot.score - hitLoss)
+          : targetSlot.score - hitLoss;
+      if (isSelf) {
+        for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+          if (s !== actorSeat) room.seats[s].score += gain;
+        }
+        delta = -hitLoss;
+      } else {
+        actorSlot.score += gain;
+        delta = gain;
+      }
+
+      room.rouletteSeq += 1;
+      room.roulette = {
+        ...r,
+        finished: true,
+        lastShot: {
+          seq: room.rouletteSeq,
+          actorSeat,
+          actorName: actorSlot.name,
+          targetSeat,
+          targetName: targetSlot.name,
+          wasLive: true,
+          delta,
+        },
+      };
+
+      const msg = isSelf
+        ? `💥 BANG!! ${actorSlot.name} pulled the LIVE shell (-${hitLoss} pts)!!`
+        : `💥 BULLSEYE!! ${actorSlot.name} blasted ${targetSlot.name} with the LIVE shell (+${gain} pts)!!`;
+      this.broadcastJson(room, {
+        type: 'chaos_event',
+        id: now + Math.random(),
+        fromGuestId: actorSlot.guestId ?? `bot:${actorSlot.personaId ?? actorSeat}`,
+        fromName: actorSlot.name,
+        fromSeat: actorSeat,
+        targetSeat,
+        kind: 'roulette_boom',
+        tileKind: null,
+        rantText: msg,
+        timestamp: now,
+      });
+      this.pushSystemOrBotChat(room, targetSeat, '🔫 ROULETTE BOOM!', msg);
+      this.broadcastRoom(room);
+
+      const finishedId = r.id;
+      room.rouletteTimer = setTimeout(() => {
+        const cur = this.rooms.get(room.code);
+        if (!cur || cur.roulette?.id !== finishedId) return;
+        cur.roulette = null;
+        cur.rouletteTimer = null;
+        this.broadcastRoom(cur);
+      }, 2800);
+      return true;
+    }
+
+    // BLANK chamber!
+    if (isSelf) {
+      const courage = 50 * riichiMult;
+      actorSlot.score += courage;
+      delta = courage;
+    } else {
+      const backfire = 100 * riichiMult;
+      actorSlot.score =
+        room.rulesetId === 'orama-18'
+          ? Math.max(0, actorSlot.score - backfire)
+          : actorSlot.score - backfire;
+      delta = -backfire;
+    }
+
+    const nextIndex = r.currentIndex + 1;
+    const nextTurn = ((actorSeat + 1) % 4) as SeatIndex;
+    room.rouletteSeq += 1;
+    room.roulette = {
+      ...r,
+      currentIndex: nextIndex,
+      turnSeat: nextTurn,
+      pot: r.pot + 25 * riichiMult,
+      turnDeadlineAt: now + 7000,
+      lastShot: {
+        seq: room.rouletteSeq,
+        actorSeat,
+        actorName: actorSlot.name,
+        targetSeat,
+        targetName: targetSlot.name,
+        wasLive: false,
+        delta,
+      },
+    };
+
+    const clickMsg = isSelf
+      ? `😮‍💨 *CLICK!* ${actorSlot.name} survived! (+${delta} pts) — ${r.chambersTotal - nextIndex} shells left!`
+      : `🤡 *CLICK!* ${actorSlot.name} shot a BLANK at ${targetSlot.name} (${delta} pts backfire)!`;
+    this.broadcastJson(room, {
+      type: 'chaos_event',
+      id: now + Math.random(),
+      fromGuestId: actorSlot.guestId ?? `bot:${actorSlot.personaId ?? actorSeat}`,
+      fromName: actorSlot.name,
+      fromSeat: actorSeat,
+      targetSeat,
+      kind: 'roulette_click',
+      tileKind: null,
+      rantText: clickMsg,
+      timestamp: now,
+    });
+    this.broadcastRoom(room);
+    this.scheduleRouletteTurn(room, r.id);
+    return true;
+  }
+
+  private scheduleRouletteTurn(room: RoomRecord, rouletteId: string): void {
+    if (room.rouletteTimer) {
+      clearTimeout(room.rouletteTimer);
+      room.rouletteTimer = null;
+    }
+    const r = room.roulette;
+    if (!r || r.id !== rouletteId || r.finished) return;
+    const turnSlot = room.seats[r.turnSeat];
+    const delay = turnSlot.kind === 'bot' ? 1450 : 7000;
+    room.rouletteTimer = setTimeout(() => {
+      const cur = this.rooms.get(room.code);
+      if (!cur || cur.roulette?.id !== rouletteId || cur.roulette.finished) return;
+      const actorSeat = cur.roulette.turnSeat;
+      let targetSeat: SeatIndex = actorSeat;
+      // Bots cheekily aim at an opponent when odds get spicy (<= 3 chambers left)!
+      const remaining = cur.roulette.chambersTotal - cur.roulette.currentIndex;
+      if (cur.seats[actorSeat].kind === 'bot' && remaining <= 3 && crypto.randomInt(100) < 40) {
+        const others = ([0, 1, 2, 3] as SeatIndex[]).filter((s) => s !== actorSeat);
+        targetSeat = others[crypto.randomInt(others.length)]!;
+      }
+      this.executeRoulettePull(cur, actorSeat, targetSeat);
+    }, delay);
+  }
+
+  /** Liar's Bar / Among Us Spotlight: Call out whether an opponent is Tenpai (1 tile from winning) — NEVER leaks tiles! */
+  callTenpaiBluff(
+    code: string,
+    actor: GuestSession,
+    targetSeat: SeatIndex,
+    claim: 'tenpai' | 'bluff',
+  ): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || !room.hand || room.hand.phase === 'finished') return false;
+    if (room.hand.turnNumber < 4) return false;
+    const callerSeat = this.findSeatForGuest(room, actor.guestId);
+    if (callerSeat === null || callerSeat === targetSeat) return false;
+    if (![0, 1, 2, 3].includes(targetSeat)) return false;
+    if (room.bluffCalledSeats.includes(callerSeat)) return false;
+
+    const targetHand = room.hand.players[targetSeat];
+    if (targetHand.isRiichi) return false;
+
+    room.bluffCalledSeats = [...room.bluffCalledSeats, callerSeat];
+
+    // Check Tenpai strictly server-side (zero hidden tiles ever exposed!)
+    let isTenpai = false;
+    const concealed = targetHand.concealed;
+    if (concealed.length % 3 === 1) {
+      isTenpai =
+        getWaitingTiles(concealed, targetHand.melds.length, room.rulesetId, targetHand.melds)
+          .length > 0;
+    } else if (concealed.length % 3 === 2) {
+      for (let i = 0; i < concealed.length; i += 1) {
+        const sub = [...concealed.slice(0, i), ...concealed.slice(i + 1)];
+        if (
+          getWaitingTiles(sub, targetHand.melds.length, room.rulesetId, targetHand.melds).length > 0
+        ) {
+          isTenpai = true;
+          break;
+        }
+      }
+    }
+
+    const correct = claim === 'tenpai' ? isTenpai : !isTenpai;
+    const riichiMult = room.rulesetId === 'riichi' ? 10 : 1;
+    const reward = 100 * riichiMult;
+    const penalty = 50 * riichiMult;
+    const callerSlot = room.seats[callerSeat];
+    const targetSlot = room.seats[targetSeat];
+
+    if (correct) {
+      callerSlot.score += reward;
+    } else {
+      callerSlot.score =
+        room.rulesetId === 'orama-18'
+          ? Math.max(0, callerSlot.score - penalty)
+          : callerSlot.score - penalty;
+      targetSlot.score += penalty;
+    }
+
+    const verdict = correct
+      ? `🔍 BUSTED!! ${callerSlot.name} nailed it — ${targetSlot.name} ${isTenpai ? 'IS TENPAI!!' : 'IS BLUFFING (NOT READY)!!'} (+${reward} pts)`
+      : `🤡 FALSE CALL!! ${callerSlot.name} guessed wrong on ${targetSlot.name} (-${penalty} pts)!!`;
+
+    this.broadcastJson(room, {
+      type: 'chaos_event',
+      id: Date.now() + Math.random(),
+      fromGuestId: actor.guestId,
+      fromName: actor.name,
+      fromSeat: callerSeat,
+      targetSeat: correct ? targetSeat : callerSeat,
+      kind: 'bluff_call',
+      tileKind: null,
+      rantText: verdict,
+      timestamp: Date.now(),
+    });
+    this.pushSystemOrBotChat(room, callerSeat, '🔍 Tenpai Check', verdict);
+    this.broadcastRoom(room);
     return true;
   }
 
@@ -1984,6 +2545,17 @@ export class RoomManager {
       'chair_throw',
       'bottle_smash',
       'rude_finger',
+      'blue_shell',
+      'lightning_shrink',
+      'blooper_ink',
+      'rainbow_star',
+      'banana_slip',
+      'golden_cat',
+      'hot_bomb_toss',
+      'hot_bomb_boom',
+      'roulette_click',
+      'roulette_boom',
+      'bluff_call',
     ]);
     if (!validKinds.has(input.kind)) return false;
 
@@ -2085,8 +2657,31 @@ export class RoomManager {
       timestamp: Date.now(),
     });
 
+    // Mario Kart Item Box playful parlor chip bounty (rate-limited to 1 per 12s per player!)
+    let arcadeScoreChanged = false;
+    if ((input.kind === 'blue_shell' || input.kind === 'golden_cat') && fromSeat !== null) {
+      const nowBonus = Date.now();
+      const prevBonus = room.lastItemChipBonusAt.get(sender.guestId) ?? 0;
+      if (nowBonus - prevBonus >= 12_000) {
+        room.lastItemChipBonusAt.set(sender.guestId, nowBonus);
+        const mult = room.rulesetId === 'riichi' ? 10 : 1;
+        if (input.kind === 'blue_shell' && targetSeat !== null && targetSeat !== fromSeat) {
+          const bounty = 80 * mult;
+          const victim = room.seats[targetSeat];
+          const actual = room.rulesetId === 'orama-18' ? Math.min(victim.score, bounty) : bounty;
+          victim.score -= actual;
+          room.seats[fromSeat].score += actual;
+          arcadeScoreChanged = true;
+        } else if (input.kind === 'golden_cat') {
+          room.seats[fromSeat].score += 60 * mult;
+          arcadeScoreChanged = true;
+        }
+      }
+    }
+
     // Keep room state (Chaos Awards, scores, bot chat, grudge levels) synced on impactful events!
     if (
+      arcadeScoreChanged ||
       input.kind === 'table_flip' ||
       input.kind === 'peek_caught' ||
       (targetSeat !== null && room.seats[targetSeat].kind === 'bot' && !nonHostile.has(input.kind))
@@ -2421,6 +3016,9 @@ export class RoomManager {
       botSpeed: room.botSpeed,
       partyModifiers: room.partyModifiers,
       activeRaid: room.activeRaid,
+      roulette: room.roulette,
+      tableJoker: room.tableJoker,
+      bluffCalledSeats: room.bluffCalledSeats,
       loanSharkOffer: room.loanSharkOffer,
       whiteboardStrokes: room.whiteboardStrokes,
     };

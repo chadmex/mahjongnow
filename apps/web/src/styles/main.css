@@ -16,6 +16,7 @@
   --font-serif-cjk: 'Noto Serif TC', 'Songti SC', Georgia, serif;
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-snappy: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
 
   /* 3D Tile & Depth defaults (overridden live by ThemeProvider) */
   --tile-depth-color: #19694f;
@@ -9518,6 +9519,861 @@ input:focus-visible {
   .mj-modal {
     max-height: 92dvh;
     padding: 12px 14px max(12px, env(safe-area-inset-bottom));
+  }
+}
+
+/* ==========================================================================
+   Arcade Experience & Party Juice Layer (Hong Kong Parlor Craft)
+   Mario Kart ? Item Box, Live Enamel Ranks, Final Lap, Balatro Cascade,
+   Hot Potato Bomb, Parlor Roulette & Fall Guys Victory Podium
+   ========================================================================== */
+
+/* Tactile Spring Keycap Feel (press squish -> crisp bounce rebound) */
+.mj-btn,
+.mj-chaos-btn,
+.mj-mobile-fab-btn,
+.mj-tile-cta {
+  transition:
+    transform 150ms var(--ease-bounce),
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 150ms ease;
+}
+
+.mj-btn:active:not(:disabled),
+.mj-chaos-btn:active:not(:disabled),
+.mj-mobile-fab-btn:active:not(:disabled),
+.mj-tile-cta:active:not(:disabled) {
+  transform: translateY(1.5px) scale(0.95);
+}
+
+/* Live Enamel Rank Pills Pinned to Wind Medallion Corner (0px extra badge width!) */
+.mj-wind-medallion {
+  position: relative;
+  overflow: visible;
+}
+
+.mj-rank-pill {
+  position: absolute;
+  top: -7px;
+  left: -8px;
+  z-index: 4;
+  min-width: 24px;
+  padding: 1px 4px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 900;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  text-align: center;
+  border: 1.5px solid rgba(15, 11, 8, 0.92);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.mj-rank-pill.is-rank-1,
+.mj-viewer-rank-crest.is-rank-1,
+.mj-podium-medal.is-rank-1 {
+  background: linear-gradient(155deg, #fde047 0%, #eab308 55%, #b45309 100%);
+  color: #1c1205;
+}
+
+.mj-rank-pill.is-rank-2,
+.mj-viewer-rank-crest.is-rank-2,
+.mj-podium-medal.is-rank-2 {
+  background: linear-gradient(155deg, #f1f5f9 0%, #cbd5e1 60%, #64748b 100%);
+  color: #0f172a;
+}
+
+.mj-rank-pill.is-rank-3,
+.mj-viewer-rank-crest.is-rank-3,
+.mj-podium-medal.is-rank-3 {
+  background: linear-gradient(155deg, #fdba74 0%, #c26d35 60%, #7c2d12 100%);
+  color: #fff7ed;
+}
+
+.mj-rank-pill.is-rank-4,
+.mj-viewer-rank-crest.is-rank-4,
+.mj-podium-medal.is-rank-4 {
+  background: linear-gradient(155deg, #57534e 0%, #292524 100%);
+  color: #e7e5e4;
+}
+
+.mj-viewer-rank-crest {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 900;
+  line-height: 1.3;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+/* Mario Kart ? Mystery Item Box (mounted cleanly in .mj-right-hud-column) */
+@keyframes mjItemBoxPulse {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+    box-shadow: 0 6px 18px rgba(234, 179, 8, 0.38), 0 0 0 2px rgba(253, 224, 71, 0.55);
+  }
+  50% {
+    transform: translateY(-2px) scale(1.045);
+    box-shadow: 0 10px 26px rgba(234, 179, 8, 0.62), 0 0 0 4px rgba(253, 224, 71, 0.78);
+  }
+}
+
+@keyframes mjItemReelBounce {
+  0%, 100% { transform: scale(1) rotate(-4deg); }
+  50% { transform: scale(1.18) rotate(4deg); }
+}
+
+.mj-arcade-item-box {
+  pointer-events: auto;
+  position: relative;
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  border-radius: 14px;
+  border: 2px solid rgba(217, 169, 89, 0.42);
+  background: linear-gradient(155deg, rgba(36, 26, 20, 0.94) 0%, rgba(19, 14, 11, 0.96) 100%);
+  color: #f8eedc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 240, 210, 0.14);
+  transition: transform 160ms var(--ease-bounce), border-color 160ms ease, box-shadow 180ms ease;
+}
+
+.mj-arcade-item-box:disabled {
+  cursor: default;
+  opacity: 0.86;
+}
+
+.mj-arcade-item-box.is-ready {
+  border-color: #fde047;
+  background: linear-gradient(145deg, #78350f 0%, #b45309 48%, #991b1b 100%);
+  animation: mjItemBoxPulse 1.45s ease-in-out infinite;
+}
+
+.mj-arcade-item-box.is-spinning {
+  border-color: #38bdf8;
+  background: linear-gradient(145deg, #1e3a8a 0%, #7e22ce 55%, #be123c 100%);
+}
+
+.mj-arcade-item-box.is-armed {
+  border-color: #4ade80;
+  background: linear-gradient(145deg, #14532d 0%, #15803d 55%, #065f46 100%);
+  box-shadow: 0 8px 24px rgba(34, 197, 94, 0.48), 0 0 0 2.5px rgba(74, 222, 128, 0.65);
+}
+
+.mj-arcade-item-box.is-armed.is-rarity-jackpot {
+  border-color: #fde047;
+  background: linear-gradient(145deg, #991b1b 0%, #d97706 55%, #ca8a04 100%);
+  animation: mjItemBoxPulse 0.95s ease-in-out infinite;
+}
+
+.mj-arcade-item-box:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.06);
+}
+
+.mj-arcade-item-box:active:not(:disabled) {
+  transform: translateY(1px) scale(0.94);
+}
+
+.mj-arcade-item-box__ring {
+  position: absolute;
+  inset: 2px;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.mj-arcade-item-box__track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 3;
+}
+
+.mj-arcade-item-box__fill {
+  fill: none;
+  stroke: #facc15;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 280ms var(--ease-spring);
+}
+
+.mj-arcade-item-box.is-armed .mj-arcade-item-box__fill {
+  stroke: #86efac;
+}
+
+.mj-arcade-item-box__icon {
+  position: relative;
+  z-index: 2;
+  font-size: 22px;
+  font-weight: 900;
+  line-height: 1;
+  font-family: var(--font-display);
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+.mj-arcade-item-box.is-spinning .mj-arcade-item-box__icon {
+  animation: mjItemReelBounce 0.18s ease-in-out infinite;
+}
+
+.mj-arcade-item-box__tag {
+  position: relative;
+  z-index: 2;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: #fef3c7;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+/* Compact Table Joker Bounty Pill inside Right HUD Column */
+.mj-joker-mini-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 152px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(217, 169, 89, 0.44);
+  background: linear-gradient(160deg, rgba(36, 25, 16, 0.9) 0%, rgba(20, 15, 12, 0.92) 100%);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+  color: #f9efd9;
+  font-size: 10.5px;
+}
+
+.mj-joker-mini-pill__emoji {
+  font-size: 14px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.mj-joker-mini-pill__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.mj-joker-mini-pill__text strong {
+  font-size: 10px;
+  font-weight: 800;
+  color: #fde68a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mj-joker-mini-pill__text small {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  color: #86efac;
+}
+
+/* Mario Kart FINAL LAP HUD Tension + Subtle Crimson Edge Glow */
+@keyframes mjFinalLapGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.55), 0 0 12px rgba(220, 38, 38, 0.32);
+  }
+  50% {
+    box-shadow: 0 0 0 2px rgba(251, 146, 60, 0.85), 0 0 20px rgba(239, 68, 68, 0.58);
+  }
+}
+
+.mj-hud-capsule.is-final-lap {
+  border-color: rgba(239, 68, 68, 0.72);
+  background: linear-gradient(90deg, rgba(46, 16, 14, 0.94) 0%, rgba(88, 22, 18, 0.92) 100%);
+  animation: mjFinalLapGlow 1.3s ease-in-out infinite;
+}
+
+.mj-hud-capsule.is-last-four [data-testid='wall-remaining'] strong {
+  color: #fca5a5;
+}
+
+.mj-3d-stage.is-final-lap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  box-shadow: inset 0 0 58px rgba(185, 28, 28, 0.28);
+  transition: box-shadow 350ms ease;
+}
+
+/* Skewed Non-Blocking FINAL LAP Ribbon & Round-Start Broadcast Ribbon */
+@keyframes mjRibbonSweep {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -14px) skewX(-8deg) scale(0.86);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(-50%, 0) skewX(-8deg) scale(1.02);
+  }
+  84% {
+    opacity: 1;
+    transform: translate(-50%, 0) skewX(-8deg) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -10px) skewX(-8deg) scale(0.95);
+  }
+}
+
+.mj-final-lap-ribbon {
+  position: absolute;
+  top: 56px;
+  left: 50%;
+  z-index: 38;
+  pointer-events: none;
+  padding: 7px 20px;
+  border-radius: 10px;
+  border: 2px solid #fde047;
+  background: linear-gradient(125deg, #991b1b 0%, #dc2626 55%, #b45309 100%);
+  color: #fffbeb;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.56);
+  animation: mjRibbonSweep 2.1s var(--ease-spring) forwards;
+}
+
+.mj-round-ribbon {
+  position: absolute;
+  top: 56px;
+  left: 50%;
+  z-index: 34;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 18px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(217, 169, 89, 0.65);
+  background: linear-gradient(160deg, rgba(28, 20, 14, 0.94) 0%, rgba(16, 26, 21, 0.94) 100%);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.54);
+  max-width: min(90vw, 440px);
+  text-align: center;
+  animation: mjRibbonSweep 2.2s var(--ease-spring) forwards;
+}
+
+.mj-round-ribbon__hand {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #fde68a;
+}
+
+.mj-round-ribbon__joker {
+  font-size: 11px;
+  font-weight: 700;
+  color: #e7e2d7;
+}
+
+/* Floating Arcade Perimeter Callouts (Max 4, zero center table obstruction!) */
+@keyframes mjFloatCallout {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.86);
+  }
+  16% {
+    opacity: 1;
+    transform: translateY(0) scale(1.03);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-6px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.96);
+  }
+}
+
+.mj-float-callout-layer {
+  position: absolute;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 36;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.mj-float-callout {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  animation: mjFloatCallout 1.75s var(--ease-spring) forwards;
+}
+
+.mj-float-callout.is-gold {
+  background: linear-gradient(135deg, #ca8a04 0%, #eab308 100%);
+  color: #1c1205;
+}
+
+.mj-float-callout.is-emerald {
+  background: linear-gradient(135deg, #047857 0%, #10b981 100%);
+  color: #ecfdf5;
+}
+
+.mj-float-callout.is-crimson {
+  background: linear-gradient(135deg, #991b1b 0%, #dc2626 100%);
+  color: #fef2f2;
+}
+
+.mj-float-callout.is-chaos {
+  background: linear-gradient(135deg, #7c2d12 0%, #ea580c 100%);
+  color: #fff7ed;
+}
+
+/* Rainbow Star Shield 10s Screen Invincibility Aura */
+@keyframes mjRainbowBorder {
+  0% { box-shadow: inset 0 0 0 4px #facc15, inset 0 0 38px rgba(250, 204, 21, 0.42); }
+  33% { box-shadow: inset 0 0 0 4px #34d399, inset 0 0 38px rgba(52, 211, 153, 0.42); }
+  66% { box-shadow: inset 0 0 0 4px #38bdf8, inset 0 0 38px rgba(56, 189, 248, 0.42); }
+  100% { box-shadow: inset 0 0 0 4px #facc15, inset 0 0 38px rgba(250, 204, 21, 0.42); }
+}
+
+.mj-star-shield-aura {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 28;
+  animation: mjRainbowBorder 1.1s linear infinite;
+}
+
+.mj-star-shield-aura > span {
+  position: absolute;
+  top: 52px;
+  right: 16px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ca8a04, #10b981, #2563eb);
+  color: #ffffff;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+/* Hot Potato Bomb & Parlor Roulette Raid Banner Upgrades */
+.mj-raid-banner.is-hot_bomb {
+  border-color: #f97316;
+  background: linear-gradient(135deg, rgba(124, 22, 16, 0.96) 0%, rgba(154, 52, 18, 0.94) 100%);
+}
+
+.mj-raid-banner.is-roulette {
+  border-color: #eab308;
+  background: linear-gradient(135deg, rgba(24, 22, 20, 0.96) 0%, rgba(56, 36, 16, 0.95) 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.mj-roulette-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.mj-roulette-chambers {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mj-chamber-pip {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(253, 224, 71, 0.72);
+}
+
+.mj-chamber-pip.is-loaded {
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.75);
+}
+
+.mj-chamber-pip.is-spent {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.mj-roulette-pot {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.2);
+  color: #fde047;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.mj-roulette-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* Balatro Score Cascade + Table Joker Payout + Fall Guys Victory Podium */
+@keyframes mjFanPopIn {
+  0% {
+    opacity: 0;
+    transform: translateX(-10px) scale(0.94);
+  }
+  70% {
+    opacity: 1;
+    transform: translateX(2px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.mj-fan-item.is-pending {
+  opacity: 0;
+  transform: translateX(-8px);
+}
+
+.mj-fan-item.is-pop {
+  animation: mjFanPopIn 220ms var(--ease-bounce) forwards;
+}
+
+@keyframes mjBalatroFlame {
+  0%, 100% {
+    text-shadow: 0 0 8px rgba(251, 146, 60, 0.55), 0 0 18px rgba(239, 68, 68, 0.35);
+    transform: scale(1);
+  }
+  50% {
+    text-shadow: 0 0 14px rgba(253, 224, 71, 0.85), 0 0 26px rgba(239, 68, 68, 0.65);
+    transform: scale(1.04);
+  }
+}
+
+.mj-fan-total.is-balatro-fire {
+  display: inline-block;
+  color: #fde047;
+  animation: mjBalatroFlame 1.1s ease-in-out infinite;
+}
+
+.mj-joker-payout-pill {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  background: linear-gradient(90deg, rgba(161, 98, 7, 0.24) 0%, rgba(21, 128, 61, 0.2) 100%);
+  font-size: 12px;
+  color: #fef3c7;
+}
+
+.mj-joker-payout-pill strong:last-child {
+  font-family: var(--font-mono);
+  color: #86efac;
+  white-space: nowrap;
+}
+
+.mj-crown-banner {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-style: normal;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+}
+
+.mj-crown-banner.is-stolen {
+  background: linear-gradient(90deg, #eab308, #f97316);
+  color: #1c1205;
+}
+
+.mj-crown-banner.is-defended {
+  background: rgba(250, 204, 21, 0.18);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  color: #fde047;
+}
+
+/* Desktop Olympic 4-Col Stepped Podium (2nd | 1st | 3rd | 4th) */
+.mj-party-podium {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: end;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.mj-podium-slot {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 9px 9px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  min-height: 92px;
+  transition: transform 200ms var(--ease-bounce);
+}
+
+.mj-podium-slot.is-rank-1 {
+  min-height: 124px;
+  border-color: rgba(250, 204, 21, 0.72);
+  background: linear-gradient(180deg, rgba(234, 179, 8, 0.2) 0%, var(--bg-surface-elevated) 68%);
+  box-shadow: 0 10px 26px rgba(234, 179, 8, 0.16);
+}
+
+.mj-podium-slot.is-rank-2 {
+  min-height: 108px;
+  border-color: rgba(203, 213, 225, 0.42);
+}
+
+.mj-podium-slot.is-rank-3 {
+  min-height: 98px;
+  border-color: rgba(251, 146, 60, 0.35);
+}
+
+.mj-podium-slot.is-winner {
+  box-shadow: 0 0 0 1.5px rgba(74, 222, 128, 0.6), 0 10px 24px rgba(0, 0, 0, 0.3);
+}
+
+.mj-podium-slot__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.mj-podium-medal {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 900;
+}
+
+.mj-rank-shift {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 900;
+}
+
+.mj-rank-shift.is-up {
+  color: #4ade80;
+}
+
+.mj-rank-shift.is-down {
+  color: #f87171;
+}
+
+.mj-podium-slot__identity {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.mj-podium-slot__name {
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mj-podium-slot__bar-wrap {
+  display: none;
+}
+
+.mj-podium-slot__nums {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+/* Sticky Bottom Rematch Bar inside Result Modal */
+.mj-result-modal .mj-result-actions {
+  position: sticky;
+  bottom: -16px;
+  margin: 12px -18px -16px;
+  padding: 11px 18px max(12px, env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(22, 19, 17, 0.85) 0%, var(--bg-surface) 28%);
+  border-top: 1px solid var(--border-subtle);
+  backdrop-filter: blur(8px);
+  z-index: 5;
+}
+
+/* Mobile Portrait Adjustments (Zero Overlaps + Horizontal Bar Race Podium!) */
+@media (max-width: 720px) {
+  .mj-arcade-item-box {
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
+  }
+
+  .mj-arcade-item-box__icon {
+    font-size: 17px;
+  }
+
+  .mj-arcade-item-box__tag {
+    font-size: 7.5px;
+  }
+
+  .mj-joker-mini-pill {
+    max-width: 112px;
+    padding: 3px 6px;
+  }
+
+  .mj-joker-mini-pill__text strong {
+    font-size: 9px;
+  }
+
+  .mj-final-lap-ribbon {
+    top: 46px;
+    font-size: 11.5px;
+    padding: 5px 14px;
+  }
+
+  .mj-round-ribbon {
+    top: 46px;
+    padding: 5px 12px;
+  }
+
+  .mj-rank-pill {
+    top: -6px;
+    left: -6px;
+    min-width: 20px;
+    font-size: 7.5px;
+    padding: 0 3px;
+  }
+
+  /* Transform 4-col Olympic Pedestal -> 4-Row Animated Horizontal Bar Race ordered 1st..4th! */
+  .mj-party-podium {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .mj-podium-slot,
+  .mj-podium-slot.is-rank-1,
+  .mj-podium-slot.is-rank-2,
+  .mj-podium-slot.is-rank-3 {
+    min-height: 0;
+    padding: 8px 10px;
+    gap: 5px;
+  }
+
+  .mj-podium-slot.is-rank-1 { order: 1; }
+  .mj-podium-slot.is-rank-2 { order: 2; }
+  .mj-podium-slot.is-rank-3 { order: 3; }
+  .mj-podium-slot.is-rank-4 { order: 4; }
+
+  .mj-podium-slot__bar-wrap {
+    display: block;
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+
+  .mj-podium-slot__bar {
+    height: 100%;
+    width: var(--podium-pct, 50%);
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent-primary), var(--accent-gold));
+    transition: width 420ms var(--ease-spring);
+  }
+
+  .mj-podium-slot.is-rank-1 .mj-podium-slot__bar {
+    background: linear-gradient(90deg, #eab308, #fde047);
+  }
+}
+
+/* Mobile Landscape Compact Scaling (height <= 500px) */
+@media (max-height: 500px) and (orientation: landscape) {
+  .mj-arcade-item-box {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+  }
+
+  .mj-arcade-item-box__icon {
+    font-size: 15px;
+  }
+
+  .mj-arcade-item-box__tag {
+    display: none;
+  }
+
+  .mj-joker-mini-pill {
+    display: none;
+  }
+
+  .mj-final-lap-ribbon,
+  .mj-round-ribbon {
+    top: 38px;
+    padding: 4px 12px;
+    font-size: 11px;
+  }
+
+  .mj-float-callout-layer {
+    top: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mj-arcade-item-box.is-ready,
+  .mj-arcade-item-box.is-armed.is-rarity-jackpot,
+  .mj-arcade-item-box.is-spinning .mj-arcade-item-box__icon,
+  .mj-hud-capsule.is-final-lap,
+  .mj-star-shield-aura,
+  .mj-fan-total.is-balatro-fire {
+    animation: none !important;
   }
 }
 

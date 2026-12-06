@@ -20,7 +20,11 @@ export type VrChaosPropKind =
   | 'pop_gun'
   | 'chair_throw'
   | 'bottle_smash'
-  | 'rude_finger';
+  | 'rude_finger'
+  | 'blue_shell'
+  | 'banana_slip'
+  | 'blooper_ink'
+  | 'hot_bomb_toss';
 export type VrHitStyle = 'slap' | 'boxing_punch' | VrChaosPropKind;
 
 export interface VrAvatarRig {
@@ -29,6 +33,7 @@ export interface VrAvatarRig {
   bodyGroup: THREE.Group;
   headPivot: THREE.Group;
   hatGroup: THREE.Group;
+  leaderCrownGroup: THREE.Group;
   faceAccGroup: THREE.Group;
   propeller: THREE.Object3D | null;
   skinMat: THREE.MeshStandardMaterial;
@@ -93,6 +98,9 @@ export interface VrAvatarRig {
   rageLevel: number;
   rageTimer: number;
   steamCooldown: number;
+  chibiTimer: number;
+  starAuraTimer: number;
+  crownPopTimer: number;
   phaseOffset: number;
   basePos: THREE.Vector3;
   baseRotY: number;
@@ -151,6 +159,12 @@ export interface VrChaosSystem {
   triggerTableFlip: (slowMoZeroG?: boolean) => void;
   triggerChairSpin: (side: ChaosSide) => void;
   triggerHatFire: (side: ChaosSide) => void;
+  setLeaderSide: (side: ChaosSide | null) => void;
+  triggerChibiShrink: (sides: ChaosSide[], durationSec?: number) => void;
+  triggerStarShield: (side: ChaosSide, durationSec?: number) => void;
+  setBombHolderSide: (side: ChaosSide | 'bottom' | null, urgency?: number) => void;
+  triggerBombExplosion: (side: ChaosSide | 'bottom') => void;
+  setRouletteAimSide: (side: ChaosSide | 'bottom' | null) => void;
   clearActiveChaos: () => void;
   setPointerAim: (ndcX: number, ndcY: number) => void;
   setAvatarPresence: (
@@ -883,6 +897,186 @@ function makeComicSpeechSprite(text: string, variant: 'rant' | 'bang' = 'rant'):
   return sprite;
 }
 
+/** Mario Kart Spiny Blue Shell (winged royal-blue carapace + white spikes)! */
+function makeSpinyBlueShell(): THREE.Group {
+  const g = new THREE.Group();
+  const shellMat = new THREE.MeshStandardMaterial({
+    color: 0x1d4ed8,
+    roughness: 0.24,
+    metalness: 0.22,
+    emissive: 0x1e40af,
+    emissiveIntensity: 0.22,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+  const spikeMat = new THREE.MeshStandardMaterial({ color: 0xfefce8, roughness: 0.28 });
+
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.46, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    shellMat,
+  );
+  dome.position.y = -0.02;
+  g.add(dome);
+
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.09, 8, 18), trimMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = -0.04;
+  g.add(rim);
+
+  const spikeGeo = new THREE.ConeGeometry(0.085, 0.26, 7);
+  const topSpike = new THREE.Mesh(spikeGeo, spikeMat);
+  topSpike.position.y = 0.52;
+  g.add(topSpike);
+  for (let i = 0; i < 5; i += 1) {
+    const a = (i / 5) * Math.PI * 2;
+    const s = new THREE.Mesh(spikeGeo, spikeMat);
+    s.position.set(Math.cos(a) * 0.3, 0.28, Math.sin(a) * 0.3);
+    s.rotation.set(Math.sin(a) * 0.72, 0, -Math.cos(a) * 0.72);
+    g.add(s);
+  }
+
+  // Mini white wings on sides
+  const wingGeo = new THREE.BoxGeometry(0.32, 0.08, 0.2);
+  const lw = new THREE.Mesh(wingGeo, trimMat);
+  lw.position.set(-0.52, 0.14, 0);
+  lw.rotation.z = 0.32;
+  const rw = new THREE.Mesh(wingGeo, trimMat);
+  rw.position.set(0.52, 0.14, 0);
+  rw.rotation.z = -0.32;
+  g.add(lw, rw);
+  return g;
+}
+
+/** Mario Kart Giant Banana Peel! */
+function makeBananaPeel(): THREE.Group {
+  const g = new THREE.Group();
+  const peelMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35 });
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x5c3a1e, roughness: 0.7 });
+
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 0.24, 8), stemMat);
+  stem.position.y = 0.34;
+  g.add(stem);
+
+  const petalGeo = new THREE.BoxGeometry(0.18, 0.54, 0.08);
+  for (let i = 0; i < 4; i += 1) {
+    const a = (i / 4) * Math.PI * 2;
+    const petal = new THREE.Mesh(petalGeo, peelMat);
+    petal.position.set(Math.cos(a) * 0.24, 0.06, Math.sin(a) * 0.24);
+    petal.rotation.y = -a;
+    petal.rotation.z = -0.78;
+    g.add(petal);
+  }
+  return g;
+}
+
+/** Fall Guys Hot Potato Tile Bomb (sizzling cartoon sphere bomb + glowing spark)! */
+function makeHotPotatoBomb(): THREE.Group {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.32,
+    metalness: 0.48,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 0.22,
+  });
+  const collarMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.35, metalness: 0.65 });
+  const fuseMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.85 });
+  const sparkMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xf97316,
+    emissiveIntensity: 1.4,
+    roughness: 0.2,
+  });
+
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 12), bodyMat);
+  body.name = 'bombBody';
+  g.add(body);
+
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.14, 10), collarMat);
+  collar.position.y = 0.42;
+  g.add(collar);
+
+  const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.34, 8), fuseMat);
+  fuse.position.set(0.08, 0.62, 0);
+  fuse.rotation.z = -0.42;
+  g.add(fuse);
+
+  const spark = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), sparkMat);
+  spark.position.set(0.18, 0.78, 0);
+  spark.name = 'bombSpark';
+  g.add(spark);
+  return g;
+}
+
+/** Mario Kart Blooper Squid Ink Projectile! */
+function makeInkSplatProp(): THREE.Group {
+  const g = new THREE.Group();
+  const inkMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.14,
+    metalness: 0.22,
+    emissive: 0x312e81,
+    emissiveIntensity: 0.2,
+  });
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), inkMat);
+  g.add(core);
+  for (let i = 0; i < 4; i += 1) {
+    const a = (i / 4) * Math.PI * 2;
+    const drop = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), inkMat);
+    drop.position.set(Math.cos(a) * 0.3, Math.sin(a) * 0.16, Math.sin(a) * 0.26);
+    g.add(drop);
+  }
+  return g;
+}
+
+/** Floating Brushed Gold Leader Crown hovering cleanly above 1st place avatar's hat! */
+function makeFloatingGoldCrown(): THREE.Group {
+  const g = new THREE.Group();
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    metalness: 0.78,
+    roughness: 0.22,
+    emissive: 0xb45309,
+    emissiveIntensity: 0.28,
+  });
+  const velvetMat = new THREE.MeshStandardMaterial({
+    color: 0xb91c1c,
+    roughness: 0.72,
+  });
+  const gemMat = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    emissive: 0x059669,
+    emissiveIntensity: 0.45,
+    roughness: 0.15,
+  });
+
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.38, 0.26, 12), goldMat);
+  g.add(band);
+
+  const cushion = new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 8), velvetMat);
+  cushion.scale.set(1, 0.55, 1);
+  cushion.position.y = 0.08;
+  g.add(cushion);
+
+  const pointGeo = new THREE.ConeGeometry(0.11, 0.32, 5);
+  const orbGeo = new THREE.SphereGeometry(0.06, 8, 6);
+  for (let i = 0; i < 5; i += 1) {
+    const a = (i / 5) * Math.PI * 2;
+    const pt = new THREE.Mesh(pointGeo, goldMat);
+    pt.position.set(Math.cos(a) * 0.4, 0.26, Math.sin(a) * 0.4);
+    g.add(pt);
+    const orb = new THREE.Mesh(orbGeo, goldMat);
+    orb.position.set(Math.cos(a) * 0.4, 0.44, Math.sin(a) * 0.4);
+    g.add(orb);
+  }
+
+  const frontGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), gemMat);
+  frontGem.position.set(0, 0.02, 0.45);
+  g.add(frontGem);
+
+  g.visible = false;
+  return g;
+}
+
 /** Shared 3D prop factory used by thrown projectiles, avatar held hands, AND physical draggable parlor props! */
 export function createChaosPropMesh(
   kind: VrChaosPropKind,
@@ -918,7 +1112,15 @@ export function createChaosPropMesh(
                               ? makeGreenBeerBottle()
                               : kind === 'rude_finger'
                                 ? makeCensorMosaicHand()
-                                : makeFlyingTileProp(tileKind);
+                                : kind === 'blue_shell'
+                                  ? makeSpinyBlueShell()
+                                  : kind === 'banana_slip'
+                                    ? makeBananaPeel()
+                                    : kind === 'blooper_ink'
+                                      ? makeInkSplatProp()
+                                      : kind === 'hot_bomb_toss'
+                                        ? makeHotPotatoBomb()
+                                        : makeFlyingTileProp(tileKind);
 }
 
 /** Wobbling Forehead Plunger stuck right onto a victim's face! */
@@ -1365,6 +1567,10 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
   hatGroup.position.set(0, 1.64, 0);
   headPivot.add(hatGroup);
 
+  const leaderCrownGroup = makeFloatingGoldCrown();
+  leaderCrownGroup.position.set(0, 2.68, 0);
+  headPivot.add(leaderCrownGroup);
+
   // Persistent 3D Slapstick Face Splats, Wobbling Forehead Plunger & Slap Cheek Mark!
   const pieSplat = makeFacePieSplat();
   const tomatoSplat = makeFaceTomatoSplat();
@@ -1420,6 +1626,7 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     bodyGroup,
     headPivot,
     hatGroup,
+    leaderCrownGroup,
     faceAccGroup,
     propeller: null,
     skinMat,
@@ -1484,6 +1691,9 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     rageLevel: 0,
     rageTimer: 0,
     steamCooldown: 0,
+    chibiTimer: 0,
+    starAuraTimer: 0,
+    crownPopTimer: 0,
     phaseOffset: cfg.phase,
     basePos: cfg.pos.clone(),
     baseRotY: cfg.rotY,
@@ -1565,6 +1775,19 @@ export function createVrChaosSystem(): VrChaosSystem {
   const particlesGroup = new THREE.Group();
   group.add(projectilesGroup, particlesGroup);
 
+  // Fall Guys Hot Potato Bomb hovering above the current holder!
+  const floatingBombMesh = makeHotPotatoBomb();
+  floatingBombMesh.scale.setScalar(1.35);
+  floatingBombMesh.visible = false;
+  group.add(floatingBombMesh);
+
+  // Liar's Bar / Buckshot Roulette hovering chrome revolver above center compass!
+  const rouletteGunMesh = makeCartoonRevolver();
+  rouletteGunMesh.scale.setScalar(1.65);
+  rouletteGunMesh.position.set(0, 3.05, 0);
+  rouletteGunMesh.visible = false;
+  group.add(rouletteGunMesh);
+
   // Shared lightweight geometries for comic bursts, confetti, cash bills & table-flip tiles (zero GC churn!)
   const sharedDropGeo = new THREE.SphereGeometry(0.13, 8, 8);
   const sharedStarGeo = new THREE.OctahedronGeometry(0.17, 0);
@@ -1589,6 +1812,11 @@ export function createVrChaosSystem(): VrChaosSystem {
   let tableHopDuration = 0.32;
   let pointerAimX = 0;
   let pointerAimY = 0;
+  let currentLeaderSide: ChaosSide | null = null;
+  let bombHolderSide: ChaosSide | 'bottom' | null = null;
+  let bombUrgency = 0;
+  let rouletteAimSide: ChaosSide | 'bottom' | null = null;
+  let rouletteTargetYaw = 0;
   const MAX_PARTICLES = 140;
   const tmpColor = new THREE.Color();
   const tmpLocal = new THREE.Vector3();
@@ -1628,6 +1856,10 @@ export function createVrChaosSystem(): VrChaosSystem {
       chair_throw: { colors: [0xd1d5db, 0xfacc15, 0xef4444], shape: 'star', count: 18, scale: 1.3 },
       bottle_smash: { colors: [0x22c55e, 0x4ade80, 0xbbf7d0, 0xfef08a], shape: 'star', count: 24, scale: 1.12 },
       rude_finger: { colors: [0xf43f5e, 0xfde047, 0xf8fafc], shape: 'bill', count: 14, scale: 1.2 },
+      blue_shell: { colors: [0x2563eb, 0x38bdf8, 0xfef08a, 0xffffff], shape: 'star', count: 26, scale: 1.48 },
+      banana_slip: { colors: [0xfacc15, 0xfde047, 0xf97316], shape: 'star', count: 14, scale: 1.15 },
+      blooper_ink: { colors: [0x0f172a, 0x1e1b4b, 0x312e81], shape: 'drop', count: 18, scale: 1.32 },
+      hot_bomb_toss: { colors: [0xf97316, 0xef4444, 0xfde047, 0x1e293b], shape: 'drop', count: 26, scale: 1.85, smoke: true },
     };
     const cfg = configs[style];
     const geo =
@@ -2029,6 +2261,73 @@ export function createVrChaosSystem(): VrChaosSystem {
       avatars[side].hatFireTime = 5.5;
     },
 
+    setLeaderSide(side) {
+      if (currentLeaderSide === side) return;
+      currentLeaderSide = side;
+      for (const s of ['top', 'left', 'right'] as ChaosSide[]) {
+        const rig = avatars[s];
+        const isNowLeader = s === side;
+        rig.leaderCrownGroup.visible = isNowLeader;
+        if (isNowLeader) {
+          rig.crownPopTimer = 0.55;
+          spawnBurst(getTargetFacePos(s, avatars).clone().add(new THREE.Vector3(0, 1.3, 0)), 'cash');
+        }
+      }
+    },
+
+    triggerChibiShrink(sides, durationSec = 9.0) {
+      for (const s of sides) {
+        const rig = avatars[s];
+        if (!rig) continue;
+        rig.chibiTimer = Math.max(rig.chibiTimer, durationSec);
+        rig.hitDuration = 1.4;
+        rig.hitTime = Math.max(rig.hitTime, 1.4);
+        rig.shockMouth.visible = true;
+        rig.normalMouth.visible = false;
+        spawnBurst(getTargetFacePos(s, avatars), 'blue_shell');
+      }
+      system.cameraShakeTime = Math.max(system.cameraShakeTime, 0.32);
+      system.cameraShakePower = Math.max(system.cameraShakePower, 0.24);
+    },
+
+    triggerStarShield(side, durationSec = 10.0) {
+      const rig = avatars[side];
+      if (!rig) return;
+      rig.starAuraTimer = Math.max(rig.starAuraTimer, durationSec);
+      spawnRainbowConfetti(getTargetFacePos(side, avatars), 20);
+    },
+
+    setBombHolderSide(side, urgency = 0) {
+      bombHolderSide = side;
+      bombUrgency = THREE.MathUtils.clamp(urgency, 0, 1);
+      floatingBombMesh.visible = side !== null;
+    },
+
+    triggerBombExplosion(side) {
+      bombHolderSide = null;
+      floatingBombMesh.visible = false;
+      const pos =
+        side === 'bottom'
+          ? new THREE.Vector3(0, 2.6, 4.6)
+          : getTargetFacePos(side, avatars).clone().add(new THREE.Vector3(0, 0.6, 0));
+      spawnBurst(pos, 'hot_bomb_toss');
+      spawnBurst(pos, 'firecracker');
+      if (side === 'bottom') {
+        system.triggerPovLaunch(1.32);
+      } else {
+        system.triggerSkyLaunch(side, 1.35);
+      }
+    },
+
+    setRouletteAimSide(side) {
+      rouletteAimSide = side;
+      rouletteGunMesh.visible = side !== null;
+      if (side === 'top') rouletteTargetYaw = 0;
+      else if (side === 'left') rouletteTargetYaw = Math.PI / 2;
+      else if (side === 'right') rouletteTargetYaw = -Math.PI / 2;
+      else if (side === 'bottom') rouletteTargetYaw = Math.PI;
+    },
+
     setPointerAim(ndcX, ndcY) {
       pointerAimX = THREE.MathUtils.clamp(ndcX, -1, 1);
       pointerAimY = THREE.MathUtils.clamp(ndcY, -1, 1);
@@ -2077,6 +2376,11 @@ export function createVrChaosSystem(): VrChaosSystem {
         clearRantBubble(rig);
         rig.chairSpinTime = 0;
         rig.hatFireTime = 0;
+        rig.chibiTimer = 0;
+        rig.starAuraTimer = 0;
+        rig.root.scale.setScalar(1);
+        rig.shirtMat.emissive.setHex(0x000000);
+        rig.shirtMat.emissiveIntensity = 0;
         rig.pieSplatTime = 0;
         rig.tomatoSplatTime = 0;
         rig.coffeeSplatTime = 0;
@@ -2287,6 +2591,52 @@ export function createVrChaosSystem(): VrChaosSystem {
       // Hide seated POV mittens during 360° Freeroam so they don't float awkwardly over the table!
       povHandsGroup.visible = !isFreeWalking;
 
+      // Animate Fall Guys Hot Potato Bomb hovering above holder with escalating sizzle pulse!
+      if (bombHolderSide !== null) {
+        floatingBombMesh.visible = true;
+        const pulseSpeed = 6 + bombUrgency * 22;
+        const pulseScale = 1.3 + Math.sin(t * pulseSpeed) * (0.14 + bombUrgency * 0.18);
+        floatingBombMesh.scale.setScalar(pulseScale);
+        if (bombHolderSide === 'bottom') {
+          floatingBombMesh.position.set(0, 2.35 + Math.sin(t * 7) * 0.14, 4.95);
+        } else {
+          const holderPos = avatars[bombHolderSide].root.position;
+          floatingBombMesh.position.set(
+            holderPos.x,
+            holderPos.y + 4.45 + Math.sin(t * 7) * 0.16,
+            holderPos.z,
+          );
+        }
+        floatingBombMesh.rotation.y = t * (2.2 + bombUrgency * 6);
+        const bombBody = floatingBombMesh.getObjectByName('bombBody') as THREE.Mesh | undefined;
+        if (bombBody) {
+          const bMat = bombBody.material as THREE.MeshStandardMaterial;
+          bMat.emissiveIntensity = 0.25 + (0.5 + 0.5 * Math.sin(t * pulseSpeed)) * (0.4 + bombUrgency * 1.1);
+        }
+        const bombSpark = floatingBombMesh.getObjectByName('bombSpark') as THREE.Mesh | undefined;
+        if (bombSpark) {
+          bombSpark.rotation.x = t * 14;
+          bombSpark.rotation.y = t * 18;
+          bombSpark.scale.setScalar(0.85 + Math.abs(Math.sin(t * 24)) * 0.65);
+        }
+      } else {
+        floatingBombMesh.visible = false;
+      }
+
+      // Animate Parlor Roulette giant chrome revolver floating & spinning toward active seat!
+      if (rouletteAimSide !== null) {
+        rouletteGunMesh.visible = true;
+        rouletteGunMesh.position.set(0, 3.05 + Math.sin(t * 3.8) * 0.16, 0);
+        const dYaw = Math.atan2(
+          Math.sin(rouletteTargetYaw - rouletteGunMesh.rotation.y),
+          Math.cos(rouletteTargetYaw - rouletteGunMesh.rotation.y),
+        );
+        rouletteGunMesh.rotation.y += dYaw * Math.min(1, dtSec * 8.5);
+        rouletteGunMesh.rotation.z = Math.sin(t * 2.6) * 0.08;
+      } else {
+        rouletteGunMesh.visible = false;
+      }
+
       // Animate POV Chrome Cartoon Revolver recoil + comic "BANG!" starburst + smoke ring!
       if (povGunTimer > 0) {
         povGunTimer = Math.max(0, povGunTimer - dtSec);
@@ -2358,6 +2708,39 @@ export function createVrChaosSystem(): VrChaosSystem {
         const isSpeaking = Boolean(speakingSides?.has(side));
 
         // Decay face splats & wobbling forehead plunger!
+        // Mario Kart Lightning Chibi Shrink & Rainbow Star Shield + Floating Gold Leader Crown!
+        if (rig.chibiTimer > 0) {
+          rig.chibiTimer = Math.max(0, rig.chibiTimer - dtSec);
+        }
+        const desiredScale = rig.chibiTimer > 0 ? 0.52 : 1.0;
+        const curScale = rig.root.scale.x;
+        if (Math.abs(curScale - desiredScale) > 0.004) {
+          rig.root.scale.setScalar(THREE.MathUtils.lerp(curScale, desiredScale, Math.min(1, dtSec * 8.5)));
+        }
+
+        if (rig.starAuraTimer > 0) {
+          rig.starAuraTimer = Math.max(0, rig.starAuraTimer - dtSec);
+          rig.shirtMat.emissive.setHSL((t * 1.45 + rig.phaseOffset) % 1, 0.95, 0.45);
+          rig.shirtMat.emissiveIntensity = 0.72;
+          if (rig.starAuraTimer === 0) {
+            rig.shirtMat.emissive.setHex(0x000000);
+            rig.shirtMat.emissiveIntensity = 0;
+          }
+        }
+
+        if (rig.leaderCrownGroup.visible) {
+          if (rig.crownPopTimer > 0) {
+            rig.crownPopTimer = Math.max(0, rig.crownPopTimer - dtSec);
+            const cp = 1 - rig.crownPopTimer / 0.55;
+            const pop = cp < 0.65 ? (cp / 0.65) * 1.24 : 1.24 - ((cp - 0.65) / 0.35) * 0.24;
+            rig.leaderCrownGroup.scale.setScalar(Math.max(0.05, pop));
+          } else {
+            rig.leaderCrownGroup.scale.setScalar(1);
+          }
+          rig.leaderCrownGroup.position.y = 2.68 + Math.sin(t * 3.1 + rig.phaseOffset) * 0.11;
+          rig.leaderCrownGroup.rotation.y = t * 1.15;
+        }
+
         if (rig.pieSplatTime > 0) {
           rig.pieSplatTime = Math.max(0, rig.pieSplatTime - dtSec);
           rig.pieSplat.visible = rig.pieSplatTime > 0;

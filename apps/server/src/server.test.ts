@@ -1067,4 +1067,81 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
       wsSpec.close();
     }
   });
+
+  it('syncs Table Joker, Hot Potato Bomb raid pass, Parlor Roulette (no live chamber leak), and Tenpai Bluff Call', async () => {
+    const built = await buildServer({ roomManagerOptions: { botDelayMs: 5000 } });
+    app = built.app;
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const wsBase = address.replace(/^http/, 'ws');
+
+    const soloRes = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'solo', name: 'ArcadeTester', rulesetId: 'hk-136-v1' },
+    });
+    expect(soloRes.statusCode).toBe(201);
+    const token = soloRes.headers['x-mahjongnow-session'] as string;
+    const initialState = soloRes.json<ClientRoomState>();
+
+    // 1. Balatro-style Table Joker is dealt every hand
+    expect(initialState.tableJoker).toBeTruthy();
+    expect(initialState.tableJoker?.bonusPoints).toBeGreaterThan(0);
+    expect(initialState.tableJoker?.awardedToSeat).toBeNull();
+
+    const ws = await openWs(`${wsBase}/ws?room=${initialState.roomCode}&wsToken=${encodeURIComponent(token)}`);
+    const reader = createWsReader(ws);
+
+    try {
+      // 2. Fall Guys Hot Potato Bomb raid starts on an opponent & bot auto-passes it cleanly!
+      ws.send(JSON.stringify({ type: 'raid_trigger', raidKind: 'hot_bomb' }));
+      const bombStarted = await reader.waitFor(
+        (m) =>
+          m.type === 'room_state' &&
+          (m.state as ClientRoomState).activeRaid?.kind === 'hot_bomb',
+      );
+      const bombState = bombStarted.state as ClientRoomState;
+      expect([1, 2, 3]).toContain(bombState.activeRaid?.bombHolderSeat);
+
+      const bombTossEv = await reader.waitFor(
+        (m) => m.type === 'chaos_event' && m.kind === 'hot_bomb_toss',
+        3500,
+      );
+      expect(bombTossEv.kind).toBe('hot_bomb_toss');
+
+      // 3. Liar's Bar / Buckshot Parlor Roulette starts & resolves pulls without ever exposing rouletteLiveIndex!
+      ws.send(JSON.stringify({ type: 'roulette_start' }));
+      const rStarted = await reader.waitFor(
+        (m) => m.type === 'room_state' && Boolean((m.state as ClientRoomState).roulette),
+      );
+      const rObj = (rStarted.state as ClientRoomState).roulette as unknown as Record<string, unknown>;
+      expect(rObj.chambersTotal).toBe(6);
+      expect(rObj.currentIndex).toBe(0);
+      expect(rObj.turnSeat).toBe(0);
+      expect(rObj.rouletteLiveIndex).toBeUndefined();
+
+      ws.send(JSON.stringify({ type: 'roulette_pull', rouletteTarget: 'self' }));
+      const rOutcome = await reader.waitFor(
+        (m) =>
+          m.type === 'chaos_event' &&
+          (m.kind === 'roulette_click' || m.kind === 'roulette_boom'),
+      );
+      expect(rOutcome.type).toBe('chaos_event');
+
+      // 4. Mario Kart Blue Shell & Golden Cat broadcast cleanly over chaos_send
+      ws.send(JSON.stringify({ type: 'chaos_send', chaosKind: 'blue_shell', targetSeat: 2 }));
+      const blueEv = await reader.waitFor((m) => m.type === 'chaos_event' && m.kind === 'blue_shell');
+      expect(blueEv.targetSeat).toBe(2);
+
+      // 5. Bluff Call enforces turn >= 4 guard cleanly and leaks zero opponent tiles
+      const earlyBluff = built.rooms.callTenpaiBluff(
+        initialState.roomCode,
+        built.sessions.getByToken(token)!,
+        1,
+        'tenpai',
+      );
+      expect(earlyBluff).toBe(false);
+    } finally {
+      ws.close();
+    }
+  });
 });

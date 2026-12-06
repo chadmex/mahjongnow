@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Trophy, RefreshCw, Home, Scale, Eye, Award, Receipt, RotateCcw } from 'lucide-react';
 import { SEAT_WINDS, WIND_LABELS, getNextDoraKind, formatTileShort } from '@mahjongnow/engine';
 import type { ClientRoomState, RulesetId, SeatIndex } from '@mahjongnow/engine';
+import { computeHandSuperlatives, computeSeatStandings, formatRankOrdinal } from '../lib/arcadeRank';
+import { soundEngine } from '../lib/sound';
 import { MahjongTile } from './MahjongTile';
 import { ShameReceiptModal } from './ShameReceiptModal';
 
@@ -26,58 +28,163 @@ export function RoundResultModal({
 }: RoundResultModalProps) {
   const [peekingBoard, setPeekingBoard] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(false);
+  const [revealedFanCount, setRevealedFanCount] = useState<number>(99);
+  const [animatedBasePts, setAnimatedBasePts] = useState<number>(0);
 
   // CRITICAL (Rules of Hooks): Keep ALL hooks unconditionally before any early return!
-  const chaosAwards = useMemo(() => {
-    const entries = room.chaosStats ?? [];
-    if (entries.length === 0) return [];
+  const result = room.hand?.result;
+  const handNumber = room.hand?.handNumber ?? 0;
 
-    const awards: { icon: string; title: string; winner: string; detail: string }[] = [];
-    const mostHit = [...entries].sort((a, b) => b.hitsTaken - a.hitsTaken)[0];
-    if (mostHit && mostHit.hitsTaken >= 2) {
-      awards.push({
-        icon: '🥊',
-        title: 'Punching Bag',
-        winner: mostHit.name,
-        detail: `${mostHit.hitsTaken} hits taken`,
-      });
-    }
-    const mostSniper = [...entries].sort((a, b) => b.hitsDealt - a.hitsDealt)[0];
-    if (mostSniper && mostSniper.hitsDealt >= 2) {
-      awards.push({
-        icon: '🩴',
-        title: 'Chancla Sniper',
-        winner: mostSniper.name,
-        detail: `${mostSniper.hitsDealt} hits landed`,
-      });
-    }
-    const bestParry = [...entries].sort((a, b) => b.parries - a.parries)[0];
-    if (bestParry && bestParry.parries >= 1) {
-      awards.push({
-        icon: '⚡',
-        title: 'Parry God',
-        winner: bestParry.name,
-        detail: `${bestParry.parries} swats`,
-      });
-    }
-    const mostTilted = [...entries].sort((a, b) => b.tableFlips - a.tableFlips)[0];
-    if (mostTilted && mostTilted.tableFlips >= 1) {
-      awards.push({
-        icon: '🤸',
-        title: 'Most Tilted',
-        winner: mostTilted.name,
-        detail: `${mostTilted.tableFlips} table flip${mostTilted.tableFlips > 1 ? 's' : ''}`,
-      });
-    }
-    return awards;
-  }, [room.chaosStats]);
-
-  const rankedSeats = useMemo(
-    () => ([0, 1, 2, 3] as SeatIndex[]).sort((a, b) => room.seats[b].score - room.seats[a].score),
-    [room.seats],
+  const standings = useMemo(
+    () => computeSeatStandings(room.seats, result?.scoreDeltas ?? null),
+    [room.seats, result?.scoreDeltas],
   );
 
-  const result = room.hand?.result;
+  const handSuperlatives = useMemo(
+    () => computeHandSuperlatives(room, standings),
+    [room, standings],
+  );
+
+  const chaosAwards = useMemo(() => {
+    const entries = room.chaosStats ?? [];
+    const awards: { icon: string; title: string; winner: string; detail: string; tone?: string }[] = [];
+
+    for (const sup of handSuperlatives) {
+      awards.push({
+        icon: sup.emoji,
+        title: sup.title,
+        winner: sup.winnerName,
+        detail: sup.detail,
+        tone: sup.tone,
+      });
+    }
+
+    if (entries.length > 0) {
+      const mostHit = [...entries].sort((a, b) => b.hitsTaken - a.hitsTaken)[0];
+      if (mostHit && mostHit.hitsTaken >= 2) {
+        awards.push({
+          icon: '🥊',
+          title: 'Punching Bag',
+          winner: mostHit.name,
+          detail: `${mostHit.hitsTaken} hits taken`,
+          tone: 'crimson',
+        });
+      }
+      const mostSniper = [...entries].sort((a, b) => b.hitsDealt - a.hitsDealt)[0];
+      if (mostSniper && mostSniper.hitsDealt >= 2) {
+        awards.push({
+          icon: '🩴',
+          title: 'Chancla Sniper',
+          winner: mostSniper.name,
+          detail: `${mostSniper.hitsDealt} hits landed`,
+          tone: 'chaos',
+        });
+      }
+      const bestParry = [...entries].sort((a, b) => b.parries - a.parries)[0];
+      if (bestParry && bestParry.parries >= 1) {
+        awards.push({
+          icon: '⚡',
+          title: 'Parry God',
+          winner: bestParry.name,
+          detail: `${bestParry.parries} swats`,
+          tone: 'gold',
+        });
+      }
+      const mostTilted = [...entries].sort((a, b) => b.tableFlips - a.tableFlips)[0];
+      if (mostTilted && mostTilted.tableFlips >= 1) {
+        awards.push({
+          icon: '🤸',
+          title: 'Most Tilted',
+          winner: mostTilted.name,
+          detail: `${mostTilted.tableFlips} table flip${mostTilted.tableFlips > 1 ? 's' : ''}`,
+          tone: 'crimson',
+        });
+      }
+    }
+    return awards.slice(0, 4);
+  }, [room.chaosStats, handSuperlatives]);
+
+  const rankedSeats = useMemo(
+    () => standings.ordered.map((s) => s.seat),
+    [standings],
+  );
+
+  // Balatro staggered Fan/Yaku pop-in + animated score count-up (capped <= 650ms, tap-to-skip, reduced-motion safe!)
+  useEffect(() => {
+    if (!result || result.type !== 'win') {
+      setRevealedFanCount(99);
+      setAnimatedBasePts(0);
+      return;
+    }
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const totalFans = result.fans.length;
+    const targetPts = result.basePoints;
+    if (reducedMotion || totalFans === 0) {
+      setRevealedFanCount(totalFans);
+      setAnimatedBasePts(targetPts);
+      return;
+    }
+
+    setRevealedFanCount(0);
+    setAnimatedBasePts(0);
+    const stepMs = Math.min(105, Math.max(55, Math.floor(540 / Math.max(1, totalFans))));
+    const timers: number[] = [];
+    for (let i = 0; i < totalFans; i += 1) {
+      timers.push(
+        window.setTimeout(() => {
+          setRevealedFanCount(i + 1);
+          soundEngine.playScoreTick(i);
+        }, 70 + i * stepMs),
+      );
+    }
+    if (result.cappedFan >= 5) {
+      timers.push(
+        window.setTimeout(() => {
+          soundEngine.playScoreJackpot(true);
+        }, 120 + totalFans * stepMs),
+      );
+    }
+
+    let rafId = 0;
+    const startAt = performance.now();
+    const durMs = 520;
+    const stepPts = (now: number) => {
+      const p = Math.min(1, (now - startAt) / durMs);
+      const eased = 1 - (1 - p) * (1 - p);
+      setAnimatedBasePts(Math.round(targetPts * eased));
+      if (p < 1) {
+        rafId = window.requestAnimationFrame(stepPts);
+      }
+    };
+    rafId = window.requestAnimationFrame(stepPts);
+
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [handNumber, result]);
+
+  // Fast Arcade Rematch: press Enter inside Result Modal to immediately deal the next hand!
+  useEffect(() => {
+    if (!result || peekingBoard || receiptOpen || loadingNext || room.viewerSeat === null) {
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && !e.repeat) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
+        e.preventDefault();
+        onNextHand();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [result, peekingBoard, receiptOpen, loadingNext, room.viewerSeat, onNextHand]);
+
   if (!result) return null;
 
   const seed = room.hand?.handSeed ?? '';
@@ -257,29 +364,53 @@ export function RoundResultModal({
               </div>
             )}
 
-            {/* Fan / Yaku / Points breakdown */}
-            <div className="mj-result-section">
+            {/* Fan / Yaku / Points breakdown (Balatro Cascade — tap anywhere to finish instantly!) */}
+            <div
+              className="mj-result-section"
+              onClick={() => {
+                setRevealedFanCount(result.fans.length);
+                setAnimatedBasePts(result.basePoints);
+              }}
+            >
               <div className="mj-section-label-row">
                 <span>Scoring Breakdown ({room.rulesetName})</span>
-                <strong className="mj-fan-total">
-                  {result.cappedFan} {result.unitLabel} · {result.basePoints} Pts
+                <strong className={`mj-fan-total ${result.cappedFan >= 5 ? 'is-balatro-fire' : ''}`}>
+                  {result.cappedFan >= 5 ? '🔥 ' : ''}
+                  {result.cappedFan} {result.unitLabel} · {animatedBasePts || result.basePoints} Pts
                 </strong>
               </div>
               <ul className="mj-fan-list">
-                {result.fans.map((f) => (
-                  <li key={f.code} className="mj-fan-item">
-                    <div>
-                      <span className="mj-fan-name">
-                        {f.name} <span className="mj-fan-zh">{f.chinese}</span>
+                {result.fans.map((f, idx) => {
+                  const shown = idx < revealedFanCount;
+                  return (
+                    <li
+                      key={f.code}
+                      className={`mj-fan-item ${shown ? 'is-pop' : 'is-pending'}`}
+                    >
+                      <div>
+                        <span className="mj-fan-name">
+                          {f.name} <span className="mj-fan-zh">{f.chinese}</span>
+                        </span>
+                        <span className="mj-fan-desc">{f.description}</span>
+                      </div>
+                      <span className="mj-fan-pts">
+                        +{f.fan} {result.unitLabel}
                       </span>
-                      <span className="mj-fan-desc">{f.description}</span>
-                    </div>
-                    <span className="mj-fan-pts">
-                      +{f.fan} {result.unitLabel}
-                    </span>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
+              {room.tableJoker &&
+                room.tableJoker.awardedToSeat !== null &&
+                room.tableJoker.awardedToSeat !== undefined && (
+                <div className="mj-joker-payout-pill">
+                  <span>
+                    🃏 <strong>Table Joker Triggered!</strong> {room.tableJoker.emoji}{' '}
+                    {room.tableJoker.title} — {room.seats[room.tableJoker.awardedToSeat].name}
+                  </span>
+                  <strong>+{room.tableJoker.bonusPoints} bonus pts</strong>
+                </div>
+              )}
             </div>
           </>
         )}
@@ -338,47 +469,91 @@ export function RoundResultModal({
           </div>
         )}
 
-        {/* Score changes */}
+        {/* Fall Guys / Mario Kart Live Standings Victory Podium + Score Changes */}
         <div className="mj-result-section">
           <div className="mj-section-label-row">
-            <span>Free-Play Score Changes</span>
+            <span>
+              🏆 Parlor Standings
+              {standings.crownTransferred && standings.strictLeaderSeat !== null && (
+                <em className="mj-crown-banner is-stolen">
+                  👑 CROWN STOLEN BY {(room.seats[standings.strictLeaderSeat].name.split(' ')[0] ?? '').toUpperCase()}!
+                </em>
+              )}
+              {!standings.crownTransferred && standings.crownDefended && standings.strictLeaderSeat !== null && (
+                <em className="mj-crown-banner is-defended">
+                  👑 CROWN DEFENDED
+                </em>
+              )}
+            </span>
             <span className="mj-freeplay-note">
               {room.rulesetId === 'orama-18'
                 ? 'ORAMA non-negative sport points'
-                : 'Valueless practice points'}
+                : 'Free-play standings'}
             </span>
           </div>
-          <div className="mj-score-grid">
-            {([0, 1, 2, 3] as SeatIndex[]).map((s) => {
-              const p = room.seats[s];
-              const delta = result.scoreDeltas[s];
-              const wind = WIND_LABELS[SEAT_WINDS[s]];
-              return (
-                <div
-                  key={s}
-                  className={`mj-score-card ${isWin && result.winner === s ? 'is-winner' : ''}`}
-                >
-                  <div className="mj-score-card__top">
-                    <span className="mj-wind-chip">{wind.zh}</span>
-                    <span className="mj-score-card__name">
-                      {p.name}
-                      {p.seat === room.viewerSeat && ' (You)'}
-                    </span>
-                  </div>
-                  <div className="mj-score-card__nums">
-                    <span className="mj-score-total">{p.score}</span>
-                    <span
-                      className={`mj-score-delta ${
-                        delta > 0 ? 'is-pos' : delta < 0 ? 'is-neg' : 'is-zero'
-                      }`}
+          {(() => {
+            const scores = standings.ordered.map((st) => st.score);
+            const minS = Math.min(...scores);
+            const maxS = Math.max(...scores);
+            const span = Math.max(100, maxS - minS);
+            // Olympic desktop visual order: 2nd | 1st | 3rd | 4th (CSS orders mobile back to 1st..4th!)
+            const visualOrder = [
+              standings.ordered[1],
+              standings.ordered[0],
+              standings.ordered[2],
+              standings.ordered[3],
+            ].filter((x): x is (typeof standings.ordered)[number] => Boolean(x));
+            return (
+              <div className="mj-party-podium">
+                {visualOrder.map((st) => {
+                  const p = room.seats[st.seat];
+                  const delta = result.scoreDeltas[st.seat];
+                  const wind = WIND_LABELS[SEAT_WINDS[st.seat]];
+                  const pct = Math.round(32 + ((st.score - minS) / span) * 68);
+                  const isHandWinner = isWin && result.winner === st.seat;
+                  return (
+                    <div
+                      key={st.seat}
+                      className={`mj-podium-slot is-rank-${st.rank} ${isHandWinner ? 'is-winner' : ''} ${st.seat === room.viewerSeat ? 'is-viewer' : ''}`}
+                      style={{ '--podium-pct': `${pct}%` } as React.CSSProperties}
                     >
-                      {delta > 0 ? `+${delta}` : delta}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                      <div className="mj-podium-slot__head">
+                        <span className={`mj-podium-medal is-rank-${st.rank}`}>
+                          {st.isLeader ? '👑 ' : ''}
+                          {formatRankOrdinal(st.rank)}
+                        </span>
+                        {st.rankDelta !== 0 && (
+                          <span className={`mj-rank-shift ${st.rankDelta > 0 ? 'is-up' : 'is-down'}`}>
+                            {st.rankDelta > 0 ? `▲${st.rankDelta}` : `▼${Math.abs(st.rankDelta)}`}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mj-podium-slot__identity">
+                        <span className="mj-wind-chip">{wind.zh}</span>
+                        <strong className="mj-podium-slot__name">
+                          {p.name}
+                          {st.seat === room.viewerSeat ? ' (You)' : ''}
+                        </strong>
+                      </div>
+                      <div className="mj-podium-slot__bar-wrap" aria-hidden="true">
+                        <div className="mj-podium-slot__bar" />
+                      </div>
+                      <div className="mj-podium-slot__nums">
+                        <span className="mj-score-total">{p.score}</span>
+                        <span
+                          className={`mj-score-delta ${
+                            delta > 0 ? 'is-pos' : delta < 0 ? 'is-neg' : 'is-zero'
+                          }`}
+                        >
+                          {delta > 0 ? `+${delta}` : delta}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
 
         <div className="mj-result-actions">

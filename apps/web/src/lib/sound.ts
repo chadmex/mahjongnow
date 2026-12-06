@@ -1213,6 +1213,380 @@ class MahjongSoundEngine {
     osc.start(now);
     osc.stop(now + 0.055);
   }
+
+  /** Mario Kart Item Box: ascending pentatonic roulette tick! */
+  playItemRouletteTick(step: number): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const notes = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
+    const freq = notes[step % notes.length]!;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
+  /** Mario Kart Item Box: crisp lock-in arpeggio when an item lands! */
+  playItemRouletteLand(rarity: 'common' | 'rare' | 'jackpot'): void {
+    this.haptic(rarity === 'jackpot' ? [35, 20, 45] : 25);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const chord =
+      rarity === 'jackpot'
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+        : rarity === 'rare'
+          ? [523.25, 659.25, 783.99, 1046.5]
+          : [440, 554.37, 659.25];
+    chord.forEach((freq, i) => {
+      const t = now + i * 0.045;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = rarity === 'jackpot' ? 'sawtooth' : 'triangle';
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2800, t);
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(rarity === 'jackpot' ? 0.14 : 0.18, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  }
+
+  /** Mario Kart Spiny Blue Shell: diving Doppler siren + cyan boom! */
+  playBlueShellStrike(): void {
+    this.haptic([45, 25, 70]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    const siren = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    siren.type = 'sawtooth';
+    siren.frequency.setValueAtTime(920, now);
+    siren.frequency.exponentialRampToValueAtTime(240, now + 0.42);
+    sGain.gain.setValueAtTime(0.16, now);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+    siren.connect(sGain);
+    sGain.connect(out);
+    siren.start(now);
+    siren.stop(now + 0.46);
+
+    const boom = ctx.createOscillator();
+    const bGain = ctx.createGain();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(160, now + 0.32);
+    boom.frequency.exponentialRampToValueAtTime(36, now + 0.68);
+    bGain.gain.setValueAtTime(0.42, now + 0.32);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+    boom.connect(bGain);
+    bGain.connect(out);
+    boom.start(now + 0.32);
+    boom.stop(now + 0.72);
+  }
+
+  /** Mario Kart Lightning Shrink: thunderbolt crack + descending chibi-shrink whistle! */
+  playLightningShrink(): void {
+    this.haptic([55, 20, 35]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+
+    const crack = ctx.createOscillator();
+    const cGain = ctx.createGain();
+    crack.type = 'sawtooth';
+    crack.frequency.setValueAtTime(1850, now);
+    crack.frequency.exponentialRampToValueAtTime(120, now + 0.22);
+    cGain.gain.setValueAtTime(0.24, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    crack.connect(cGain);
+    cGain.connect(out);
+    crack.start(now);
+    crack.stop(now + 0.26);
+
+    // Classic shrinking pitch slide
+    const shrink = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    shrink.type = 'triangle';
+    shrink.frequency.setValueAtTime(1200, now + 0.14);
+    shrink.frequency.exponentialRampToValueAtTime(420, now + 0.36);
+    shrink.frequency.exponentialRampToValueAtTime(1680, now + 0.56);
+    sGain.gain.setValueAtTime(0.18, now + 0.14);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+    shrink.connect(sGain);
+    sGain.connect(out);
+    shrink.start(now + 0.14);
+    shrink.stop(now + 0.6);
+  }
+
+  /** Mario Kart Rainbow Star Shield: sparkling chiptune invincibility jingle! */
+  playStarPower(): void {
+    this.haptic([20, 20, 20]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const riff = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5, 1318.5];
+    riff.forEach((f, idx) => {
+      const t = now + idx * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.09);
+    });
+  }
+
+  /** Buckshot / Liar's Bar Parlor Roulette: metallic revolver cylinder spin! */
+  playCylinderSpin(): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    for (let i = 0; i < 6; i += 1) {
+      const t = now + i * (0.042 + i * 0.009);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(1350 + i * 60, t);
+      gain.gain.setValueAtTime(0.09, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.025);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.03);
+    }
+  }
+
+  /** Buckshot / Liar's Bar: tense dry hammer *CLICK!* + survival chime */
+  playDryClick(): void {
+    this.haptic(18);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const click = ctx.createOscillator();
+    const cGain = ctx.createGain();
+    click.type = 'square';
+    click.frequency.setValueAtTime(2100, now);
+    click.frequency.exponentialRampToValueAtTime(420, now + 0.035);
+    cGain.gain.setValueAtTime(0.24, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    click.connect(cGain);
+    cGain.connect(out);
+    click.start(now);
+    click.stop(now + 0.05);
+
+    const ding = ctx.createOscillator();
+    const dGain = ctx.createGain();
+    ding.type = 'triangle';
+    ding.frequency.setValueAtTime(784, now + 0.09);
+    dGain.gain.setValueAtTime(0.14, now + 0.09);
+    dGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    ding.connect(dGain);
+    dGain.connect(out);
+    ding.start(now + 0.09);
+    ding.stop(now + 0.3);
+  }
+
+  /** Fall Guys Hot Potato Bomb: ticking fuse beep that pitches up with urgency (0..1)! */
+  playBombTick(urgency: number): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(700 + Math.min(1, Math.max(0, urgency)) * 750, now);
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.06);
+  }
+
+  /** Fall Guys Hot Potato Bomb: chunky cartoon KABOOM!! */
+  playBombExplosion(): void {
+    this.haptic([70, 30, 90]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const boom = ctx.createOscillator();
+    const bGain = ctx.createGain();
+    boom.type = 'sawtooth';
+    boom.frequency.setValueAtTime(145, now);
+    boom.frequency.exponentialRampToValueAtTime(28, now + 0.55);
+    bGain.gain.setValueAtTime(0.42, now);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+    boom.connect(bGain);
+    bGain.connect(out);
+    boom.start(now);
+    boom.stop(now + 0.62);
+  }
+
+  /** Mario Kart Final Lap: iconic 4-note rising brassy fanfare when <= 16 tiles left! */
+  playFinalLapFanfare(): void {
+    this.haptic([25, 25, 45]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const seq: [number, number, number][] = [
+      [587.33, 0, 0.11],
+      [659.25, 0.11, 0.11],
+      [739.99, 0.22, 0.11],
+      [880.0, 0.34, 0.38],
+    ];
+    for (const [freq, off, dur] of seq) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const lp = ctx.createBiquadFilter();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now + off);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2400, now + off);
+      gain.gain.setValueAtTime(0.14, now + off);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + off + dur);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(out);
+      osc.start(now + off);
+      osc.stop(now + off + dur + 0.03);
+    }
+  }
+
+  /** Balatro-style semitone pitch escalation for each Fan/Yaku score row reveal! */
+  playScoreTick(step: number): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const freq = 420 * Math.pow(1.05946, Math.min(step, 14));
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  /** Balatro-style jackpot finish chord when total hand points land! */
+  playScoreJackpot(isBigHand: boolean): void {
+    this.haptic(isBigHand ? [45, 25, 55] : 25);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const chord = isBigHand
+      ? [261.63, 392.0, 523.25, 659.25, 783.99, 1174.66]
+      : [392.0, 523.25, 659.25, 783.99];
+    chord.forEach((f, idx) => {
+      const t = now + idx * 0.025;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx === 0 && isBigHand ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(isBigHand ? 0.14 : 0.12, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + (isBigHand ? 0.62 : 0.36));
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.65);
+    });
+  }
+
+  /** Mario Kart / Fall Guys rank climb / crown takeover chime! */
+  playRankChange(dir: 'up' | 'down', newRank: 1 | 2 | 3 | 4): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const notes =
+      dir === 'up' && newRank === 1
+        ? [523.25, 659.25, 783.99, 1046.5]
+        : dir === 'up'
+          ? [440, 587.33, 783.99]
+          : [440, 349.23, 293.66];
+    notes.forEach((f, idx) => {
+      const t = now + idx * 0.055;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.24);
+    });
+  }
+
+  /** Fall Guys snappy round-start deal gong! */
+  playRoundStartGong(): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    [329.63, 493.88, 659.25].forEach((f, i) => {
+      const t = now + i * 0.05;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.13, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.28);
+    });
+  }
+
+  /** Urgent claim countdown woodblock tick (final 3 seconds) */
+  playCountdownTick(urgent: boolean): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const out = this.getOutputNode(ctx);
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(urgent ? 1180 : 880, now);
+    gain.gain.setValueAtTime(urgent ? 0.16 : 0.1, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
 }
 
 export const soundEngine = new MahjongSoundEngine();

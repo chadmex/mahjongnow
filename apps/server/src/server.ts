@@ -543,7 +543,9 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             rantText?: string;
             originPos?: [number, number, number];
             avatarStyle?: VrAvatarStyle;
-            raidKind?: 'police_raid' | 'blackout' | 'musical_chairs';
+            raidKind?: 'police_raid' | 'blackout' | 'musical_chairs' | 'hot_bomb';
+            rouletteTarget?: SeatIndex | 'self';
+            bluffClaim?: 'tenpai' | 'bluff';
             botSpeed?: BotSpeedMode;
             stroke?: {
               id?: string;
@@ -704,7 +706,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             if (
               parsed.raidKind === 'police_raid' ||
               parsed.raidKind === 'blackout' ||
-              parsed.raidKind === 'musical_chairs'
+              parsed.raidKind === 'musical_chairs' ||
+              parsed.raidKind === 'hot_bomb'
             ) {
               rooms.triggerParlorRaid(roomCode, session, parsed.raidKind);
             }
@@ -713,6 +716,43 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
 
           if (parsed.type === 'raid_hide') {
             rooms.submitRaidHide(roomCode, session);
+            return;
+          }
+
+          if (
+            parsed.type === 'raid_bomb_pass' &&
+            parsed.targetSeat !== undefined &&
+            parsed.targetSeat !== null
+          ) {
+            rooms.passRaidBomb(roomCode, session, parsed.targetSeat);
+            return;
+          }
+
+          if (parsed.type === 'roulette_start') {
+            rooms.startParlorRoulette(roomCode, session);
+            return;
+          }
+
+          if (parsed.type === 'roulette_pull') {
+            rooms.pullRouletteTrigger(
+              roomCode,
+              session,
+              parsed.rouletteTarget !== undefined ? parsed.rouletteTarget : 'self',
+            );
+            return;
+          }
+
+          if (
+            parsed.type === 'bluff_call' &&
+            parsed.targetSeat !== undefined &&
+            parsed.targetSeat !== null
+          ) {
+            rooms.callTenpaiBluff(
+              roomCode,
+              session,
+              parsed.targetSeat,
+              parsed.bluffClaim === 'bluff' ? 'bluff' : 'tenpai',
+            );
             return;
           }
 
