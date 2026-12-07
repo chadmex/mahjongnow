@@ -6,7 +6,9 @@ import {
   Bot,
   Check,
   Copy,
+  Dices,
   Flame,
+  Globe,
   Hand,
   History,
   MessageSquare,
@@ -28,26 +30,34 @@ import {
 } from 'lucide-react';
 import {
   ANIMAL_LABELS,
+  ORAMA_FLOWER_LABELS,
   SEAT_WINDS,
+  TURN_TIMER_PRESET_LIST,
   WIND_LABELS,
   analyzeHandForCoach,
   evaluateWinningHand,
   formatTileName,
   formatTileShort,
   getNextDoraKind,
+  getRulesetMeta,
   getWaitingTiles,
 } from '@mahjongnow/engine';
 import type {
   BotSpeedMode,
   ClientRoomState,
+  DiceMaterialId,
+  DiceRollEvent,
+  DiceThrowStyle,
   LegalActionOption,
   Meld,
+  OramaSkillLevel,
   PlayerAction,
   RulesetId,
   SeatActivityKind,
   SeatIndex,
   SeatPresence,
   TileKind,
+  TurnTimerPreset,
   VrAvatarStyle,
   VrEmoteKind,
   WalletSummary,
@@ -55,6 +65,7 @@ import type {
 } from '@mahjongnow/engine';
 import { getStakeTier } from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
+import { useLocale } from '../lib/i18n';
 import {
   MAX_TABLE_ZOOM,
   MIN_TABLE_ZOOM,
@@ -71,6 +82,8 @@ import type {
 } from '../lib/useRoomSocket';
 import { MahjongTile } from './MahjongTile';
 import { PlayerRack } from './PlayerRack';
+import { ShotClock } from './ShotClock';
+import { DiceThrowDrawer } from './DiceThrowDrawer';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { RoundResultModal } from './RoundResultModal';
 import { MahjongTable3D } from './three/MahjongTable3D';
@@ -101,6 +114,7 @@ interface GameTableProps {
   seatReactions?: Record<string, IncomingTableReaction>;
   seatPresences?: Record<string, SeatPresence>;
   chaosEvents?: IncomingChaosEvent[];
+  liveDiceRoll?: DiceRollEvent | null;
   avatarStyle?: VrAvatarStyle;
   onUpdateAvatarStyle?: (style: VrAvatarStyle) => Promise<void>;
   onSendChat?: (text: string) => Promise<boolean> | void;
@@ -141,6 +155,17 @@ interface GameTableProps {
   onCallBluff?: (targetSeat: SeatIndex, claim: 'tenpai' | 'bluff') => void;
   onAcceptLoanShark?: () => void;
   onChangeBotSpeed?: (speed: BotSpeedMode) => void;
+  onChangeTurnTimer?: (preset: TurnTimerPreset, oramaLevel?: OramaSkillLevel) => void;
+  onExtendTurn?: () => void;
+  onThrowDice?: (input: {
+    diceCount?: 2 | 3;
+    power?: number;
+    angle?: number;
+    spin?: number;
+    style?: DiceThrowStyle;
+    material?: DiceMaterialId;
+    desiredDice?: number[];
+  }) => void;
   onVoiceEffect?: (effect: 'normal' | 'helium' | 'demon', durationMs?: number) => void;
   onReplaySeed?: (seed: string, rulesetId: RulesetId) => void;
   onToggleVoiceMute?: () => void;
@@ -240,6 +265,7 @@ export function GameTable({
   seatReactions,
   seatPresences,
   chaosEvents = [],
+  liveDiceRoll = null,
   avatarStyle,
   onUpdateAvatarStyle,
   onSendChat,
@@ -257,6 +283,9 @@ export function GameTable({
   onCallBluff,
   onAcceptLoanShark,
   onChangeBotSpeed,
+  onChangeTurnTimer,
+  onExtendTurn,
+  onThrowDice,
   onVoiceEffect,
   onReplaySeed,
   onToggleVoiceMute,
@@ -265,7 +294,15 @@ export function GameTable({
   hideSponsor = false,
 }: GameTableProps) {
   const { theme, themeId, setThemeId, toggleTheme, prefs, updatePrefs } = useTheme();
+  const { isIndo, toggleLocalePair, pick } = useLocale();
   const hand = room.hand;
+  const rulesetMeta = getRulesetMeta(room.rulesetId);
+  const [diceDrawerOpen, setDiceDrawerOpen] = useState(false);
+  const diceMenuRef = useRef<HTMLDivElement | null>(null);
+  const clockOffsetMs = useMemo(
+    () => (typeof room.serverNow === 'number' ? room.serverNow - Date.now() : 0),
+    [room.serverNow],
+  );
 
   const [selectedTileId, setSelectedTileId] = useState<number | null>(null);
   const [hoveredTileId, setHoveredTileId] = useState<number | null>(null);
@@ -312,7 +349,6 @@ export function GameTable({
     text: string;
   } | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [callBanner, setCallBanner] = useState<CallBannerState | null>(null);
   const [itemCharge, setItemCharge] = useState<number>(2);
   const [finalLapRibbon, setFinalLapRibbon] = useState<{ id: number; remaining: number } | null>(null);
@@ -335,7 +371,6 @@ export function GameTable({
   const finalLapShownHandRef = useRef<number>(0);
   const roundRibbonHandRef = useRef<number>(0);
   const prevViewerRankRef = useRef<RankOrdinal | null>(null);
-  const lastClaimTickSecRef = useRef<number>(99);
   const externalChaosActionRef = useRef<
     ((kind: ChaosEventKind, targetSeat: SeatIndex | null) => void) | null
   >(null);
@@ -358,9 +393,9 @@ export function GameTable({
     setOptimisticDiscard(null);
   }, [hand?.handNumber]);
 
-  // Outside-click & Escape dismiss for mobile overflow menu & Auto popover
+  // Outside-click & Escape dismiss for mobile overflow menu, Auto popover & Dice tray
   useEffect(() => {
-    if (!mobileMenuOpen && !autoPopoverOpen) return;
+    if (!mobileMenuOpen && !autoPopoverOpen && !diceDrawerOpen) return;
     const onPointer = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (mobileMenuOpen && mobileMenuRef.current && target && !mobileMenuRef.current.contains(target)) {
@@ -369,11 +404,15 @@ export function GameTable({
       if (autoPopoverOpen && autoMenuRef.current && target && !autoMenuRef.current.contains(target)) {
         setAutoPopoverOpen(false);
       }
+      if (diceDrawerOpen && diceMenuRef.current && target && !diceMenuRef.current.contains(target)) {
+        setDiceDrawerOpen(false);
+      }
     };
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMobileMenuOpen(false);
         setAutoPopoverOpen(false);
+        setDiceDrawerOpen(false);
       }
     };
     document.addEventListener('pointerdown', onPointer);
@@ -382,7 +421,7 @@ export function GameTable({
       document.removeEventListener('pointerdown', onPointer);
       window.removeEventListener('keydown', onEsc);
     };
-  }, [mobileMenuOpen, autoPopoverOpen]);
+  }, [mobileMenuOpen, autoPopoverOpen, diceDrawerOpen]);
 
   // Auto-hide expired Loan Shark bailout toast right at expiresAt
   useEffect(() => {
@@ -518,10 +557,10 @@ export function GameTable({
     }
   }, [viewerRank, room.viewerSeat, standings.strictLeaderSeat]);
 
-  // Pre-Match 執位 & 打骰 2.2s intro ritual auto-dismiss (tap anywhere to skip immediately!)
+  // Pre-Match 執位 & 打骰 1.1s crisp intro ritual auto-dismiss (tap anywhere to skip immediately!)
   useEffect(() => {
     if (!introRitualOpen) return;
-    const t = window.setTimeout(() => setIntroRitualOpen(false), 2200);
+    const t = window.setTimeout(() => setIntroRitualOpen(false), 1100);
     return () => window.clearTimeout(t);
   }, [introRitualOpen]);
 
@@ -723,26 +762,6 @@ export function GameTable({
     return () => window.clearTimeout(timer);
   }, [callBanner]);
 
-  useEffect(() => {
-    if (!hand?.pendingClaim) {
-      lastClaimTickSecRef.current = 99;
-      return;
-    }
-    setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 120);
-    return () => window.clearInterval(id);
-  }, [hand?.pendingClaim?.deadlineAt]);
-
-  // Tactile Mario Kart final-3-seconds countdown ticks during urgent claim windows!
-  useEffect(() => {
-    if (!hand?.pendingClaim?.canViewerAct) return;
-    const remSec = Math.max(0, Math.ceil((hand.pendingClaim.deadlineAt - nowMs) / 1000));
-    if (remSec >= 1 && remSec <= 3 && remSec < lastClaimTickSecRef.current) {
-      lastClaimTickSecRef.current = remSec;
-      soundEngine.playCountdownTick(remSec === 1);
-    }
-  }, [hand?.pendingClaim?.canViewerAct, hand?.pendingClaim?.deadlineAt, nowMs]);
-
   const legalActions = hand?.legalActions ?? [];
 
   const categorizedLegal = useMemo(() => {
@@ -778,6 +797,22 @@ export function GameTable({
     }
     return set;
   }, [riichiArmed, categorizedLegal.riichiOptions]);
+
+  // PB ORAMA 108 BAB XIII.7: Wildcard Jokers cannot be discarded (unless hand is 100% Jokers)
+  const illegalDiscardTileIds = useMemo(() => {
+    if (!categorizedLegal.canDiscard || !hand?.jokerTileKind || room.rulesetId !== 'orama-18') {
+      return null;
+    }
+    const legalDiscardIds = new Set<number>();
+    for (const opt of legalActions) {
+      if (opt.action.type === 'discard') legalDiscardIds.add(opt.action.tileId);
+    }
+    const blocked = new Set<number>();
+    for (const t of myTiles) {
+      if (!legalDiscardIds.has(t.id)) blocked.add(t.id);
+    }
+    return blocked.size > 0 ? blocked : null;
+  }, [categorizedLegal.canDiscard, hand?.jokerTileKind, legalActions, myTiles, room.rulesetId]);
 
   const selectedTile = useMemo(
     () => myTiles.find((t) => t.id === selectedTileId) ?? null,
@@ -861,6 +896,9 @@ export function GameTable({
           isRiichi: myHandView.isRiichi,
           doraIndicators: hand.doraIndicators,
           bonusTiles: myHandView.bonusTiles,
+          flowers: myHandView.flowers,
+          jokerTileKind: hand.jokerTileKind ?? null,
+          oramaLevel: hand.oramaLevel ?? room.oramaLevel,
         });
         const tsumoEval = evaluateWinningHand({
           rulesetId: room.rulesetId,
@@ -876,6 +914,9 @@ export function GameTable({
           isRiichi: myHandView.isRiichi,
           doraIndicators: hand.doraIndicators,
           bonusTiles: myHandView.bonusTiles,
+          flowers: myHandView.flowers,
+          jokerTileKind: hand.jokerTileKind ?? null,
+          oramaLevel: hand.oramaLevel ?? room.oramaLevel,
         });
         return {
           kind: k,
@@ -885,7 +926,13 @@ export function GameTable({
       });
 
     if (myTiles.length === expectedReadyCount) {
-      const waits = getWaitingTiles(myTiles, meldsCount, room.rulesetId, myHandView.melds);
+      const waits = getWaitingTiles(
+        myTiles,
+        meldsCount,
+        room.rulesetId,
+        myHandView.melds,
+        hand.jokerTileKind ?? null,
+      );
       return waits.length > 0
         ? { mode: 'ready' as const, items: annotate(myTiles, waits) }
         : { mode: 'none' as const, items: [] };
@@ -893,7 +940,13 @@ export function GameTable({
 
     if (previewTile && myTiles.length === expectedReadyCount + 1) {
       const remaining = myTiles.filter((t) => t.id !== previewTile.id);
-      const waits = getWaitingTiles(remaining, meldsCount, room.rulesetId, myHandView.melds);
+      const waits = getWaitingTiles(
+        remaining,
+        meldsCount,
+        room.rulesetId,
+        myHandView.melds,
+        hand.jokerTileKind ?? null,
+      );
       return waits.length > 0
         ? { mode: 'preview' as const, items: annotate(remaining, waits) }
         : { mode: 'none' as const, items: [] };
@@ -1166,13 +1219,8 @@ export function GameTable({
   if (!hand) return null;
 
   const isClaimWindowForMe = Boolean(hand.pendingClaim?.canViewerAct);
-  const claimRemainingSec = hand.pendingClaim
-    ? Math.max(0, Math.ceil((hand.pendingClaim.deadlineAt - nowMs) / 1000))
-    : 0;
-  const claimProgressPct = hand.pendingClaim
-    ? Math.max(0, Math.min(100, ((hand.pendingClaim.deadlineAt - nowMs) / 12000) * 100))
-    : 0;
-
+  const canControlDice =
+    room.stakeTier === 'street' || (room.integrityMode ?? 'parlor_stakes') === 'backroom_chaos';
   const activeParticipant = room.seats[hand.activeSeat];
   const isMyTurn = hand.phase === 'discard' && hand.activeSeat === room.viewerSeat;
   const isRiichiLocked = Boolean(myHandView?.isRiichi);
@@ -1516,6 +1564,29 @@ export function GameTable({
               </span>
             )}
 
+            {/* PB ORAMA 108: Live Penanda Joker -> Active Wildcard + Viewer's Collected Flowers */}
+            {room.rulesetId === 'orama-18' && hand.jokerIndicator && hand.jokerTileKind && (
+              <span
+                className="mj-orama-joker-hud"
+                title={pick(
+                  `Penanda Joker: ${formatTileName(hand.jokerIndicator)} → Active Wildcard Joker: ${formatTileName(hand.jokerTileKind)} (cannot be discarded per BAB XIII.7)`,
+                  `Penanda Joker: ${formatTileName(hand.jokerIndicator)} → Joker Aktif: ${formatTileName(hand.jokerTileKind)} (dilarang dibuang · BAB XIII.7)`,
+                )}
+              >
+                <span>Penanda {formatTileShort(hand.jokerIndicator)}</span>
+                <span>→</span>
+                <strong>Joker {formatTileShort(hand.jokerTileKind)}</strong>
+                {myHandView?.flowers && myHandView.flowers.length > 0 && (
+                  <span
+                    className="mj-orama-joker-hud__flowers"
+                    title={myHandView.flowers.map((f) => ORAMA_FLOWER_LABELS[f].id).join(', ')}
+                  >
+                    {myHandView.flowers.map((f) => ORAMA_FLOWER_LABELS[f].zh).join('')}
+                  </span>
+                )}
+              </span>
+            )}
+
             {room.mode === 'private' && (
               <button
                 type="button"
@@ -1557,6 +1628,39 @@ export function GameTable({
           </button>
 
           {mediaControls}
+
+          {/* Interactive 3D Dice Throw / Control Tray */}
+          {onThrowDice && (
+            <div ref={diceMenuRef} className="mj-media-anchor">
+              <button
+                type="button"
+                className={`mj-media-pill ${diceDrawerOpen ? 'is-open' : ''}`}
+                onClick={() => {
+                  soundEngine.playSelect();
+                  setDiceDrawerOpen((v) => !v);
+                }}
+                aria-expanded={diceDrawerOpen}
+                title={pick('Throw 3D Dice & Control Tray', 'Baki Lempar Dadu 3D')}
+              >
+                <Dices size={14} />
+                <span className="mj-media-pill__label">{pick('Dice', 'Dadu')}</span>
+              </button>
+              {diceDrawerOpen && (
+                <div className="mj-media-popover" style={{ padding: 0, border: 'none', background: 'transparent' }}>
+                  <DiceThrowDrawer
+                    open={diceDrawerOpen}
+                    onClose={() => setDiceDrawerOpen(false)}
+                    defaultDiceCount={rulesetMeta.diceCount}
+                    canControlDice={canControlDice}
+                    lastRoll={liveDiceRoll ?? hand.diceRoll ?? null}
+                    jokerIndicator={hand.jokerIndicator}
+                    jokerTileKind={hand.jokerTileKind}
+                    onThrow={(input) => onThrowDice(input)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Engraved Brass Bankroll Chip Counter */}
           {wallet && onOpenLedger && (
@@ -1658,6 +1762,20 @@ export function GameTable({
               title="3D Tiles & Table Settings (,)"
             >
               <SlidersHorizontal size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="mj-icon-btn mj-locale-btn"
+              onClick={() => {
+                soundEngine.playSelect();
+                toggleLocalePair();
+              }}
+              aria-label="Switch language"
+              title={isIndo ? 'Switch to English / 中文' : 'Ganti ke Bahasa Indonesia / English'}
+            >
+              <Globe size={14} />
+              <span style={{ fontSize: '0.68rem', fontWeight: 700 }}>{isIndo ? 'ID' : 'EN'}</span>
             </button>
 
             <button
@@ -1826,17 +1944,23 @@ export function GameTable({
                       <div>
                         <div className="mj-claim-bar__title">
                           {hand.pendingClaim.kind === 'robbing_kong'
-                            ? `Rob ${room.seats[hand.pendingClaim.fromSeat].name}’s Kong?`
-                            : `${room.seats[hand.pendingClaim.fromSeat].name} discarded ${formatTileName(hand.pendingClaim.tile.kind)}`}
-                        </div>
-                        <div className="mj-claim-timer-track">
-                          <div
-                            className="mj-claim-timer-fill"
-                            style={{ width: `${claimProgressPct}%` }}
-                          />
+                            ? pick(
+                                `Rob ${room.seats[hand.pendingClaim.fromSeat].name}’s Kong?`,
+                                `Rampas Kuartet ${room.seats[hand.pendingClaim.fromSeat].name}?`,
+                              )
+                            : pick(
+                                `${room.seats[hand.pendingClaim.fromSeat].name} discarded ${formatTileName(hand.pendingClaim.tile.kind)}`,
+                                `${room.seats[hand.pendingClaim.fromSeat].name} membuang ${formatTileName(hand.pendingClaim.tile.kind)}`,
+                              )}
                         </div>
                       </div>
-                      <span className="mj-claim-sec">{claimRemainingSec}s</span>
+                      <ShotClock
+                        deadlineAt={hand.pendingClaim.deadlineAt}
+                        durationMs={hand.pendingClaim.durationMs ?? 12000}
+                        clockOffsetMs={clockOffsetMs}
+                        isMyTurn={true}
+                        compact
+                      />
                     </div>
 
                     <div className="mj-claim-bar__buttons">
@@ -1930,6 +2054,17 @@ export function GameTable({
                         </span>
                       )}
 
+                      {hand.phase === 'discard' && hand.turnDeadlineAt && hand.turnDurationMs ? (
+                        <ShotClock
+                          deadlineAt={hand.turnDeadlineAt}
+                          durationMs={hand.turnDurationMs}
+                          clockOffsetMs={clockOffsetMs}
+                          isMyTurn={isMyTurn}
+                          extensionsLeft={myHandView?.extensionsLeft ?? 0}
+                          onExtendTurn={onExtendTurn}
+                        />
+                      ) : null}
+
                       {myHandView?.isFuriten && room.rulesetId === 'riichi' && (
                         <span
                           className="mj-furiten-pill"
@@ -1937,6 +2072,19 @@ export function GameTable({
                         >
                           <AlertTriangle size={12} />
                           <strong>振聴 Furiten</strong>
+                        </span>
+                      )}
+
+                      {myHandView?.isFuriten && room.rulesetId === 'orama-18' && (
+                        <span
+                          className="mj-furiten-pill"
+                          title={pick(
+                            'BAB XII.8 Missed HU: cannot claim HU on discards until your next draw; Zi-Mo still allowed!',
+                            'BAB XII.8 Lewat HU: tidak boleh klaim HU hingga giliran ambil berikutnya; Zi-Mo tetap sah!',
+                          )}
+                        >
+                          <AlertTriangle size={12} />
+                          <strong>{pick('Missed HU', 'Lewat HU')}</strong>
                         </span>
                       )}
 
@@ -2079,7 +2227,9 @@ export function GameTable({
                                 </button>
                                 {onChangeBotSpeed && (
                                   <>
-                                    <div className="mj-auto-popover__section">Bot Speed</div>
+                                    <div className="mj-auto-popover__section">
+                                      {pick('Bot Speed', 'Kecepatan Bot')}
+                                    </div>
                                     <div className="mj-speed-pills">
                                       {(['chill', 'snappy', 'turbo'] as BotSpeedMode[]).map((spd) => (
                                         <button
@@ -2089,6 +2239,25 @@ export function GameTable({
                                           onClick={() => onChangeBotSpeed(spd)}
                                         >
                                           {spd === 'chill' ? '慢 Slow' : spd === 'snappy' ? '穩 Steady' : '疾 Blitz'}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </>
+                                )}
+                                {onChangeTurnTimer && (
+                                  <>
+                                    <div className="mj-auto-popover__section">
+                                      {pick('Shot Clock', 'Timer Giliran')}
+                                    </div>
+                                    <div className="mj-speed-pills" style={{ flexWrap: 'wrap' }}>
+                                      {TURN_TIMER_PRESET_LIST.map((preset) => (
+                                        <button
+                                          key={preset.id}
+                                          type="button"
+                                          className={`mj-speed-pill ${room.turnTimerPreset === preset.id ? 'is-active' : ''}`}
+                                          onClick={() => onChangeTurnTimer(preset.id)}
+                                        >
+                                          {isIndo ? preset.labelId : preset.label}
                                         </button>
                                       ))}
                                     </div>
@@ -2222,6 +2391,8 @@ export function GameTable({
                   canDiscard={categorizedLegal.canDiscard}
                   riichiAllowedTileIds={riichiAllowedTileIds}
                   lockedTileId={lockedTileId}
+                  jokerTileKind={hand.jokerTileKind ?? null}
+                  illegalDiscardTileIds={illegalDiscardTileIds}
                   safeTileKinds={safeTileKinds}
                   coachRecommendedTileId={coachSuggestion?.recommendedTileId ?? null}
                   coachMode={coachMode === 'off' ? null : coachMode}
@@ -2330,6 +2501,11 @@ export function GameTable({
                     leaderSeat={standings.strictLeaderSeat}
                     isFinalLap={isFinalLap}
                     optimisticDiscard={optimisticDiscard}
+                    liveDiceRoll={liveDiceRoll ?? hand.diceRoll ?? null}
+                    onRequestDiceRoll={() => {
+                      if (onThrowDice) setDiceDrawerOpen((v) => !v);
+                    }}
+                    clockOffsetMs={clockOffsetMs}
                     externalChaosActionRef={externalChaosActionRef}
                     itemBoxNode={
                       themeId === 'vr-chaos' && room.viewerSeat !== null ? (

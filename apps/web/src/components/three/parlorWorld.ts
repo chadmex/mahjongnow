@@ -200,7 +200,7 @@ function createFloorTileTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function makeChairPair(): {
+function makeChairPair(brokeSignTex: THREE.CanvasTexture): {
   niceChair: THREE.Group;
   plasticStool: THREE.Group;
 } {
@@ -239,7 +239,7 @@ function makeChairPair(): {
   }
   const brokeSign = new THREE.Mesh(
     new THREE.BoxGeometry(1.55, 0.58, 0.06),
-    new THREE.MeshStandardMaterial({ map: createBrokeSignTexture(), roughness: 0.7 }),
+    new THREE.MeshStandardMaterial({ map: brokeSignTex, roughness: 0.7 }),
   );
   brokeSign.position.set(0, -1.2, 0.92);
   brokeSign.rotation.z = -0.08;
@@ -458,7 +458,6 @@ export function createParlorWorld(): ParlorWorld {
     }
     wbTex.needsUpdate = true;
   };
-  paintWhiteboard([]);
 
   const wbGroup = new THREE.Group();
   wbGroup.position.set(0, 4.68, -14.82);
@@ -537,6 +536,7 @@ export function createParlorWorld(): ParlorWorld {
   }
 
   const grabbableProps: GrabbableRoomProp[] = [];
+  let grabbablesBuilt = false;
   const propSpecs: ReadonlyArray<{
     id: string;
     kind: VrChaosPropKind;
@@ -560,29 +560,34 @@ export function createParlorWorld(): ParlorWorld {
     { id: 'room_firecracker', kind: 'firecracker', label: 'Firecrackers', emoji: '🧨', pos: [-9.6, 0.72, -5.2], rotY: 0.4, scale: 0.92 },
   ];
 
-  for (const spec of propSpecs) {
-    const mesh = createChaosPropMesh(spec.kind);
-    mesh.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
-    mesh.rotation.y = spec.rotY;
-    mesh.scale.setScalar(spec.scale);
-    mesh.traverse((child) => {
-      child.userData.grabbablePropId = spec.id;
-      child.userData.grabbablePropKind = spec.kind;
-    });
-    grabbablesGroup.add(mesh);
-    grabbableProps.push({
-      id: spec.id,
-      kind: spec.kind,
-      label: spec.label,
-      emoji: spec.emoji,
-      mesh,
-      homePos: new THREE.Vector3(spec.pos[0], spec.pos[1], spec.pos[2]),
-      homeRotY: spec.rotY,
-      baseScale: spec.scale,
-      held: false,
-      respawnAt: 0,
-    });
-  }
+  // Lazy-build the 12 physical chaos props ONLY when Backroom Chaos mode is actually entered!
+  const ensureGrabbablesBuilt = () => {
+    if (grabbablesBuilt) return;
+    grabbablesBuilt = true;
+    for (const spec of propSpecs) {
+      const mesh = createChaosPropMesh(spec.kind);
+      mesh.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+      mesh.rotation.y = spec.rotY;
+      mesh.scale.setScalar(spec.scale);
+      mesh.traverse((child) => {
+        child.userData.grabbablePropId = spec.id;
+        child.userData.grabbablePropKind = spec.kind;
+      });
+      grabbablesGroup.add(mesh);
+      grabbableProps.push({
+        id: spec.id,
+        kind: spec.kind,
+        label: spec.label,
+        emoji: spec.emoji,
+        mesh,
+        homePos: new THREE.Vector3(spec.pos[0], spec.pos[1], spec.pos[2]),
+        homeRotY: spec.rotY,
+        baseScale: spec.scale,
+        held: false,
+        respawnAt: 0,
+      });
+    }
+  };
   let hoveredPropId: string | null = null;
 
   // 4. Two Swaying Red Silk Parlor Lanterns
@@ -695,10 +700,12 @@ export function createParlorWorld(): ParlorWorld {
   clickablesGroup.add(dimSum);
 
   // 9. Chairs & Visible Poverty Stools behind Top / Left / Right seats + Table Chip Stacks
+  const brokeSignTex = createBrokeSignTexture();
+  disposableTextures.push(brokeSignTex);
   const chairs: Record<ChaosSide, { niceChair: THREE.Group; plasticStool: THREE.Group }> = {
-    top: makeChairPair(),
-    left: makeChairPair(),
-    right: makeChairPair(),
+    top: makeChairPair(brokeSignTex),
+    left: makeChairPair(brokeSignTex),
+    right: makeChairPair(brokeSignTex),
   };
   const chairPos: Record<ChaosSide, { x: number; z: number; rotY: number }> = {
     top: { x: 0, z: -8.35, rotY: 0 },
@@ -715,7 +722,7 @@ export function createParlorWorld(): ParlorWorld {
   }
 
   // Viewer's own empty bottom chair — revealed when standing up in 360° Freeroam!
-  const bottomChairPair = makeChairPair();
+  const bottomChairPair = makeChairPair(brokeSignTex);
   bottomChairPair.niceChair.position.set(0, 0, 8.35);
   bottomChairPair.niceChair.rotation.y = Math.PI;
   bottomChairPair.niceChair.visible = false;
@@ -775,18 +782,11 @@ export function createParlorWorld(): ParlorWorld {
   });
   clickablesGroup.add(bossNpc);
 
-  // 11. Police Raid Siren Lights (Red & Blue pulsing strobes) + Blackout Cursor Flashlight!
-  const policeRedLight = new THREE.PointLight(0xff1e2d, 0, 26, 1.4);
-  policeRedLight.position.set(-6.5, 6.5, -6.5);
-  const policeBlueLight = new THREE.PointLight(0x1e6bff, 0, 26, 1.4);
-  policeBlueLight.position.set(6.5, 6.5, -6.5);
-
-  const flashlight = new THREE.SpotLight(0xfff4d6, 0, 28, Math.PI / 6, 0.5, 1.2);
-  flashlight.position.set(0, 9.5, 7.5);
-  const flashlightTarget = new THREE.Object3D();
-  flashlightTarget.position.set(0, 0, 0);
-  flashlight.target = flashlightTarget;
-  group.add(policeRedLight, policeBlueLight, flashlight, flashlightTarget);
+  // 11. Police Raid Siren Lights & Blackout Flashlight — attached lazily ONLY while active so normal shaders compile with 4 fewer lights!
+  let policeRedLight: THREE.PointLight | null = null;
+  let policeBlueLight: THREE.PointLight | null = null;
+  let flashlight: THREE.SpotLight | null = null;
+  let flashlightTarget: THREE.Object3D | null = null;
 
   // 12. Riichi Excalibur Aura Ring (dramatic golden burst when someone slams a Riichi stick!)
   const excaliburMat = new THREE.MeshBasicMaterial({
@@ -925,6 +925,7 @@ export function createParlorWorld(): ParlorWorld {
         chairs[side].plasticStool.visible = isBroke;
       }
       bottomChairPair.niceChair.visible = Boolean(state.isFreeWalking);
+      if (state.chaosMode) ensureGrabbablesBuilt();
       grabbablesGroup.visible = state.chaosMode;
 
       // Scale table chip stacks dynamically by score ratio
@@ -989,22 +990,41 @@ export function createParlorWorld(): ParlorWorld {
       // Blackout dims whiteboard lamp slightly too
       wbLamp.intensity = state.blackoutActive ? 0.25 : 1.45;
 
-      // Police Raid strobes!
+      // Police Raid strobes (lazy-attached so normal play avoids 2 extra PointLight shader loops!)
       if (state.policeRaidActive) {
+        if (!policeRedLight) {
+          policeRedLight = new THREE.PointLight(0xff1e2d, 0, 26, 1.4);
+          policeRedLight.position.set(-6.5, 6.5, -6.5);
+          policeBlueLight = new THREE.PointLight(0x1e6bff, 0, 26, 1.4);
+          policeBlueLight.position.set(6.5, 6.5, -6.5);
+          group.add(policeRedLight, policeBlueLight);
+        }
         const flash = Math.sin(t * 18) > 0;
         policeRedLight.intensity = flash ? 6.5 : 0.4;
-        policeBlueLight.intensity = flash ? 0.4 : 6.5;
-      } else {
-        policeRedLight.intensity = 0;
-        policeBlueLight.intensity = 0;
+        if (policeBlueLight) policeBlueLight.intensity = flash ? 0.4 : 6.5;
+      } else if (policeRedLight) {
+        group.remove(policeRedLight);
+        if (policeBlueLight) group.remove(policeBlueLight);
+        policeRedLight = null;
+        policeBlueLight = null;
       }
 
-      // Blackout cursor-tracking Flashlight!
+      // Blackout cursor-tracking Flashlight (lazy-attached ONLY during blackout!)
       if (state.blackoutActive) {
+        if (!flashlight) {
+          flashlight = new THREE.SpotLight(0xfff4d6, 5.5, 28, Math.PI / 6, 0.5, 1.2);
+          flashlight.position.set(0, 9.5, 7.5);
+          flashlightTarget = new THREE.Object3D();
+          flashlight.target = flashlightTarget;
+          group.add(flashlight, flashlightTarget);
+        }
         flashlight.intensity = 5.5;
-        flashlightTarget.position.set(state.pointerNdcX * 6.5, 0.2, -state.pointerNdcY * 5.2);
-      } else {
-        flashlight.intensity = 0;
+        flashlightTarget?.position.set(state.pointerNdcX * 6.5, 0.2, -state.pointerNdcY * 5.2);
+      } else if (flashlight) {
+        group.remove(flashlight);
+        if (flashlightTarget) group.remove(flashlightTarget);
+        flashlight = null;
+        flashlightTarget = null;
       }
 
       // Riichi Excalibur golden aura ring!

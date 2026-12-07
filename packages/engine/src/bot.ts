@@ -362,11 +362,27 @@ export function chooseBotAction(
       return addedKong.action;
     }
 
-    // Check which discards keep Tenpai — don't break Tenpai unnecessarily when not folding!
+    const legalDiscardIds = new Set(
+      legal
+        .filter((o): o is { action: { type: 'discard'; tileId: number }; label: string } => o.action.type === 'discard')
+        .map((o) => o.action.tileId),
+    );
+    const discardableTiles = player.concealed.filter((t) => legalDiscardIds.has(t.id));
+    if (discardableTiles.length === 0) {
+      return legal[0]!.action;
+    }
+
+    // Check which legal discards keep Tenpai — don't break Tenpai unnecessarily when not folding!
     const tenpaiCandidates: { tile: TileInstance; outs: number }[] = [];
-    for (const cand of player.concealed) {
+    for (const cand of discardableTiles) {
       const rem = player.concealed.filter((t) => t.id !== cand.id);
-      const waits = getWaitingTiles(rem, player.melds.length, state.rulesetId, player.melds);
+      const waits = getWaitingTiles(
+        rem,
+        player.melds.length,
+        state.rulesetId,
+        player.melds,
+        state.jokerTileKind,
+      );
       if (waits.length > 0) {
         let outs = 0;
         for (const w of waits) {
@@ -387,7 +403,7 @@ export function chooseBotAction(
     }
 
     const discardTile = chooseBestDiscard(
-      player.concealed,
+      discardableTiles,
       seatWind,
       prevalentWind,
       publicCounts,

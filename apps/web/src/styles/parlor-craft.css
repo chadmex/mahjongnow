@@ -2419,8 +2419,360 @@
 @media (prefers-reduced-motion: reduce) {
   .mj-intro-ritual,
   .mj-rack-tile-btn,
-  .mj-brass-ruler__fill {
+  .mj-brass-ruler__fill,
+  .mj-shot-clock__fill {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ==========================================================================
+   REGIONAL LOCALE SWITCHER, SHOT CLOCK, PB ORAMA JOKER & INTERACTIVE 3D DICE
+   ========================================================================== */
+
+.mj-locale-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 4px;
+  border: 1px solid rgba(212, 166, 83, 0.32);
+  background: rgba(212, 166, 83, 0.08);
+  color: #e7cfa0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.mj-locale-toggle:hover {
+  background: rgba(212, 166, 83, 0.18);
+  border-color: rgba(212, 166, 83, 0.62);
+}
+
+.mj-locale-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 7px !important;
+  width: auto !important;
+}
+
+.mj-landing-clock-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.mj-landing-clock-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: #a99b84;
+  margin-right: 2px;
+}
+
+.mj-clock-chip {
+  padding: 3px 9px;
+  border-radius: 4px;
+  border: 1px solid rgba(212, 166, 83, 0.24);
+  background: rgba(20, 15, 12, 0.72);
+  color: #cfc2aa;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.mj-clock-chip:hover {
+  border-color: rgba(212, 166, 83, 0.56);
+  color: #f4ebd8;
+}
+
+.mj-clock-chip.is-active {
+  background: rgba(212, 166, 83, 0.22);
+  border-color: #d4a653;
+  color: #fde8b4;
+}
+
+.mj-orama-tier-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  padding-left: 8px;
+  border-left: 1px solid rgba(212, 166, 83, 0.22);
+}
+
+/* Zero-60fps-React-Rerender GPU Shot Clock */
+@keyframes mjClockDrain {
+  from {
+    transform: scaleX(var(--clock-start-scale, 1));
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.mj-shot-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(212, 166, 83, 0.34);
+  background: rgba(14, 10, 8, 0.88);
+  color: #f3ead8;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.mj-shot-clock.is-warn {
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #fcd34d;
+}
+
+.mj-shot-clock.is-urgent {
+  border-color: rgba(239, 68, 68, 0.85);
+  background: rgba(58, 14, 14, 0.92);
+  color: #fca5a5;
+}
+
+.mj-shot-clock__track {
+  position: relative;
+  width: 64px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.mj-shot-clock__fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #d4a653 0%, #f5d388 100%);
+  animation-name: mjClockDrain;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+  will-change: transform;
+}
+
+.mj-shot-clock.is-warn .mj-shot-clock__fill {
+  background: linear-gradient(90deg, #d97706 0%, #fbbf24 100%);
+}
+
+.mj-shot-clock.is-urgent .mj-shot-clock__fill {
+  background: linear-gradient(90deg, #b91c1c 0%, #f87171 100%);
+}
+
+.mj-shot-clock__sec {
+  min-width: 24px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.mj-shot-clock__ext {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(212, 166, 83, 0.52);
+  background: rgba(212, 166, 83, 0.18);
+  color: #fde68a;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mj-shot-clock__ext:hover {
+  background: rgba(212, 166, 83, 0.32);
+}
+
+/* PB ORAMA 108 Active Joker Badge & Protected Rack Tile */
+.mj-joker-badge {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: linear-gradient(135deg, #c98f2b 0%, #f3cf77 100%);
+  color: #1c1206;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.mj-rack-tile-btn.is-orama-joker .mj-tile {
+  box-shadow: 0 0 0 1.5px rgba(243, 207, 119, 0.85), 0 4px 12px rgba(212, 166, 83, 0.25);
+}
+
+.mj-orama-joker-hud {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(212, 166, 83, 0.45);
+  background: rgba(34, 24, 14, 0.92);
+  color: #fde68a;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.mj-orama-joker-hud__flowers {
+  color: #86efac;
+  border-left: 1px solid rgba(212, 166, 83, 0.26);
+  padding-left: 6px;
+}
+
+/* Interactive 3D Dice Tray Popover */
+.mj-dice-drawer {
+  width: 286px;
+  max-width: calc(100vw - 24px);
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(212, 166, 83, 0.42);
+  background: rgba(17, 13, 10, 0.97);
+  color: #f3ead8;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mj-dice-drawer__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mj-dice-drawer__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  color: #f6e7c8;
+}
+
+.mj-dice-drawer__row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mj-dice-drawer__label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #b4a58c;
+}
+
+.mj-dice-drawer__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.mj-dice-drawer__slider {
+  width: 100%;
+  accent-color: #d4a653;
+}
+
+.mj-dice-charge-btn {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid rgba(243, 207, 119, 0.6);
+  background: linear-gradient(135deg, #7c1f19 0%, #b53024 100%);
+  color: #fff6e5;
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+
+.mj-dice-charge-btn__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, rgba(243, 207, 119, 0.35), rgba(243, 207, 119, 0.72));
+  pointer-events: none;
+}
+
+.mj-dice-charge-btn__text {
+  position: relative;
+  z-index: 2;
+}
+
+.mj-dice-control-box {
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(212, 166, 83, 0.24);
+  background: rgba(255, 245, 224, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mj-dice-control-pips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mj-dice-pip-select {
+  flex: 1;
+  padding: 4px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(212, 166, 83, 0.34);
+  background: #14100d;
+  color: #fde68a;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.mj-dice-result-card {
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(212, 166, 83, 0.28);
+  background: rgba(212, 166, 83, 0.08);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #f3ead8;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mj-dice-result-card small {
+  color: #c7b89c;
+  font-size: 10px;
 }

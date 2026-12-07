@@ -121,12 +121,13 @@ export function useVoiceChat({
   forceRelayRef.current = forceRelay;
   voiceEffectRef.current = voiceEffect;
 
-  // Preload TURN/STUN servers from /api/ice-servers on mount
+  // Preload TURN/STUN servers only once user enters a room (never on Landing!)
   useEffect(() => {
+    if (!roomCode) return;
     void getIceServers().then((servers) => {
       iceServersRef.current = servers;
     });
-  }, []);
+  }, [roomCode]);
 
   const ensureAudioCtx = useCallback((): AudioContext | null => {
     if (typeof window === 'undefined') return null;
@@ -794,7 +795,8 @@ export function useVoiceChat({
 
           if (myId && localAnalyserRef.current && !isMutedRef.current) {
             const rms = computeLocalLevel(localAnalyserRef.current);
-            setLocalMicLevel(Math.min(1, rms * 5.2));
+            const nextLevel = Math.round(Math.min(1, rms * 5.2) * 20) / 20;
+            setLocalMicLevel((prev) => (Math.abs(prev - nextLevel) >= 0.05 ? nextLevel : prev));
             if (rms > 0.02) {
               nextSpeaking.add(myId);
             }

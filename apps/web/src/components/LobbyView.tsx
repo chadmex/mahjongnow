@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Globe,
   MessageSquare,
   Play,
   Send,
@@ -17,6 +18,7 @@ import {
   RULESET_LIST,
   SEAT_WINDS,
   STAKE_TIERS,
+  TURN_TIMER_PRESET_LIST,
   WIND_LABELS,
   canEnterStakeTier,
   getRulesetMeta,
@@ -25,12 +27,15 @@ import {
 import type {
   ClientRoomState,
   MatchIntegrityMode,
+  OramaSkillLevel,
   RulesetId,
   SeatIndex,
   StakeTierId,
+  TurnTimerPreset,
   VrAvatarStyle,
   WalletSummary,
 } from '@mahjongnow/engine';
+import { getRegionalRulesetOrder, useLocale } from '../lib/i18n';
 import { soundEngine } from '../lib/sound';
 import { ChipStackGlyph, HankoStamp, KowloonSealBadge } from './icons/ParlorGlyphs';
 import { ParlorWardrobeSelector } from './ParlorWardrobeDrawer';
@@ -50,6 +55,10 @@ interface LobbyViewProps {
   onChangeEconomy?: (input: {
     stakeTier?: StakeTierId;
     integrityMode?: MatchIntegrityMode;
+  }) => Promise<void>;
+  onChangeSettings?: (input: {
+    turnTimerPreset?: TurnTimerPreset;
+    oramaLevel?: OramaSkillLevel;
   }) => Promise<void>;
   onOpenLedger: (tab?: ParlorLedgerTab) => void;
   onGoHome: () => void;
@@ -73,6 +82,7 @@ export function LobbyView({
   onStartTable,
   onChangeRuleset,
   onChangeEconomy,
+  onChangeSettings,
   onOpenLedger,
   onGoHome,
   onOpenLearn,
@@ -83,6 +93,7 @@ export function LobbyView({
   error,
   hideSponsor = false,
 }: LobbyViewProps) {
+  const { isIndo, toggleLocalePair, pick } = useLocale();
   const [copied, setCopied] = useState(false);
   const [nameInput, setNameInput] = useState(guestName);
   const nameDirtyRef = useRef(false);
@@ -92,6 +103,11 @@ export function LobbyView({
   const rulesetMeta = getRulesetMeta(room.rulesetId);
   const stakeMeta = getStakeTier(room.stakeTier);
   const integrityMode: MatchIntegrityMode = room.integrityMode ?? 'parlor_stakes';
+  const orderedRulesets = useMemo(() => {
+    const order = getRegionalRulesetOrder(isIndo);
+    const byId = new Map(RULESET_LIST.map((r) => [r.id, r]));
+    return order.map((id) => byId.get(id)).filter((r): r is NonNullable<typeof r> => Boolean(r));
+  }, [isIndo]);
 
   useEffect(() => {
     if (!nameDirtyRef.current && guestName) {
@@ -216,6 +232,19 @@ export function LobbyView({
               <span className="mj-tabular">{wallet.balance.toLocaleString()}</span>
             </button>
           )}
+          <button
+            type="button"
+            className="mj-icon-btn mj-locale-btn"
+            onClick={() => {
+              soundEngine.playSelect();
+              toggleLocalePair();
+            }}
+            aria-label="Switch language"
+            title={isIndo ? 'Switch to English / 中文' : 'Ganti ke Bahasa Indonesia / English'}
+          >
+            <Globe size={14} />
+            <span style={{ fontSize: '0.68rem', fontWeight: 700 }}>{isIndo ? 'ID' : 'EN'}</span>
+          </button>
           <button
             type="button"
             className="mj-icon-btn"
@@ -370,10 +399,12 @@ export function LobbyView({
           {/* RIGHT: House Configuration, Name, Attire Drawer & Table Chat */}
           <aside className="mj-lobby-sidebar">
             <div className="mj-lobby-panel">
-              <div className="mj-lobby-panel__label">Ruleset &amp; Stakes</div>
+              <div className="mj-lobby-panel__label">
+                {pick('Ruleset, Clock & Stakes', 'Aturan, Timer & Taruhan')}
+              </div>
               {room.viewerIsHost && room.status === 'lobby' && onChangeRuleset ? (
                 <div className="mj-lobby-ruleset-strip" role="radiogroup" aria-label="Room Ruleset">
-                  {RULESET_LIST.map((r) => (
+                  {orderedRulesets.map((r) => (
                     <button
                       key={r.id}
                       type="button"
@@ -394,6 +425,63 @@ export function LobbyView({
                 <p className="mj-lobby-panel__readonly">
                   <strong>{rulesetMeta.name}</strong> — {rulesetMeta.tagline}
                 </p>
+              )}
+
+              {room.viewerIsHost && room.status === 'lobby' && onChangeSettings && (
+                <div className="mj-lobby-economy-block">
+                  <div className="mj-lobby-ruleset-strip" role="radiogroup" aria-label="Turn Shot Clock">
+                    {TURN_TIMER_PRESET_LIST.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        disabled={actionBusy}
+                        className={`mj-lobby-chip ${
+                          room.turnTimerPreset === preset.id ? 'is-active' : ''
+                        }`}
+                        onClick={() => {
+                          soundEngine.playSelect();
+                          void onChangeSettings({ turnTimerPreset: preset.id });
+                        }}
+                      >
+                        {isIndo ? preset.labelId : preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  {room.rulesetId === 'orama-18' && (
+                    <div className="mj-lobby-integrity-row">
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        className={`mj-lobby-chip ${
+                          room.oramaLevel === 'pemula' ? 'is-active' : ''
+                        }`}
+                        onClick={() =>
+                          void onChangeSettings({
+                            oramaLevel: 'pemula',
+                            turnTimerPreset: 'orama_beginner',
+                          })
+                        }
+                      >
+                        ORAMA Pemula (0-pt · 8s)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        className={`mj-lobby-chip ${
+                          room.oramaLevel === 'kejuaraan' ? 'is-active' : ''
+                        }`}
+                        onClick={() =>
+                          void onChangeSettings({
+                            oramaLevel: 'kejuaraan',
+                            turnTimerPreset: 'orama_pro',
+                          })
+                        }
+                      >
+                        ORAMA Kejuaraan (5-pt · 5s)
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
 
               {room.viewerIsHost && room.status === 'lobby' && onChangeEconomy && (

@@ -54,10 +54,11 @@ export function useWatchTogether({
   const iceServersRef = useRef<RTCIceServer[]>(getIceServersSync());
 
   useEffect(() => {
+    if (!roomCode) return;
     void getIceServers().then((servers) => {
       iceServersRef.current = servers;
     });
-  }, []);
+  }, [roomCode]);
 
   const cleanupViewer = useCallback(() => {
     if (viewerPcRef.current) {

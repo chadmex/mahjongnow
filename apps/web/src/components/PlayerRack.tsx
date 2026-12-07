@@ -27,6 +27,10 @@ export interface PlayerRackProps {
   canDiscard: boolean;
   riichiAllowedTileIds?: Set<number> | null;
   lockedTileId?: number | null;
+  /** PB ORAMA 108 active Wildcard Joker tile kind (cannot be discarded per BAB XIII.7!) */
+  jokerTileKind?: TileKind | null;
+  /** Optional explicit illegal discard IDs (e.g., ORAMA Jokers) */
+  illegalDiscardTileIds?: Set<number> | null;
   safeTileKinds?: Set<TileKind> | null;
   coachRecommendedTileId?: number | null;
   coachMode?: 'sensei' | 'devil' | null;
@@ -43,7 +47,7 @@ const FLICK_DISTANCE_PX = 50;
 const FLICK_VELOCITY_PX_PER_MS = 0.38;
 const FLICK_MIN_DIST_FOR_VELOCITY_PX = 22;
 
-export function PlayerRack({
+export const PlayerRack = React.memo(function PlayerRack({
   tiles,
   drawnTileId,
   selectedTileId,
@@ -52,6 +56,8 @@ export function PlayerRack({
   canDiscard,
   riichiAllowedTileIds = null,
   lockedTileId = null,
+  jokerTileKind = null,
+  illegalDiscardTileIds = null,
   safeTileKinds = null,
   coachRecommendedTileId = null,
   coachMode = null,
@@ -66,6 +72,7 @@ export function PlayerRack({
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [launchingTileId, setLaunchingTileId] = useState<number | null>(null);
   const buttonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const hoverRectRef = useRef<{ tileId: number; rect: DOMRect } | null>(null);
   const prevPositionsRef = useRef<Map<number, number>>(new Map());
   const suppressNextClickRef = useRef<number | null>(null);
   const suppressTimerRef = useRef<number | null>(null);
@@ -143,9 +150,10 @@ export function PlayerRack({
     (tileId: number): boolean => {
       if (riichiAllowedTileIds && !riichiAllowedTileIds.has(tileId)) return true;
       if (lockedTileId !== null && canDiscard && tileId !== lockedTileId) return true;
+      if (illegalDiscardTileIds && canDiscard && illegalDiscardTileIds.has(tileId)) return true;
       return false;
     },
-    [riichiAllowedTileIds, lockedTileId, canDiscard],
+    [riichiAllowedTileIds, lockedTileId, illegalDiscardTileIds, canDiscard],
   );
 
   // Zero-latency frame-0 flick commit (no artificial 88ms delay!)
@@ -184,9 +192,14 @@ export function PlayerRack({
   };
 
   const handlePointerMove = (tile: TileInstance, e: React.PointerEvent<HTMLButtonElement>) => {
-    // Balatro-style live 2-axis specular tilt when hovering with mouse (not dragging)
+    // Balatro-style live 2-axis specular tilt using cached hover DOMRect (zero layout reflow per mousemove!)
     if (!drag && e.pointerType === 'mouse') {
-      const rect = e.currentTarget.getBoundingClientRect();
+      let cached = hoverRectRef.current;
+      if (!cached || cached.tileId !== tile.id) {
+        cached = { tileId: tile.id, rect: e.currentTarget.getBoundingClientRect() };
+        hoverRectRef.current = cached;
+      }
+      const rect = cached.rect;
       if (rect.width > 0 && rect.height > 0) {
         const u = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         const v = ((e.clientY - rect.top) / rect.height) * 2 - 1;
@@ -355,6 +368,7 @@ export function PlayerRack({
     const isDraggingThis = drag?.tileId === tile.id && drag.dragging;
     const isLaunching = launchingTileId === tile.id;
     const blocked = isTileBlocked(tile.id);
+    const isJoker = Boolean(jokerTileKind && tile.kind === jokerTileKind);
     const riichiCandidate = Boolean(riichiAllowedTileIds?.has(tile.id));
     const isSafe = Boolean(safeTileKinds?.has(tile.kind));
     const isCoachPick = coachRecommendedTileId !== null && coachRecommendedTileId === tile.id;
@@ -402,6 +416,7 @@ export function PlayerRack({
           isDraggingThis && drag?.readyToDiscard ? 'is-ready-discard' : '',
           isLaunching ? 'is-launching' : '',
           blocked ? 'is-blocked' : '',
+          isJoker ? 'is-orama-joker' : '',
           riichiCandidate ? 'is-riichi-candidate' : '',
           isCoachPick ? `is-coach-pick is-coach-${coachMode ?? 'sensei'}` : '',
         ]
@@ -418,7 +433,8 @@ export function PlayerRack({
         onPointerUp={(e) => handlePointerEnd(tile, e, false)}
         onPointerCancel={(e) => handlePointerEnd(tile, e, true)}
         onLostPointerCapture={() => setDrag((cur) => (cur?.tileId === tile.id ? null : cur))}
-        onMouseEnter={() => {
+        onMouseEnter={(e) => {
+          hoverRectRef.current = { tileId: tile.id, rect: e.currentTarget.getBoundingClientRect() };
           setHoveredIdx(flatIndex);
           onHoverTile?.(tile.id);
           if (!blocked) {
@@ -426,6 +442,7 @@ export function PlayerRack({
           }
         }}
         onMouseLeave={(e) => {
+          if (hoverRectRef.current?.tileId === tile.id) hoverRectRef.current = null;
           setHoveredIdx((prev) => (prev === flatIndex ? null : prev));
           e.currentTarget.style.removeProperty('--tile-tilt-x');
           e.currentTarget.style.removeProperty('--tile-tilt-y');
@@ -434,7 +451,14 @@ export function PlayerRack({
         onClick={(e) => handleTileClick(tile, e)}
         onKeyDown={(e) => handleKeyDown(tile, e)}
       >
-        {isPreDiscard ? (
+        {isJoker ? (
+          <span
+            className="mj-joker-badge"
+            title="PB ORAMA 108 Wildcard Joker — protected (cannot be discarded per BAB XIII.7)"
+          >
+            JOKER
+          </span>
+        ) : isPreDiscard ? (
           <span className="mj-prediscard-badge" title="Queued for instant discard on your turn">
             QUEUE
           </span>
@@ -517,4 +541,4 @@ export function PlayerRack({
       </div>
     </div>
   );
-}
+});

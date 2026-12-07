@@ -9,6 +9,63 @@ export type RulesetId =
 
 export type AnimalKind = 'cat' | 'mouse' | 'rooster' | 'centipede';
 
+export type OramaFlowerKind =
+  | 'f_r1'
+  | 'f_r2'
+  | 'f_r3'
+  | 'f_r4'
+  | 'f_b1'
+  | 'f_b2'
+  | 'f_b3'
+  | 'f_b4';
+
+export type OramaSkillLevel = 'kejuaraan' | 'pemula';
+
+export type TurnTimerPreset =
+  | 'off'
+  | 'blitz'
+  | 'standard'
+  | 'relaxed'
+  | 'orama_pro'
+  | 'orama_beginner';
+
+export interface TurnTimerPresetSpec {
+  id: TurnTimerPreset;
+  label: string;
+  labelId: string;
+  chinese: string;
+  /** Per-turn discard shot clock in ms (0 = unlimited) */
+  turnMs: number;
+  /** Paired claim-window duration in ms */
+  claimMs: number;
+  /** Optional per-hand thinking extensions (PB ORAMA BAB III.5: 2 × 15s) */
+  extensionCount?: number;
+  extensionMs?: number;
+}
+
+export type DiceMaterialId = 'ivory' | 'jade' | 'gold';
+export type DiceThrowStyle = 'flick' | 'lob' | 'slam';
+
+export interface DiceRollEvent {
+  id: string;
+  seat: SeatIndex;
+  rollerName: string;
+  dice: number[];
+  sum: number;
+  breakSeat: SeatIndex;
+  power: number;
+  angle: number;
+  spin: number;
+  style: DiceThrowStyle;
+  material: DiceMaterialId;
+  isControlled?: boolean;
+  jokerIndicator?: TileKind | null;
+  jokerTileKind?: TileKind | null;
+  timestamp: number;
+}
+
+export type LocalePair = 'en-zh' | 'id-en';
+
 export type BotPersonaId = 'auntie_mei' | 'uncle_seng' | 'crypto_kenji' | 'zen_siu' | 'chef_gordon';
 export type BotSpeedMode = 'chill' | 'snappy' | 'turbo';
 
@@ -95,7 +152,10 @@ export interface RulesetMeta {
   roundTargetHands: number | null;
   startingHandSize: 13 | 16;
   requiredMelds: 4 | 5;
+  diceCount: 2 | 3;
   hasAnimals?: boolean;
+  hasFlowers?: boolean;
+  hasJokers?: boolean;
 }
 
 export type Suit = 'm' | 'p' | 's'; // m = Characters (Wan), p = Dots (Tong), s = Bamboos (Tiao)
@@ -155,8 +215,16 @@ export interface PlayerHandState {
   riichiFuriten: boolean;
   /** SG/MY Animal bonus tiles revealed by this seat during the hand */
   bonusTiles?: AnimalKind[];
+  /** PB ORAMA 108 Flower tiles revealed by this seat (4 Red + 4 Black) */
+  flowers?: OramaFlowerKind[];
   /** Instant animal-bite bonus points accrued during this hand */
   instantBonusPoints?: number;
+  /** PB ORAMA 108 BAB X direct instant quad match-score points (+6 concealed, +3 open/promoted) */
+  oramaQuadPoints?: number;
+  /** PB ORAMA 108 BAB XII.8: passed a legal HU -> blocked from HU until after own next turn */
+  missedHuFuriten?: boolean;
+  /** Remaining 15s thinking extensions for this hand (PB ORAMA BAB III.5) */
+  extensionsLeft?: number;
 }
 
 export type HandPhase = 'discard' | 'claim' | 'finished';
@@ -283,7 +351,19 @@ export interface HandState {
   wallInitialCount: number;
   /** Remaining SG/MY Animal bonus triggers attached to future wall draws */
   pendingAnimals?: AnimalKind[];
-  /** Riichi dead wall (14 tiles in Riichi mode; empty in other modes) */
+  /** Seeded wall-length trigger indices for SG/MY wall animals */
+  pendingAnimalWallTargets?: number[];
+  /** PB ORAMA 108 remaining wall flower triggers */
+  pendingOramaFlowers?: { wallLen: number; flower: OramaFlowerKind }[];
+  /** PB ORAMA 108 Penanda Joker (indicator tile kept at wall tail, never drawn) */
+  jokerIndicator?: TileKind | null;
+  /** PB ORAMA 108 active Wildcard Joker tile kind (next tile after indicator) */
+  jokerTileKind?: TileKind | null;
+  /** PB ORAMA 108 competitive tier ('kejuaraan' = 5-pt min, 'pemula' = 0-pt min) */
+  oramaLevel?: OramaSkillLevel;
+  /** Latest dice roll for wall break / Penanda Joker reveal */
+  diceRoll?: DiceRollEvent | null;
+  /** Riichi dead wall (14 tiles in Riichi; 16 in Taiwan 16; 1 Penanda Joker in ORAMA 108) */
   deadWall: TileInstance[];
   doraIndicators: TileInstance[];
   uraDoraIndicators: TileInstance[];
@@ -314,7 +394,10 @@ export interface ClientPlayerHandView {
   isRiichi: boolean;
   isFuriten: boolean;
   bonusTiles?: AnimalKind[];
+  flowers?: OramaFlowerKind[];
   instantBonusPoints?: number;
+  oramaQuadPoints?: number;
+  extensionsLeft?: number;
 }
 
 export interface ClientPendingClaimView {
@@ -322,6 +405,7 @@ export interface ClientPendingClaimView {
   tile: TileInstance;
   fromSeat: SeatIndex;
   deadlineAt: number;
+  durationMs: number;
   /** Whether the viewing seat can act right now */
   canViewerAct: boolean;
   /** Whether the viewer already submitted their claim and is waiting for others */
@@ -340,6 +424,14 @@ export interface ClientHandState {
   wallRemaining: number;
   wallInitialCount: number;
   doraIndicators: TileKind[];
+  jokerIndicator?: TileKind | null;
+  jokerTileKind?: TileKind | null;
+  oramaLevel?: OramaSkillLevel;
+  diceRoll?: DiceRollEvent | null;
+  /** Server epoch ms when the active human turn auto-discards (null if timer off / bot / claim / finished) */
+  turnDeadlineAt: number | null;
+  /** Full duration in ms of the active turn shot clock */
+  turnDurationMs: number | null;
   riichiSticksOnTable: number;
   honbaCount: number;
   players: Record<SeatIndex, ClientPlayerHandView>;
@@ -548,6 +640,10 @@ export interface ClientRoomState {
   spectatorCount?: number;
   canTakeOverBotSeats?: SeatIndex[];
   botSpeed?: BotSpeedMode;
+  turnTimerPreset?: TurnTimerPreset;
+  oramaLevel?: OramaSkillLevel;
+  serverNow?: number;
+  lastDiceRoll?: DiceRollEvent | null;
   partyModifiers?: PartyModifiers;
   activeRaid?: ParlorRaidState | null;
   roulette?: ParlorRouletteState | null;

@@ -13,11 +13,16 @@ import {
   getShopPackById,
   isValidRulesetId,
   isValidStakeTierId,
+  isValidTurnTimerPreset,
 } from '@mahjongnow/engine';
 import type {
   AmbientPresetId,
   BotSpeedMode,
+  DiceMaterialId,
+  DiceThrowStyle,
+  LocalePair,
   MatchIntegrityMode,
+  OramaSkillLevel,
   PartyModifiers,
   PlayerAction,
   RoomMode,
@@ -26,6 +31,7 @@ import type {
   SeatIndex,
   StakeTierId,
   TileKind,
+  TurnTimerPreset,
   VrAvatarStyle,
 } from '@mahjongnow/engine';
 import { RoomManager } from './rooms.js';
@@ -197,15 +203,34 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     };
   });
 
+  const detectVisitorGeo = (request: FastifyRequest): { country: string | null; suggestedLocale: LocalePair } => {
+    const rawCountry =
+      (request.headers['x-vercel-ip-country'] as string | undefined) ||
+      (request.headers['cf-ipcountry'] as string | undefined) ||
+      (request.headers['fly-client-country'] as string | undefined) ||
+      (request.headers['x-country-code'] as string | undefined) ||
+      null;
+    const country = rawCountry ? rawCountry.trim().toUpperCase().slice(0, 2) : null;
+    const acceptLang = String(request.headers['accept-language'] ?? '').toLowerCase();
+    const isIndonesia = country === 'ID' || (!country && /\bid\b|id-id/.test(acceptLang));
+    return {
+      country,
+      suggestedLocale: isIndonesia ? 'id-en' : 'en-zh',
+    };
+  };
+
   // Guest session endpoints
   app.get('/api/session', async (request, reply) => {
     const session = resolveSession(request, reply);
+    const geo = detectVisitorGeo(request);
     return {
       guestId: session.guestId,
       name: session.name,
       avatarStyle: session.avatarStyle,
       wsToken: session.token,
       wallet: sessions.getWalletSummary(session.guestId),
+      detectedCountry: geo.country,
+      suggestedLocale: geo.suggestedLocale,
     };
   });
 
@@ -419,6 +444,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       rulesetId?: RulesetId;
       seed?: string;
       botSpeed?: BotSpeedMode;
+      turnTimerPreset?: TurnTimerPreset;
+      oramaLevel?: OramaSkillLevel;
       partyModifiers?: PartyModifiers;
       stakeTier?: StakeTierId;
       integrityMode?: MatchIntegrityMode;
@@ -446,9 +473,22 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
         : request.body?.integrityMode === 'parlor_stakes'
           ? 'parlor_stakes'
           : undefined;
+    const turnTimerPreset: TurnTimerPreset | undefined = isValidTurnTimerPreset(
+      request.body?.turnTimerPreset,
+    )
+      ? request.body.turnTimerPreset
+      : undefined;
+    const oramaLevel: OramaSkillLevel | undefined =
+      request.body?.oramaLevel === 'pemula'
+        ? 'pemula'
+        : request.body?.oramaLevel === 'kejuaraan'
+          ? 'kejuaraan'
+          : undefined;
     const state = rooms.createRoom(session, mode, rulesetId, {
       seed: typeof request.body?.seed === 'string' ? request.body.seed : undefined,
       botSpeed: request.body?.botSpeed,
+      turnTimerPreset,
+      oramaLevel,
       partyModifiers: request.body?.partyModifiers,
       stakeTier,
       integrityMode,
@@ -508,13 +548,23 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     },
   );
 
-  // Update Solo Bot Speed / Party Modifiers
-  app.patch<{ Params: { code: string }; Body: { botSpeed?: BotSpeedMode; partyModifiers?: PartyModifiers } }>(
+  // Update Solo Bot Speed / Turn Shot Clock / ORAMA Tier / Party Modifiers
+  app.patch<{
+    Params: { code: string };
+    Body: {
+      botSpeed?: BotSpeedMode;
+      turnTimerPreset?: TurnTimerPreset;
+      oramaLevel?: OramaSkillLevel;
+      partyModifiers?: PartyModifiers;
+    };
+  }>(
     '/api/rooms/:code/settings',
     async (request, reply) => {
       const session = resolveSession(request, reply);
       const res = rooms.updateRoomSettings(request.params.code, session, {
         botSpeed: request.body?.botSpeed,
+        turnTimerPreset: request.body?.turnTimerPreset,
+        oramaLevel: request.body?.oramaLevel,
         partyModifiers: request.body?.partyModifiers,
       });
       if (!res.ok) {
@@ -523,6 +573,40 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       return res.state;
     },
   );
+
+  // PB ORAMA 108 BAB III.5: Request +15s Thinking Extension
+  app.post<{ Params: { code: string } }>(
+    '/api/rooms/:code/extend-turn',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      const res = rooms.requestTurnExtension(request.params.code, session);
+      if (!res.ok) {
+        return reply.code(400).send({ error: res.error });
+      }
+      return res.state;
+    },
+  );
+
+  // Interactive 3D Dice Throw (fair on Ranked Stakes; supports Controlled Dice on Street/Backroom)
+  app.post<{
+    Params: { code: string };
+    Body: {
+      diceCount?: 2 | 3;
+      controlledDice?: number[] | null;
+      power?: number;
+      angle?: number;
+      spin?: number;
+      style?: DiceThrowStyle;
+      material?: DiceMaterialId;
+    };
+  }>('/api/rooms/:code/dice', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    const res = rooms.throwDice(request.params.code, session, request.body ?? {});
+    if (!res.ok) {
+      return reply.code(400).send({ error: res.error });
+    }
+    return { roll: res.roll, state: res.state };
+  });
 
   // Switch ruleset in a private lobby before the hand starts
   app.patch<{ Params: { code: string }; Body: { rulesetId?: RulesetId } }>(
@@ -793,6 +877,15 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             rouletteTarget?: SeatIndex | 'self';
             bluffClaim?: 'tenpai' | 'bluff';
             botSpeed?: BotSpeedMode;
+            turnTimerPreset?: TurnTimerPreset;
+            oramaLevel?: OramaSkillLevel;
+            diceCount?: 2 | 3;
+            controlledDice?: number[] | null;
+            power?: number;
+            angle?: number;
+            spin?: number;
+            diceStyle?: DiceThrowStyle;
+            diceMaterial?: DiceMaterialId;
             stroke?: {
               id?: string;
               color?: string;
@@ -1010,6 +1103,32 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
 
           if (parsed.type === 'bot_speed_set' && parsed.botSpeed) {
             rooms.updateRoomSettings(roomCode, session, { botSpeed: parsed.botSpeed });
+            return;
+          }
+
+          if (parsed.type === 'turn_timer_set' && parsed.turnTimerPreset) {
+            rooms.updateRoomSettings(roomCode, session, {
+              turnTimerPreset: parsed.turnTimerPreset,
+              oramaLevel: parsed.oramaLevel,
+            });
+            return;
+          }
+
+          if (parsed.type === 'turn_extend') {
+            rooms.requestTurnExtension(roomCode, session);
+            return;
+          }
+
+          if (parsed.type === 'dice_throw') {
+            rooms.throwDice(roomCode, session, {
+              diceCount: parsed.diceCount,
+              controlledDice: parsed.controlledDice,
+              power: parsed.power,
+              angle: parsed.angle,
+              spin: parsed.spin,
+              style: parsed.diceStyle,
+              material: parsed.diceMaterial,
+            });
             return;
           }
 

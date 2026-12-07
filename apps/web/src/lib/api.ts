@@ -1,8 +1,13 @@
 import type {
   BotSpeedMode,
   ClientRoomState,
+  DiceMaterialId,
+  DiceRollEvent,
+  DiceThrowStyle,
   LeaderboardEntry,
+  LocalePair,
   MatchIntegrityMode,
+  OramaSkillLevel,
   ParlorStampSpec,
   PartyModifiers,
   PlayerAction,
@@ -12,6 +17,7 @@ import type {
   ShopChipPack,
   StakeTierId,
   StakeTierSpec,
+  TurnTimerPreset,
   VrAvatarStyle,
   WalletSummary,
 } from '@mahjongnow/engine';
@@ -22,6 +28,8 @@ export interface GuestProfile {
   avatarStyle?: VrAvatarStyle;
   wsToken?: string;
   wallet?: WalletSummary | null;
+  detectedCountry?: string | null;
+  suggestedLocale?: LocalePair;
 }
 
 export interface WalletOverviewResponse {
@@ -178,7 +186,7 @@ export function fetchSession(): Promise<GuestProfile> {
 
 /** Ensures a single guest session cookie/token exists before parallel room fetches fire (fixes invite-link dual-session race!) */
 export async function ensureSession(): Promise<void> {
-  if (sessionReady) return;
+  if (sessionReady || getCrossOriginSessionToken()) return;
   try {
     await fetchSession();
   } catch {
@@ -210,6 +218,8 @@ export function createRoom(
     partyModifiers?: PartyModifiers;
     stakeTier?: StakeTierId;
     integrityMode?: MatchIntegrityMode;
+    turnTimerPreset?: TurnTimerPreset;
+    oramaLevel?: OramaSkillLevel;
   },
 ): Promise<ClientRoomState> {
   return ensureSession().then(() =>
@@ -224,6 +234,8 @@ export function createRoom(
         partyModifiers: extra?.partyModifiers,
         stakeTier: extra?.stakeTier,
         integrityMode: extra?.integrityMode,
+        turnTimerPreset: extra?.turnTimerPreset,
+        oramaLevel: extra?.oramaLevel,
       }),
     }),
   );
@@ -261,12 +273,45 @@ export function takeOverBotSeat(
 
 export function updateRoomSettings(
   code: string,
-  input: { botSpeed?: BotSpeedMode; partyModifiers?: PartyModifiers },
+  input: {
+    botSpeed?: BotSpeedMode;
+    partyModifiers?: PartyModifiers;
+    turnTimerPreset?: TurnTimerPreset;
+    oramaLevel?: OramaSkillLevel;
+  },
 ): Promise<ClientRoomState> {
   return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/settings`, {
     method: 'PATCH',
     body: JSON.stringify(input),
   });
+}
+
+export function extendTurnHttp(code: string): Promise<ClientRoomState> {
+  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/extend-turn`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function throwDiceHttp(
+  code: string,
+  input: {
+    diceCount?: 2 | 3;
+    power?: number;
+    angle?: number;
+    spin?: number;
+    style?: DiceThrowStyle;
+    material?: DiceMaterialId;
+    desiredDice?: number[];
+  },
+): Promise<{ ok: true; roll: DiceRollEvent }> {
+  return requestJson<{ ok: true; roll: DiceRollEvent }>(
+    `/api/rooms/${encodeURIComponent(code)}/dice`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    },
+  );
 }
 
 export function updateRoomRuleset(

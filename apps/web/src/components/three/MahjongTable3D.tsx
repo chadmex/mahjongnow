@@ -21,6 +21,8 @@ import {
 import { ANIMAL_LABELS, SEAT_WINDS, WIND_LABELS, formatTileName, formatTileShort } from '@mahjongnow/engine';
 import type {
   ClientRoomState,
+  DiceMaterialId,
+  DiceRollEvent,
   Meld,
   SeatActivityKind,
   SeatIndex,
@@ -59,8 +61,7 @@ import {
   createFeltTexture,
   createWoodTexture,
   drawCenterCompassCanvas,
-  getTileEngraveBumpTexture,
-  getTileFaceTexture,
+  getCachedTileFaceMaterial,
 } from './tileTextures';
 import {
   STAND_D,
@@ -135,6 +136,12 @@ interface MahjongTable3DProps {
   isFinalLap?: boolean;
   /** Optimistic frame-0 local discard launched before WS roundtrip confirms */
   optimisticDiscard?: { tileId: number; kind: TileKind; startedAt: number } | null;
+  /** Latest server-authoritative 2-or-3 dice throw event (animates 3D physics + wall break) */
+  liveDiceRoll?: DiceRollEvent | null;
+  /** Called when the player clicks the 3D dice on the center hub */
+  onRequestDiceRoll?: () => void;
+  /** Server clock skew (serverNow - Date.now()) for accurate 3D LED shot clock */
+  clockOffsetMs?: number;
   /** Kau Cim Fortune Tube mounted cleanly inside the right HUD column */
   itemBoxNode?: React.ReactNode;
   /** Exposes instant local+WS chaos trigger for external controls like ArcadeItemBox */
@@ -446,20 +453,13 @@ function createBeveledTileGroup(options: {
     }
     group.add(ivoryMesh);
 
-    // Carved high-res face plate flush on the +Z ivory face with true PBR carved-relief bump map!
-    const faceTex = getTileFaceTexture(options.kind, options.showIndex, options.maxAnisotropy);
-    const bumpTex = getTileEngraveBumpTexture(options.kind, options.showIndex);
-    const faceMat = new THREE.MeshPhysicalMaterial({
-      map: faceTex,
-      bumpMap: bumpTex,
-      bumpScale: 0.018,
-      roughness: 0.42,
-      metalness: 0.0,
-      clearcoat: 0.46,
-      clearcoatRoughness: 0.24,
-      envMapIntensity: 0.22,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
+    // Cached PBR face plate flush on the +Z ivory face (0 material allocs/disposals per turn!)
+    const faceMat = getCachedTileFaceMaterial({
+      kind: options.kind,
+      showIndex: options.showIndex,
+      standing: true,
+      dimmed: options.dimmed,
+      maxAnisotropy: options.maxAnisotropy,
     });
     const faceMesh = new THREE.Mesh(geos.playerStandFacePlate, faceMat);
     faceMesh.position.z = ivoryT - 0.008;
@@ -490,21 +490,14 @@ function createBeveledTileGroup(options: {
     ivoryMesh.receiveShadow = true;
     group.add(ivoryMesh);
 
-    // Carved-relief face plate on top of ivory bevel (subtle Tsumogiri tint distinguishes draw-discards!)
-    const faceTex = getTileFaceTexture(options.kind, options.showIndex, options.maxAnisotropy);
-    const bumpTex = getTileEngraveBumpTexture(options.kind, options.showIndex);
-    const faceMat = new THREE.MeshPhysicalMaterial({
-      map: faceTex,
-      bumpMap: bumpTex,
-      bumpScale: 0.016,
-      color: options.dimmed ? 0x9b958a : options.tsumogiriTint ? 0xebe3d3 : 0xffffff,
-      roughness: 0.44,
-      metalness: 0.0,
-      clearcoat: 0.38,
-      clearcoatRoughness: 0.28,
-      envMapIntensity: 0.2,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
+    // Cached lightweight MeshStandardMaterial face plate (no GPU bump readback stalls on flat discards!)
+    const faceMat = getCachedTileFaceMaterial({
+      kind: options.kind,
+      showIndex: options.showIndex,
+      standing: false,
+      dimmed: options.dimmed,
+      tsumogiriTint: options.tsumogiriTint,
+      maxAnisotropy: options.maxAnisotropy,
     });
     const faceMesh = new THREE.Mesh(geos.flatFacePlate, faceMat);
     faceMesh.position.y = flatBackH + flatIvoryH - 0.015;
@@ -604,12 +597,12 @@ function disposeDynamicGroup(group: THREE.Group, sharedMats: SharedMaterials): v
     group.remove(child);
     child.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
-        // Shared tile geometries are cached globally and NOT disposed here
+        // Shared tile geometries & cached face/chip/riichi materials are NOT disposed here
         if (Array.isArray(obj.material)) {
           obj.material.forEach((m) => {
-            if (!protectedMats.has(m)) m.dispose();
+            if (!protectedMats.has(m) && !m.userData?.sharedCachedMaterial) m.dispose();
           });
-        } else if (!protectedMats.has(obj.material)) {
+        } else if (!protectedMats.has(obj.material) && !obj.material.userData?.sharedCachedMaterial) {
           obj.material.dispose();
         }
       }
@@ -617,7 +610,29 @@ function disposeDynamicGroup(group: THREE.Group, sharedMats: SharedMaterials): v
   }
 }
 
-export function MahjongTable3D({
+/** Authentic opposite-faces-sum-to-7 mapping for BoxGeometry [+X=3, -X=4, +Y=1, -Y=6, +Z=2, -Z=5] */
+const DIE_BOX_PIPS: readonly number[] = [3, 4, 1, 6, 2, 5];
+
+function getDieRestEuler(pips: number, yaw: number): [number, number, number] {
+  switch (pips) {
+    case 1:
+      return [0, yaw, 0];
+    case 6:
+      return [Math.PI, yaw, 0];
+    case 2:
+      return [-Math.PI / 2, yaw, 0];
+    case 5:
+      return [Math.PI / 2, yaw, 0];
+    case 3:
+      return [0, yaw, Math.PI / 2];
+    case 4:
+      return [0, yaw, -Math.PI / 2];
+    default:
+      return [0, yaw, 0];
+  }
+}
+
+export const MahjongTable3D = React.memo(function MahjongTable3D({
   room,
   selectedTileId,
   canDiscard,
@@ -654,6 +669,9 @@ export function MahjongTable3D({
   leaderSeat = null,
   isFinalLap = false,
   optimisticDiscard = null,
+  liveDiceRoll = null,
+  onRequestDiceRoll,
+  clockOffsetMs = 0,
   itemBoxNode,
   externalChaosActionRef,
   bottomHud,
@@ -790,6 +808,7 @@ export function MahjongTable3D({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const hasBottomHud = Boolean(bottomHud);
   // Measure the live Bottom HUD Stack height so Three.js camera framing & floating mobile controls NEVER collide with Turn Bar / Rack!
   useEffect(() => {
     const stackEl = bottomStackRef.current;
@@ -808,7 +827,7 @@ export function MahjongTable3D({
     const ro = new ResizeObserver(syncHeight);
     ro.observe(stackEl);
     return () => ro.disconnect();
-  }, [bottomHud]);
+  }, [hasBottomHud]);
 
   // Dismiss Big Discard Inspector with Escape key
   useEffect(() => {
@@ -838,7 +857,13 @@ export function MahjongTable3D({
   const compassBlockRef = useRef<THREE.Mesh | null>(null);
   const chipStacksGroupRef = useRef<THREE.Group | null>(null);
   const wallGroupRef = useRef<THREE.Group | null>(null);
+  const wallInstRef = useRef<{ ivory: THREE.InstancedMesh; back: THREE.InstancedMesh } | null>(null);
   const oppRacksGroupRef = useRef<THREE.Group | null>(null);
+  const oppStandingInstRef = useRef<{
+    ivory: THREE.InstancedMesh;
+    back: THREE.InstancedMesh;
+    layout: Array<{ side: RelSide; seat: SeatIndex; slotIdx: number; x: number; y: number; z: number; rotY: number }>;
+  } | null>(null);
   const playerRackGroupRef = useRef<THREE.Group | null>(null);
   const discardsGroupRef = useRef<THREE.Group | null>(null);
   const meldsGroupRef = useRef<THREE.Group | null>(null);
@@ -848,7 +873,41 @@ export function MahjongTable3D({
   const rippleLayerRef = useRef<THREE.Group | null>(null);
   const chaosSystemRef = useRef<VrChaosSystem | null>(null);
   const parlorWorldRef = useRef<ParlorWorld | null>(null);
-  const diceRef = useRef<{ d1: THREE.Mesh; d2: THREE.Mesh; spinTime: number } | null>(null);
+  const diceRef = useRef<{
+    meshes: THREE.Mesh[];
+    materialSets: Record<DiceMaterialId, THREE.MeshPhysicalMaterial[]>;
+    activeMaterial: DiceMaterialId;
+    activeCount: number;
+    animTime: number;
+    animDuration: number;
+    power: number;
+    style: 'flick' | 'lob' | 'slam';
+    spin: number;
+    starts: THREE.Vector3[];
+    targets: THREE.Vector3[];
+    targetEulers: [number, number, number][];
+    spinAxes: [number, number, number][];
+    bounceSoundFired: boolean;
+    wallBreakRing: THREE.Mesh;
+    wallBreakTimer: number;
+  } | null>(null);
+  const lastAnimatedDiceIdRef = useRef<string>('');
+  const onRequestDiceRollRef = useRef(onRequestDiceRoll);
+  onRequestDiceRollRef.current = onRequestDiceRoll;
+  const turnClockRef = useRef<{
+    deadlineAt: number | null;
+    durationMs: number;
+    offsetMs: number;
+  }>({ deadlineAt: null, durationMs: 0, offsetMs: 0 });
+  const prevFeltRef = useRef<string>(prefs.feltColor);
+  const sharedChipAssetsRef = useRef<{
+    geo: THREE.CylinderGeometry;
+    goldMat: THREE.MeshStandardMaterial;
+    dealerMat: THREE.MeshStandardMaterial;
+    seatMat: THREE.MeshStandardMaterial;
+    riichiBarMat: THREE.MeshStandardMaterial;
+    riichiDotMat: THREE.MeshStandardMaterial;
+  } | null>(null);
   const lightsRef = useRef<{ hemi: THREE.HemisphereLight; spot: THREE.SpotLight; rim: THREE.DirectionalLight } | null>(null);
   const pointerNdcRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const freeroamSpotRef = useRef<FreeroamSpot>('seat');
@@ -992,11 +1051,26 @@ export function MahjongTable3D({
     return 'left';
   };
   activeSideRef.current = hand && hand.phase !== 'finished' ? seatToRelSide(hand.activeSeat) : null;
+  turnClockRef.current = {
+    deadlineAt: hand?.turnDeadlineAt ?? null,
+    durationMs: hand?.turnDurationMs ?? 0,
+    offsetMs: clockOffsetMs,
+  };
 
   useEffect(() => {
     targetPitchRef.current = chaosMode
       ? 0.45
       : DEPTH_LEVEL_VARS[prefs.depthLevel].camPitch;
+    // Lazy-construct VrChaosSystem ONLY when Backroom Chaos mode is first enabled (saves huge startup time on Classic tables!)
+    if (chaosMode && !chaosSystemRef.current && sceneRef.current) {
+      const sys = createVrChaosSystem();
+      sys.group.visible = true;
+      sceneRef.current.add(sys.group);
+      chaosSystemRef.current = sys;
+      sys.applyAvatarStyle('top', room.seats[topSeat]?.avatarStyle);
+      sys.applyAvatarStyle('left', room.seats[leftSeat]?.avatarStyle);
+      sys.applyAvatarStyle('right', room.seats[rightSeat]?.avatarStyle);
+    }
     if (chaosSystemRef.current) {
       chaosSystemRef.current.group.visible = chaosMode;
       if (!chaosMode) {
@@ -1388,9 +1462,9 @@ export function MahjongTable3D({
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: true,
-        alpha: true,
+        alpha: false,
         powerPreference: 'high-performance',
-        preserveDrawingBuffer: true,
+        preserveDrawingBuffer: false,
       });
     } catch {
       setWebglError(true);
@@ -1399,7 +1473,7 @@ export function MahjongTable3D({
 
     const isCoarseDevice =
       typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarseDevice ? 1.5 : 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarseDevice ? 1.5 : 1.75));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1409,16 +1483,26 @@ export function MahjongTable3D({
     rendererRef.current = renderer;
 
     const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x140f0c);
     sceneRef.current = scene;
 
-    // Controlled Studio PMREM environment (subtle rich reflections, zero white glare washout!)
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envTarget = pmrem.fromScene(roomEnv, 0.04);
-    scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.45;
-    roomEnv.dispose();
-    pmrem.dispose();
+    // Defer RoomEnvironment PMREM bake off Frame 1 so initial table paint is instant!
+    let envTarget: THREE.WebGLRenderTarget | null = null;
+    let envCancelled = false;
+    const envTimer = window.setTimeout(() => {
+      if (envCancelled || rendererRef.current !== renderer) return;
+      try {
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        const roomEnv = new RoomEnvironment();
+        envTarget = pmrem.fromScene(roomEnv, 0.04);
+        scene.environment = envTarget.texture;
+        scene.environmentIntensity = 0.45;
+        roomEnv.dispose();
+        pmrem.dispose();
+      } catch {
+        // ignore if context lost
+      }
+    }, 60);
 
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
     cameraRef.current = camera;
@@ -1461,11 +1545,11 @@ export function MahjongTable3D({
     overheadSpot.position.set(1.0, 14.5, 2.2);
     overheadSpot.target.position.set(0, 0, 0.2);
     overheadSpot.castShadow = true;
-    overheadSpot.shadow.mapSize.set(isCoarseDevice ? 1024 : 2048, isCoarseDevice ? 1024 : 2048);
-    overheadSpot.shadow.camera.near = 5;
-    overheadSpot.shadow.camera.far = 26;
+    overheadSpot.shadow.mapSize.set(1024, 1024);
+    overheadSpot.shadow.camera.near = 6;
+    overheadSpot.shadow.camera.far = 22;
     overheadSpot.shadow.bias = -0.0004;
-    overheadSpot.shadow.radius = 3;
+    overheadSpot.shadow.radius = 2.5;
     scene.add(overheadSpot, overheadSpot.target);
 
     const rimLight = new THREE.DirectionalLight(0xcddcf0, 0.34);
@@ -1618,30 +1702,81 @@ export function MahjongTable3D({
     scene.add(turnLed);
     turnLedRef.current = turnLed;
 
-    // 2 Physical 3D Carved Ivory Dice tucked cleanly on the compass hub corner (CLICKABLE to roll!)
-    const dieFaceTextures = [1, 2, 3, 4, 5, 6].map((n) => createDieFaceTexture(n));
-    const dieFaces = dieFaceTextures.map(
-      (tex) =>
-        new THREE.MeshPhysicalMaterial({
-          map: tex,
-          roughness: 0.2,
-          clearcoat: 0.75,
-        }),
-    );
-    const dieGeo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
-    const die1 = new THREE.Mesh(dieGeo, dieFaces);
-    die1.position.set(0.76, 0.25, 0.72);
-    die1.rotation.y = 0.42;
-    die1.castShadow = true;
-    die1.userData.parlorAction = 'dice_roll';
-    const die2 = new THREE.Mesh(dieGeo, dieFaces);
-    die2.position.set(0.54, 0.25, 0.78);
-    die2.rotation.y = -0.35;
-    die2.rotation.x = Math.PI / 2;
-    die2.castShadow = true;
-    die2.userData.parlorAction = 'dice_roll';
-    scene.add(die1, die2);
-    diceRef.current = { d1: die1, d2: die2, spinTime: 0 };
+    // 3 Physical 3D Carved Dice (2 visible for Riichi/MCR, 3 for HK/TW/SG/ORAMA) with Ivory / Jade / Gold materials!
+    const buildDieMaterials = (matId: DiceMaterialId): THREE.MeshPhysicalMaterial[] =>
+      DIE_BOX_PIPS.map(
+        (pips) =>
+          new THREE.MeshPhysicalMaterial({
+            map: createDieFaceTexture(pips, matId),
+            roughness: matId === 'gold' ? 0.22 : matId === 'jade' ? 0.16 : 0.2,
+            metalness: matId === 'gold' ? 0.62 : 0.04,
+            clearcoat: matId === 'jade' ? 0.9 : 0.75,
+          }),
+      );
+    const dieMaterialSets: Record<DiceMaterialId, THREE.MeshPhysicalMaterial[]> = {
+      ivory: buildDieMaterials('ivory'),
+      jade: buildDieMaterials('jade'),
+      gold: buildDieMaterials('gold'),
+    };
+    const dieGeo = new THREE.BoxGeometry(0.19, 0.19, 0.19);
+    const dieRestPositions: [number, number, number][] = [
+      [0.76, 0.255, 0.72],
+      [0.52, 0.255, 0.78],
+      [0.64, 0.255, 0.52],
+    ];
+    const diceMeshes: THREE.Mesh[] = dieRestPositions.map(([dx, dy, dz], idx) => {
+      const mesh = new THREE.Mesh(dieGeo, dieMaterialSets.ivory);
+      mesh.rotation.order = 'YXZ';
+      const [rx, ry, rz] = getDieRestEuler(idx === 0 ? 1 : idx === 1 ? 4 : 6, idx === 0 ? 0.38 : -0.28);
+      mesh.rotation.set(rx, ry, rz);
+      mesh.position.set(dx, dy, dz);
+      mesh.castShadow = true;
+      mesh.userData.parlorAction = 'dice_roll';
+      if (idx === 2) mesh.visible = false;
+      scene.add(mesh);
+      return mesh;
+    });
+
+    // Subtle golden Wall-Break pulse ring on the compass hub when dice settle!
+    const wallBreakRingGeo = new THREE.RingGeometry(0.14, 0.22, 24);
+    wallBreakRingGeo.rotateX(-Math.PI / 2);
+    const wallBreakRingMat = new THREE.MeshBasicMaterial({
+      color: 0xf7d08a,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+    });
+    const wallBreakRing = new THREE.Mesh(wallBreakRingGeo, wallBreakRingMat);
+    wallBreakRing.position.set(0, 0.175, 0.85);
+    wallBreakRing.visible = false;
+    scene.add(wallBreakRing);
+
+    diceRef.current = {
+      meshes: diceMeshes,
+      materialSets: dieMaterialSets,
+      activeMaterial: 'ivory',
+      activeCount: 2,
+      animTime: 0,
+      animDuration: 0.9,
+      power: 0.65,
+      style: 'flick',
+      spin: 0.5,
+      starts: dieRestPositions.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+      targets: dieRestPositions.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+      targetEulers: [
+        [0, 0.38, 0],
+        [0, -0.28, -Math.PI / 2],
+        [Math.PI, 0.2, 0],
+      ],
+      spinAxes: [
+        [15, 11, 8],
+        [-13, 14, 12],
+        [11, -16, 13],
+      ],
+      bounceSoundFired: true,
+      wallBreakRing,
+      wallBreakTimer: 0,
+    };
 
     const riichiSharedGeos = {
       bar: new THREE.BoxGeometry(1.06, 0.055, 0.1),
@@ -1649,9 +1784,47 @@ export function MahjongTable3D({
     };
     riichiSharedGeosRef.current = riichiSharedGeos;
 
-    // Dynamic Scene Layers
+    const sharedChipAssets = {
+      geo: new THREE.CylinderGeometry(0.16, 0.16, 0.042, 14),
+      goldMat: new THREE.MeshStandardMaterial({ color: 0xe5be67, roughness: 0.28, metalness: 0.65 }),
+      dealerMat: new THREE.MeshStandardMaterial({ color: 0xb53024, roughness: 0.4, metalness: 0.16 }),
+      seatMat: new THREE.MeshStandardMaterial({ color: 0x1e6b4f, roughness: 0.4, metalness: 0.16 }),
+      riichiBarMat: new THREE.MeshStandardMaterial({ color: 0xfaf6ec, roughness: 0.28 }),
+      riichiDotMat: new THREE.MeshStandardMaterial({ color: 0xc92c22, roughness: 0.35 }),
+    };
+    sharedChipAssets.goldMat.userData.sharedCachedMaterial = true;
+    sharedChipAssets.dealerMat.userData.sharedCachedMaterial = true;
+    sharedChipAssets.seatMat.userData.sharedCachedMaterial = true;
+    sharedChipAssets.riichiBarMat.userData.sharedCachedMaterial = true;
+    sharedChipAssets.riichiDotMat.userData.sharedCachedMaterial = true;
+    sharedChipAssetsRef.current = sharedChipAssets;
+
+    // Dynamic Scene Layers + Batched InstancedMesh Wall & Opponent Racks (cuts ~250 draw calls to 4!)
     const wallGroup = new THREE.Group();
+    const sharedTileGeos = getSharedTileGeometries();
+    const wallIvoryInst = new THREE.InstancedMesh(sharedTileGeos.flatIvory, sharedMats.ivory, WALL_SLOTS.length);
+    const wallBackInst = new THREE.InstancedMesh(sharedTileGeos.flatBack, sharedMats.back, WALL_SLOTS.length);
+    wallIvoryInst.castShadow = true;
+    wallIvoryInst.receiveShadow = true;
+    wallBackInst.castShadow = true;
+    wallBackInst.receiveShadow = true;
+    wallIvoryInst.count = 0;
+    wallBackInst.count = 0;
+    wallGroup.add(wallIvoryInst, wallBackInst);
+    wallInstRef.current = { ivory: wallIvoryInst, back: wallBackInst };
+
     const oppRacksGroup = new THREE.Group();
+    const oppIvoryInst = new THREE.InstancedMesh(sharedTileGeos.standIvory, sharedMats.ivory, 54);
+    const oppBackInst = new THREE.InstancedMesh(sharedTileGeos.standBack, sharedMats.back, 54);
+    oppIvoryInst.castShadow = true;
+    oppIvoryInst.receiveShadow = true;
+    oppBackInst.castShadow = true;
+    oppBackInst.receiveShadow = true;
+    oppIvoryInst.count = 0;
+    oppBackInst.count = 0;
+    scene.add(oppIvoryInst, oppBackInst);
+    oppStandingInstRef.current = { ivory: oppIvoryInst, back: oppBackInst, layout: [] };
+
     const playerRackGroup = new THREE.Group();
     const discardsGroup = new THREE.Group();
     const meldsGroup = new THREE.Group();
@@ -1659,9 +1832,13 @@ export function MahjongTable3D({
     const chipStacksGroup = new THREE.Group();
     const animLayer = new THREE.Group();
     const rippleLayer = new THREE.Group();
-    const chaosSystem = createVrChaosSystem();
-    chaosSystem.group.visible = chaosModeRef.current;
-    chaosSystemRef.current = chaosSystem;
+    // Only build VrChaosSystem eagerly if table opens directly into Backroom Chaos mode!
+    if (chaosModeRef.current) {
+      const chaosSystem = createVrChaosSystem();
+      chaosSystem.group.visible = true;
+      chaosSystemRef.current = chaosSystem;
+      scene.add(chaosSystem.group);
+    }
 
     scene.add(
       wallGroup,
@@ -1673,7 +1850,6 @@ export function MahjongTable3D({
       chipStacksGroup,
       animLayer,
       rippleLayer,
-      chaosSystem.group,
     );
 
     wallGroupRef.current = wallGroup;
@@ -1705,9 +1881,10 @@ export function MahjongTable3D({
     // Raycaster for direct 3D interaction with YOUR standing POV tiles!
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
+    let cachedCanvasRect: DOMRect | null = null;
 
     const setNdc = (e: { clientX: number; clientY: number }) => {
-      const rect = renderer.domElement.getBoundingClientRect();
+      const rect = cachedCanvasRect ?? renderer.domElement.getBoundingClientRect();
       pointerNdc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
       pointerNdc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
@@ -1756,7 +1933,7 @@ export function MahjongTable3D({
       | null => {
       setNdc(e);
       const targets: THREE.Object3D[] = [];
-      if (diceRef.current) targets.push(diceRef.current.d1, diceRef.current.d2);
+      if (diceRef.current) targets.push(...diceRef.current.meshes);
       if (compassBlockRef.current) targets.push(compassBlockRef.current);
       if (parlorWorldRef.current) {
         targets.push(parlorWorldRef.current.clickablesGroup);
@@ -1993,9 +2170,14 @@ export function MahjongTable3D({
       });
     };
 
-    // NOTE: Camera stays 100% LOCKED & STEADY in Normal Mode — cursor only aims VR POV mittens & Blackout Flashlight!
-    const handlePointerMove = (e: PointerEvent) => {
-      if (grabRef.current || lookDragRef.current) return;
+    // NOTE: Camera stays 100% LOCKED & STEADY in Normal Mode — throttle hover raycasts to 1×/rAF!
+    let pendingHoverEv: { clientX: number; clientY: number } | null = null;
+    let hoverRafId = 0;
+    const processHoverMove = () => {
+      hoverRafId = 0;
+      const e = pendingHoverEv;
+      pendingHoverEv = null;
+      if (!e || grabRef.current || lookDragRef.current) return;
       setNdc(e);
       pointerNdcRef.current = { x: pointerNdc.x, y: pointerNdc.y };
       chaosSystemRef.current?.setPointerAim(pointerNdc.x, pointerNdc.y);
@@ -2005,7 +2187,7 @@ export function MahjongTable3D({
         hoveredTileIdRef.current = hitId;
       }
 
-      const frontHit = hitId === null ? pickFrontSceneTarget(e, true) : null;
+      const frontHit = hitId === null ? pickFrontSceneTarget(e, chaosModeRef.current) : null;
       if (frontHit?.kind === 'prop') {
         parlorWorldRef.current?.setHoveredProp(frontHit.id);
         parlorWorldRef.current?.setWhiteboardHover(false);
@@ -2039,6 +2221,14 @@ export function MahjongTable3D({
           : isFreeWalkingRef.current
             ? 'grab'
             : 'default';
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      if (grabRef.current || lookDragRef.current) return;
+      pendingHoverEv = { clientX: e.clientX, clientY: e.clientY };
+      if (!hoverRafId) {
+        hoverRafId = window.requestAnimationFrame(processHoverMove);
+      }
     };
 
     const handlePointerLeave = () => {
@@ -2123,16 +2313,16 @@ export function MahjongTable3D({
         return;
       }
       if (parlorAct === 'dice_roll') {
-        if (diceRef.current) diceRef.current.spinTime = 0.72;
+        if (onRequestDiceRollRef.current) {
+          onRequestDiceRollRef.current();
+          return;
+        }
+        if (diceRef.current) {
+          diceRef.current.animDuration = 0.78;
+          diceRef.current.animTime = 0.78;
+          diceRef.current.bounceSoundFired = false;
+        }
         soundEngine.playDiceRoll();
-        const r1 = 1 + Math.floor(Math.random() * 6);
-        const r2 = 1 + Math.floor(Math.random() * 6);
-        setChaosBanner({
-          id: Date.now() + Math.random(),
-          text: `🎲 ROLLED ${r1} + ${r2} = ${r1 + r2}!`,
-          sub: r1 + r2 === 7 || r1 === r2 ? 'Lucky parlor roll!' : 'Click the ivory dice anytime!',
-          slappedMe: false,
-        });
         onSendChaosRef.current?.('dice_roll', null, undefined);
         return;
       }
@@ -2240,6 +2430,7 @@ export function MahjongTable3D({
       const h = Math.max(160, Math.floor(rect.height));
       canvasSizeRef.current = { w, h };
       renderer.setSize(w, h, false);
+      cachedCanvasRect = renderer.domElement.getBoundingClientRect();
       camera.aspect = w / h;
       if (appliedViewOffsetY !== 0) {
         camera.setViewOffset(w, h, 0, appliedViewOffsetY, w, h);
@@ -2251,16 +2442,16 @@ export function MahjongTable3D({
     const resizeObserver = new ResizeObserver(updateSize);
     resizeObserver.observe(container);
 
+    const sharedRippleGeo = new THREE.RingGeometry(0.18, 0.24, 24);
+    sharedRippleGeo.rotateX(-Math.PI / 2);
     const spawnLandingRipple = (pos: THREE.Vector3) => {
-      const geo = new THREE.RingGeometry(0.18, 0.24, 24);
-      geo.rotateX(-Math.PI / 2);
       const mat = new THREE.MeshBasicMaterial({
         color: 0xf4b66a,
         transparent: true,
         opacity: 0.72,
         side: THREE.DoubleSide,
       });
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = new THREE.Mesh(sharedRippleGeo, mat);
       mesh.position.set(pos.x, 0.015, pos.z);
       rippleLayer.add(mesh);
       activeRipplesRef.current.push({
@@ -2280,9 +2471,17 @@ export function MahjongTable3D({
     let smoothZoom = tableZoomRef.current;
     const rimNormalColor = new THREE.Color(0xcddcf0);
     const rimFinalLapColor = new THREE.Color(0xff6b4a);
+    const ledGoldColor = new THREE.Color(0xf59d4d);
+    const ledAmberColor = new THREE.Color(0xf59e0b);
+    const ledRedColor = new THREE.Color(0xef4444);
+    const scratchAnimPos = new THREE.Vector3();
 
     const tick = (now: number) => {
       rafId = window.requestAnimationFrame(tick);
+      if (document.hidden) {
+        lastNow = now;
+        return;
+      }
       const dtSec = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
       lastNow = now;
 
@@ -2351,30 +2550,82 @@ export function MahjongTable3D({
         isFreeWalking: inChaos && isFreeWalkingRef.current,
       });
 
-      // Animate clickable 3D Ivory Dice tumble when clicked!
-      if (diceRef.current && diceRef.current.spinTime > 0) {
-        diceRef.current.spinTime = Math.max(0, diceRef.current.spinTime - dtSec);
-        const dp = diceRef.current.spinTime / 0.72;
-        const hop = Math.sin(dp * Math.PI) * 0.95;
-        diceRef.current.d1.position.y = 0.25 + hop;
-        diceRef.current.d2.position.y = 0.25 + hop * 0.85;
-        diceRef.current.d1.rotation.x += dtSec * 16;
-        diceRef.current.d1.rotation.y += dtSec * 13;
-        diceRef.current.d2.rotation.x -= dtSec * 14;
-        diceRef.current.d2.rotation.z += dtSec * 15;
-        if (diceRef.current.spinTime === 0) {
-          diceRef.current.d1.position.y = 0.25;
-          diceRef.current.d2.position.y = 0.25;
-          diceRef.current.d1.rotation.set(
-            (Math.floor(Math.random() * 4) * Math.PI) / 2,
-            0.35,
-            (Math.floor(Math.random() * 4) * Math.PI) / 2,
-          );
-          diceRef.current.d2.rotation.set(
-            (Math.floor(Math.random() * 4) * Math.PI) / 2,
-            -0.35,
-            (Math.floor(Math.random() * 4) * Math.PI) / 2,
-          );
+      // Animate 2 or 3 Interactive 3D Dice with parabolic throw, bounces, spin & exact pip settle!
+      const dState = diceRef.current;
+      if (dState) {
+        if (dState.animTime > 0) {
+          dState.animTime = Math.max(0, dState.animTime - dtSec);
+          const u = 1 - dState.animTime / Math.max(0.001, dState.animDuration);
+          const peakH =
+            dState.style === 'lob'
+              ? 1.35 + dState.power * 0.75
+              : dState.style === 'slam'
+                ? 0.55 + dState.power * 0.35
+                : 0.75 + dState.power * 0.55;
+          const easePos = 1 - Math.pow(1 - Math.min(1, u / 0.85), 2.2);
+
+          if (u >= 0.56 && !dState.bounceSoundFired) {
+            dState.bounceSoundFired = true;
+            soundEngine.playSelect();
+          }
+
+          for (let di = 0; di < dState.activeCount; di += 1) {
+            const mesh = dState.meshes[di]!;
+            const st = dState.starts[di]!;
+            const tg = dState.targets[di]!;
+            const [sx, sy, sz] = dState.spinAxes[di]!;
+            const [ex, ey, ez] = dState.targetEulers[di]!;
+
+            // Multi-bounce damped parabola: main arc (0..0.58) -> 1st bounce (0.58..0.82) -> settle rattle (0.82..1)
+            let hopY = 0;
+            if (u < 0.58) {
+              hopY = Math.sin((u / 0.58) * Math.PI) * peakH;
+            } else if (u < 0.84) {
+              hopY = Math.sin(((u - 0.58) / 0.26) * Math.PI) * peakH * (dState.style === 'slam' ? 0.2 : 0.34);
+            } else {
+              hopY = Math.sin(((u - 0.84) / 0.16) * Math.PI) * peakH * 0.11;
+            }
+
+            mesh.position.set(
+              THREE.MathUtils.lerp(st.x, tg.x, easePos),
+              0.255 + hopY,
+              THREE.MathUtils.lerp(st.z, tg.z, easePos),
+            );
+
+            if (u < 0.86) {
+              const spinBoost = (1 - u * 0.55) * (0.7 + dState.spin * 0.85);
+              mesh.rotation.x += dtSec * sx * spinBoost;
+              mesh.rotation.y += dtSec * sy * spinBoost;
+              mesh.rotation.z += dtSec * sz * spinBoost;
+            } else {
+              const settleT = Math.min(1, (u - 0.86) / 0.14);
+              mesh.rotation.x = THREE.MathUtils.lerp(mesh.rotation.x, ex, settleT);
+              mesh.rotation.y = THREE.MathUtils.lerp(mesh.rotation.y, ey, settleT);
+              mesh.rotation.z = THREE.MathUtils.lerp(mesh.rotation.z, ez, settleT);
+            }
+          }
+
+          if (dState.animTime === 0) {
+            for (let di = 0; di < dState.activeCount; di += 1) {
+              const mesh = dState.meshes[di]!;
+              const tg = dState.targets[di]!;
+              const [ex, ey, ez] = dState.targetEulers[di]!;
+              mesh.position.set(tg.x, 0.255, tg.z);
+              mesh.rotation.set(ex, ey, ez);
+            }
+          }
+        }
+
+        if (dState.wallBreakTimer > 0) {
+          dState.wallBreakTimer = Math.max(0, dState.wallBreakTimer - dtSec);
+          const ringMat = dState.wallBreakRing.material as THREE.MeshBasicMaterial;
+          const fade = Math.min(1, dState.wallBreakTimer / 0.6);
+          ringMat.opacity = fade * (0.55 + Math.sin(now * 0.012) * 0.35);
+          const s = 1 + Math.sin(now * 0.008) * 0.16;
+          dState.wallBreakRing.scale.set(s, 1, s);
+          if (dState.wallBreakTimer === 0) {
+            dState.wallBreakRing.visible = false;
+          }
         }
       }
 
@@ -2550,14 +2801,33 @@ export function MahjongTable3D({
         camera.rotation.z += povRollZ;
       }
 
-      // Gentle pulse on latest discard highlight ring & active turn LED bar
+      // Gentle pulse on latest discard highlight ring & live 3D Shot Clock shrinking LED bar (zero React re-renders!)
       if (highlightMesh.visible) {
         const pulse = 1 + Math.sin(now * 0.0065) * 0.06;
         highlightMesh.scale.set(pulse, 1, pulse * 1.24);
       }
       if (turnLedRef.current && turnLedRef.current.visible) {
         const mat = turnLedRef.current.material as THREE.MeshBasicMaterial;
-        mat.opacity = 0.65 + Math.sin(now * 0.006) * 0.28;
+        const tc = turnClockRef.current;
+        if (tc.deadlineAt && tc.durationMs > 0) {
+          const remainingMs = Math.max(0, tc.deadlineAt - (Date.now() + tc.offsetMs));
+          const ratio = Math.max(0.03, Math.min(1, remainingMs / tc.durationMs));
+          turnLedRef.current.scale.x = ratio;
+          if (remainingMs <= 5000) {
+            mat.color.copy(ledRedColor);
+            mat.opacity = 0.55 + Math.sin(now * 0.022) * 0.45;
+          } else if (ratio < 0.4) {
+            mat.color.copy(ledAmberColor);
+            mat.opacity = 0.82 + Math.sin(now * 0.01) * 0.16;
+          } else {
+            mat.color.copy(ledGoldColor);
+            mat.opacity = 0.78 + Math.sin(now * 0.006) * 0.18;
+          }
+        } else {
+          turnLedRef.current.scale.x = 1;
+          mat.color.copy(ledGoldColor);
+          mat.opacity = 0.65 + Math.sin(now * 0.006) * 0.28;
+        }
       }
 
       // Smooth 60fps hover & selection elevation on YOUR standing 3D POV tiles!
@@ -2597,7 +2867,10 @@ export function MahjongTable3D({
             if (child instanceof THREE.Mesh) {
               const mat = child.material;
               const isShared =
-                mat === sharedMats.ivory || mat === sharedMats.ivoryDim || mat === sharedMats.back;
+                mat === sharedMats.ivory ||
+                mat === sharedMats.ivoryDim ||
+                mat === sharedMats.back ||
+                Boolean(!Array.isArray(mat) && mat.userData?.sharedCachedMaterial);
               if (!isShared && !Array.isArray(mat)) {
                 mat.dispose();
               }
@@ -2624,7 +2897,7 @@ export function MahjongTable3D({
 
         const flightT = Math.min(1, rawT / impactFrame);
         const easedXZ = 1 - Math.pow(1 - flightT, 2.4);
-        const pos = new THREE.Vector3().lerpVectors(anim.startPos, anim.endPos, easedXZ);
+        scratchAnimPos.lerpVectors(anim.startPos, anim.endPos, easedXZ);
         // Asymmetric gravity parabola: rapid rise 0->0.34, accelerating dive 0.34->1.0
         const gravityArc =
           flightT < 1
@@ -2634,8 +2907,8 @@ export function MahjongTable3D({
           rawT > impactFrame
             ? Math.sin(((rawT - impactFrame) / (1 - impactFrame)) * Math.PI) * 0.055
             : 0;
-        pos.y += gravityArc + settleBounce;
-        anim.group.position.copy(pos);
+        scratchAnimPos.y += gravityArc + settleBounce;
+        anim.group.position.copy(scratchAnimPos);
 
         // Nose-first wrist flick dip before slapping flat onto the baize
         const pitchDip = flightT < 1 ? Math.sin(flightT * Math.PI) * -0.24 : 0;
@@ -2653,7 +2926,6 @@ export function MahjongTable3D({
         const rt = (now - rip.startTime) / rip.duration;
         if (rt >= 1) {
           rippleLayer.remove(rip.mesh);
-          rip.mesh.geometry.dispose();
           (rip.mesh.material as THREE.Material).dispose();
           ripples.splice(i, 1);
           continue;
@@ -2669,6 +2941,9 @@ export function MahjongTable3D({
     rafId = window.requestAnimationFrame(tick);
 
     return () => {
+      envCancelled = true;
+      window.clearTimeout(envTimer);
+      if (hoverRafId) window.cancelAnimationFrame(hoverRafId);
       window.cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       container.removeEventListener('pointermove', handlePointerMove);
@@ -2686,56 +2961,66 @@ export function MahjongTable3D({
       activeAnimsRef.current = [];
       for (const rip of activeRipplesRef.current) {
         rippleLayer.remove(rip.mesh);
-        rip.mesh.geometry.dispose();
         (rip.mesh.material as THREE.Material).dispose();
       }
       activeRipplesRef.current = [];
-      disposeDynamicGroup(wallGroup, sharedMats);
+      sharedRippleGeo.dispose();
       disposeDynamicGroup(oppRacksGroup, sharedMats);
       disposeDynamicGroup(playerRackGroup, sharedMats);
       disposeDynamicGroup(discardsGroup, sharedMats);
       disposeDynamicGroup(meldsGroup, sharedMats);
       disposeDynamicGroup(riichiSticksGroup, sharedMats);
+      disposeDynamicGroup(chipStacksGroup, sharedMats);
       disposeDynamicGroup(animLayer, sharedMats);
-      chaosSystem.dispose();
+      wallIvoryInst.dispose();
+      wallBackInst.dispose();
+      wallInstRef.current = null;
+      oppIvoryInst.dispose();
+      oppBackInst.dispose();
+      oppStandingInstRef.current = null;
+      chaosSystemRef.current?.dispose();
       chaosSystemRef.current = null;
       parlorWorld.dispose();
       parlorWorldRef.current = null;
       riichiSharedGeos.bar.dispose();
       riichiSharedGeos.dot.dispose();
       riichiSharedGeosRef.current = null;
+      sharedChipAssets.geo.dispose();
+      sharedChipAssets.goldMat.dispose();
+      sharedChipAssets.dealerMat.dispose();
+      sharedChipAssets.seatMat.dispose();
+      sharedChipAssets.riichiBarMat.dispose();
+      sharedChipAssets.riichiDotMat.dispose();
+      sharedChipAssetsRef.current = null;
       dieGeo.dispose();
-      dieFaces.forEach((m) => m.dispose());
-      dieFaceTextures.forEach((t) => t.dispose());
+      wallBreakRingGeo.dispose();
+      wallBreakRingMat.dispose();
+      Object.values(dieMaterialSets).forEach((arr) => arr.forEach((m) => m.dispose()));
       ringGeo.dispose();
       ringMat.dispose();
       sharedMats.ivory.dispose();
       sharedMats.ivoryDim.dispose();
       sharedMats.back.dispose();
-      feltTex.dispose();
-      woodTex.dispose();
       compassTex.dispose();
-      envTarget.dispose();
+      envTarget?.dispose();
       renderer.dispose();
       rendererRef.current = null;
       sceneRef.current = null;
     };
   }, []);
 
-  // 2. Live-Update Felt, Wood Grain, and Tile Back Acrylic Material when Settings change
+  // 2. Live-Update Felt, Wood Grain, and Tile Back Acrylic Material ONLY when Settings actually change (no mount double-work!)
   useEffect(() => {
+    if (prevFeltRef.current === prefs.feltColor) return;
+    prevFeltRef.current = prefs.feltColor;
     const feltPreset = FELT_PRESETS[prefs.feltColor];
     if (feltMatRef.current) {
-      const oldMap = feltMatRef.current.map;
       feltMatRef.current.map = createFeltTexture(feltPreset.centerHex, feltPreset.edgeHex);
       feltMatRef.current.needsUpdate = true;
-      oldMap?.dispose();
     }
     if (woodMatRef.current) {
-      const oldWood = woodMatRef.current.map;
       woodMatRef.current.map = createWoodTexture(feltPreset.woodHex);
       woodMatRef.current.needsUpdate = true;
-      oldWood?.dispose();
     }
   }, [prefs.feltColor]);
 
@@ -2745,6 +3030,217 @@ export function MahjongTable3D({
       sharedMatsRef.current.back.color.set(backPreset.depthColor);
     }
   }, [prefs.tileBack]);
+
+  // 2B. Animate Server-Authoritative Interactive 3D Dice Throw (2 or 3 dice, Ivory / Jade / Gold, Flick / Lob / Slam, exact pips!)
+  useEffect(() => {
+    const dState = diceRef.current;
+    if (!dState || !liveDiceRoll) return;
+    if (lastAnimatedDiceIdRef.current === liveDiceRoll.id) return;
+    lastAnimatedDiceIdRef.current = liveDiceRoll.id;
+
+    const matId: DiceMaterialId = liveDiceRoll.material ?? 'ivory';
+    const mats = dState.materialSets[matId] ?? dState.materialSets.ivory;
+    if (dState.activeMaterial !== matId) {
+      dState.activeMaterial = matId;
+      dState.meshes.forEach((m) => {
+        m.material = mats;
+      });
+    }
+
+    const count = Math.max(2, Math.min(3, liveDiceRoll.dice.length));
+    dState.activeCount = count;
+    dState.meshes.forEach((m, idx) => {
+      m.visible = idx < count;
+    });
+
+    const throwSide: RelSide =
+      liveDiceRoll.seat !== null ? seatToRelSide(liveDiceRoll.seat) : 'bottom';
+    const originMap: Record<RelSide, [number, number]> = {
+      bottom: [0, 2.35],
+      top: [0, -2.35],
+      right: [2.35, 0],
+      left: [-2.35, 0],
+    };
+    const [ox, oz] = originMap[throwSide];
+    const power = Math.max(0.15, Math.min(1, liveDiceRoll.power ?? 0.65));
+    const angleRad = ((liveDiceRoll.angle ?? 0) * Math.PI) / 180;
+    const spread = 0.24 + power * 0.24;
+    const centerShiftX = Math.sin(angleRad) * (0.28 + power * 0.34);
+    const centerShiftZ = Math.cos(angleRad) * (0.14 + power * 0.2);
+
+    const restSlots: [number, number][] =
+      count === 3
+        ? [
+            [0.64 + centerShiftX * 0.45, 0.56 + centerShiftZ * 0.35],
+            [0.36 + centerShiftX * 0.35, 0.72 + centerShiftZ * 0.35],
+            [0.74 + centerShiftX * 0.35, 0.8 + centerShiftZ * 0.25],
+          ]
+        : [
+            [0.72 + centerShiftX * 0.45, 0.68 + centerShiftZ * 0.35],
+            [0.44 + centerShiftX * 0.35, 0.76 + centerShiftZ * 0.35],
+            [0.64, 0.52],
+          ];
+
+    for (let i = 0; i < count; i += 1) {
+      const pip = liveDiceRoll.dice[i] ?? 1;
+      const sx = ox + (i - (count - 1) / 2) * spread;
+      const sz = oz + (i % 2 === 0 ? 0.08 : -0.08);
+      dState.starts[i]!.set(sx, 0.45, sz);
+      const tx = THREE.MathUtils.clamp(restSlots[i]![0], -0.82, 0.82);
+      const tz = THREE.MathUtils.clamp(restSlots[i]![1], -0.82, 0.82);
+      dState.targets[i]!.set(tx, 0.255, tz);
+      const idSeed = liveDiceRoll.timestamp || Date.now();
+      const yaw = ((idSeed * 17 + i * 53) % 100) * 0.015 - 0.75;
+      dState.targetEulers[i] = getDieRestEuler(pip, yaw);
+      const dir = i % 2 === 0 ? 1 : -1;
+      dState.spinAxes[i] = [dir * (14 + i * 3), (12 + i * 4) * -dir, 10 + i * 2];
+    }
+
+    dState.style = liveDiceRoll.style ?? 'flick';
+    dState.power = power;
+    dState.spin = Math.max(0, Math.min(1, liveDiceRoll.spin ?? 0.5));
+    dState.animDuration = dState.style === 'lob' ? 1.08 : dState.style === 'slam' ? 0.68 : 0.86;
+    dState.animTime = dState.animDuration;
+    dState.bounceSoundFired = false;
+
+    // Highlight Wall-Break edge on the center compass hub!
+    const breakSide = seatToRelSide(liveDiceRoll.breakSeat);
+    const ringPos: Record<RelSide, [number, number]> = {
+      bottom: [0, 0.84],
+      top: [0, -0.84],
+      right: [0.84, 0],
+      left: [-0.84, 0],
+    };
+    const [rx, rz] = ringPos[breakSide];
+    dState.wallBreakRing.position.set(rx, 0.178, rz);
+    dState.wallBreakRing.visible = true;
+    dState.wallBreakTimer = 2.8;
+
+    soundEngine.playDiceRoll();
+  }, [liveDiceRoll?.id, bottomSeat, rightSeat, topSeat, leftSeat]);
+
+  // 2C. Dedicated Compass Canvas Redraw (primitive deps so non-tile updates never rebuild 3D meshes!)
+  const score0 = room.seats[0].score;
+  const score1 = room.seats[1].score;
+  const score2 = room.seats[2].score;
+  const score3 = room.seats[3].score;
+  const compassWallRemaining = hand?.wallRemaining ?? 0;
+  const compassPrevalentWind = hand?.prevalentWind ?? 'E';
+  const compassActiveSeat = hand?.activeSeat ?? 0;
+  const compassPhase = hand?.phase ?? 'finished';
+  const compassHonba = hand?.honbaCount ?? 0;
+  const compassRiichiSticks = hand?.riichiSticksOnTable ?? 0;
+  useEffect(() => {
+    if (!hand || !compassCanvasRef.current || !compassTexRef.current) return;
+    drawCenterCompassCanvas(compassCanvasRef.current, {
+      wallRemaining: compassWallRemaining,
+      prevalentWind: compassPrevalentWind,
+      bottomSeat,
+      activeSeat: compassActiveSeat,
+      phase: compassPhase,
+      seatScores: { 0: score0, 1: score1, 2: score2, 3: score3 },
+      showRelativeDiff: showCompassDiff,
+      honbaCount: compassHonba,
+      riichiSticks: compassRiichiSticks,
+    });
+    compassTexRef.current.needsUpdate = true;
+  }, [
+    Boolean(hand),
+    compassWallRemaining,
+    compassPrevalentWind,
+    bottomSeat,
+    compassActiveSeat,
+    compassPhase,
+    score0,
+    score1,
+    score2,
+    score3,
+    showCompassDiff,
+    compassHonba,
+    compassRiichiSticks,
+  ]);
+
+  // 2D. Dedicated Chip Stacks Effect (reuses hoisted geometry & shared materials — ZERO GPU leak!)
+  const bal0 = room.seats[0].seatWallet?.balance ?? Math.max(500, score0);
+  const bal1 = room.seats[1].seatWallet?.balance ?? Math.max(500, score1);
+  const bal2 = room.seats[2].seatWallet?.balance ?? Math.max(500, score2);
+  const bal3 = room.seats[3].seatWallet?.balance ?? Math.max(500, score3);
+  const viewerHasGoldStack = Boolean(
+    room.viewerWallet?.unlockedCosmetics?.includes('stack_gold'),
+  );
+  useEffect(() => {
+    const chipGroup = chipStacksGroupRef.current;
+    const sharedMats = sharedMatsRef.current;
+    const assets = sharedChipAssetsRef.current;
+    if (!chipGroup || !sharedMats || !assets) return;
+    disposeDynamicGroup(chipGroup, sharedMats);
+    const bals: Record<SeatIndex, number> = { 0: bal0, 1: bal1, 2: bal2, 3: bal3 };
+    const seatsList: { seat: SeatIndex; side: RelSide }[] = [
+      { seat: bottomSeat, side: 'bottom' },
+      { seat: rightSeat, side: 'right' },
+      { seat: topSeat, side: 'top' },
+      { seat: leftSeat, side: 'left' },
+    ];
+    for (const { seat, side } of seatsList) {
+      const chipsCount = Math.max(2, Math.min(8, Math.round(Math.log10(Math.max(100, bals[seat])) * 2)));
+      const mat =
+        seat === bottomSeat && viewerHasGoldStack
+          ? assets.goldMat
+          : seat === 0
+            ? assets.dealerMat
+            : assets.seatMat;
+      const stackRoot = new THREE.Group();
+      for (let c = 0; c < chipsCount; c += 1) {
+        const disc = new THREE.Mesh(assets.geo, mat);
+        disc.position.y = 0.024 + c * 0.044;
+        disc.castShadow = true;
+        stackRoot.add(disc);
+      }
+      if (side === 'bottom') stackRoot.position.set(-4.38, 0, 4.35);
+      else if (side === 'top') stackRoot.position.set(4.38, 0, -4.35);
+      else if (side === 'right') stackRoot.position.set(4.35, 0, 4.38);
+      else stackRoot.position.set(-4.35, 0, -4.38);
+      chipGroup.add(stackRoot);
+    }
+  }, [bal0, bal1, bal2, bal3, viewerHasGoldStack, bottomSeat, rightSeat, topSeat, leftSeat]);
+
+  // 2E. O(3) Lightweight Opponent Hover-Lift Effect (eliminates 11Hz full-table 3D rebuilds from seatPresences!)
+  useEffect(() => {
+    const oppInst = oppStandingInstRef.current;
+    if (!oppInst || oppInst.layout.length === 0) return;
+    const dummy = new THREE.Object3D();
+    const ivoryT = STAND_D * 0.58;
+    const hoverBySeat = new Map<SeatIndex, number | null>();
+    for (const seat of [topSeat, leftSeat, rightSeat]) {
+      const gid = room.seats[seat]?.guestId;
+      const pres = gid ? seatPresences?.[gid] : undefined;
+      hoverBySeat.set(seat, typeof pres?.hoverSlot === 'number' ? pres.hoverSlot : null);
+    }
+    for (let idx = 0; idx < oppInst.layout.length; idx += 1) {
+      const item = oppInst.layout[idx]!;
+      const hov = hoverBySeat.get(item.seat);
+      const isHovered = hov !== null && hov !== undefined && hov === item.slotIdx;
+      const liftY = item.y + (isHovered ? 0.11 : 0);
+      const rx = isHovered && item.side === 'top' ? 0.12 : 0;
+      const rz = isHovered ? (item.side === 'left' ? -0.12 : item.side === 'right' ? 0.12 : 0) : 0;
+
+      // Ivory slab behind (-Z in tile local space)
+      dummy.position.set(item.x, liftY, item.z);
+      dummy.rotation.set(rx, item.rotY, rz);
+      dummy.translateZ(-ivoryT + 0.01);
+      dummy.updateMatrix();
+      oppInst.ivory.setMatrixAt(idx, dummy.matrix);
+
+      // Colored acrylic backing in front (+Z in tile local space)
+      dummy.position.set(item.x, liftY, item.z);
+      dummy.rotation.set(rx, item.rotY, rz);
+      dummy.translateZ(-0.01);
+      dummy.updateMatrix();
+      oppInst.back.setMatrixAt(idx, dummy.matrix);
+    }
+    oppInst.ivory.instanceMatrix.needsUpdate = true;
+    oppInst.back.instanceMatrix.needsUpdate = true;
+  }, [seatPresences, topSeat, leftSeat, rightSeat]);
 
   // 3. Synchronize 3D Walls, Opponent Racks, YOUR Standing 3D POV Hand, Discards, Melds & Animations
   useEffect(() => {
@@ -2770,29 +3266,9 @@ export function MahjongTable3D({
 
     const maxAniso = Math.min(8, rendererRef.current.capabilities.getMaxAnisotropy());
 
-    // A. Update Diegetic Center Compass Scoreboard (live 4-seat scores + 1-click relative diff!)
+    // A. Ambient audio tension check
     const anySeatRiichi = ([0, 1, 2, 3] as SeatIndex[]).some((s) => hand.players[s].isRiichi);
     ambientRadio.setTension(Boolean(anySeatRiichi || isFinalLap));
-
-    if (compassCanvasRef.current && compassTexRef.current) {
-      drawCenterCompassCanvas(compassCanvasRef.current, {
-        wallRemaining: hand.wallRemaining,
-        prevalentWind: hand.prevalentWind,
-        bottomSeat,
-        activeSeat: hand.activeSeat,
-        phase: hand.phase,
-        seatScores: {
-          0: room.seats[0].score,
-          1: room.seats[1].score,
-          2: room.seats[2].score,
-          3: room.seats[3].score,
-        },
-        showRelativeDiff: showCompassDiff,
-        honbaCount: hand.honbaCount,
-        riichiSticks: hand.riichiSticksOnTable,
-      });
-      compassTexRef.current.needsUpdate = true;
-    }
 
     if (turnLedRef.current) {
       if (hand.phase === 'finished') {
@@ -2816,26 +3292,34 @@ export function MahjongTable3D({
       }
     }
 
-    // B. Rebuild 4 Double-Stacked Beveled Tile Walls matching exact wallRemaining
-    disposeDynamicGroup(wallGroup, sharedMats);
+    // B. Update Batched InstancedMesh Tile Walls (2 draw calls total instead of 176!)
+    const wallInst = wallInstRef.current;
     const totalSlots = WALL_SLOTS.length;
     const visibleWallCount = Math.min(totalSlots, Math.max(0, hand.wallRemaining));
     const startIdx = totalSlots - visibleWallCount;
+    if (wallInst) {
+      const dummy = new THREE.Object3D();
+      const flatIvoryH = TILE_H * 0.62;
+      let instIdx = 0;
+      for (let i = startIdx; i < totalSlots; i += 1) {
+        const slot = WALL_SLOTS[i]!;
+        dummy.position.set(slot.pos.x, slot.pos.y, slot.pos.z);
+        dummy.rotation.set(0, slot.rotY, 0);
+        dummy.updateMatrix();
+        wallInst.ivory.setMatrixAt(instIdx, dummy.matrix);
 
-    for (let i = startIdx; i < totalSlots; i += 1) {
-      const slot = WALL_SLOTS[i]!;
-      const tile = createBeveledTileGroup({
-        faceUp: false,
-        mats: sharedMats,
-        showIndex: false,
-        maxAnisotropy: maxAniso,
-      });
-      tile.position.copy(slot.pos);
-      tile.rotation.y = slot.rotY;
-      wallGroup.add(tile);
+        dummy.position.set(slot.pos.x, slot.pos.y + flatIvoryH - 0.018, slot.pos.z);
+        dummy.updateMatrix();
+        wallInst.back.setMatrixAt(instIdx, dummy.matrix);
+        instIdx += 1;
+      }
+      wallInst.ivory.count = instIdx;
+      wallInst.back.count = instIdx;
+      wallInst.ivory.instanceMatrix.needsUpdate = true;
+      wallInst.back.instanceMatrix.needsUpdate = true;
     }
 
-    // C. Rebuild 3 Opponent Standing Racks — Colored Backing IN FRONT (facing center), White Ivory BEHIND!
+    // C. Update Batched Opponent Standing Racks (2 draw calls total instead of 78!) + Winner Taopai Reveal
     disposeDynamicGroup(oppRacksGroup, sharedMats);
     const oppDefs: { seat: SeatIndex; side: RelSide }[] = [
       { seat: topSeat, side: 'top' },
@@ -2845,12 +3329,20 @@ export function MahjongTable3D({
 
     const standStep = STAND_W + 0.022;
     const rackRadius = 4.92;
+    const oppInst = oppStandingInstRef.current;
+    const oppLayout: Array<{
+      side: RelSide;
+      seat: SeatIndex;
+      slotIdx: number;
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+    }> = [];
+    const oppDummy = new THREE.Object3D();
+    const standIvoryT = STAND_D * 0.58;
 
     for (const def of oppDefs) {
-      const pSlot = room.seats[def.seat];
-      const livePres = pSlot.guestId ? seatPresences?.[pSlot.guestId] : undefined;
-      const hoverSlotIdx =
-        typeof livePres?.hoverSlot === 'number' ? livePres.hoverSlot : null;
       const isWinRevealed =
         hand.phase === 'finished' &&
         hand.result?.type === 'win' &&
@@ -2889,37 +3381,53 @@ export function MahjongTable3D({
         continue;
       }
 
-      const count = Math.min(14, hand.players[def.seat].concealedCount);
+      const count = Math.min(17, hand.players[def.seat].concealedCount);
       const isActive = hand.phase === 'discard' && hand.activeSeat === def.seat;
       const span = (Math.max(1, count) - 1) * standStep;
 
       for (let i = 0; i < count; i += 1) {
-        const tile = createBeveledTileGroup({
-          faceUp: false,
-          standing: 'opponent',
-          mats: sharedMats,
-          showIndex: false,
-          maxAnisotropy: maxAniso,
-        });
         const offset = -span / 2 + i * standStep;
-        const isHoveredTile = hoverSlotIdx !== null && hoverSlotIdx === i;
-        const liftY = STAND_H / 2 + (isHoveredTile ? 0.11 : isActive ? 0.04 : 0);
-
+        const baseY = STAND_H / 2 + (isActive ? 0.04 : 0);
+        let x = 0;
+        let z = 0;
+        let rotY = 0;
         if (def.side === 'top') {
-          tile.position.set(offset, liftY, -rackRadius);
-          tile.rotation.y = 0;
-          if (isHoveredTile) tile.rotation.x = 0.12;
+          x = offset;
+          z = -rackRadius;
+          rotY = 0;
         } else if (def.side === 'left') {
-          tile.position.set(-rackRadius, liftY, offset);
-          tile.rotation.y = Math.PI / 2;
-          if (isHoveredTile) tile.rotation.z = -0.12;
+          x = -rackRadius;
+          z = offset;
+          rotY = Math.PI / 2;
         } else {
-          tile.position.set(rackRadius, liftY, -offset);
-          tile.rotation.y = -Math.PI / 2;
-          if (isHoveredTile) tile.rotation.z = 0.12;
+          x = rackRadius;
+          z = -offset;
+          rotY = -Math.PI / 2;
         }
-        oppRacksGroup.add(tile);
+        const idx = oppLayout.length;
+        oppLayout.push({ side: def.side, seat: def.seat, slotIdx: i, x, y: baseY, z, rotY });
+        if (oppInst && idx < 54) {
+          oppDummy.position.set(x, baseY, z);
+          oppDummy.rotation.set(0, rotY, 0);
+          oppDummy.translateZ(-standIvoryT + 0.01);
+          oppDummy.updateMatrix();
+          oppInst.ivory.setMatrixAt(idx, oppDummy.matrix);
+
+          oppDummy.position.set(x, baseY, z);
+          oppDummy.rotation.set(0, rotY, 0);
+          oppDummy.translateZ(-0.01);
+          oppDummy.updateMatrix();
+          oppInst.back.setMatrixAt(idx, oppDummy.matrix);
+        }
       }
+    }
+    if (oppInst) {
+      oppInst.layout = oppLayout;
+      const used = Math.min(54, oppLayout.length);
+      oppInst.ivory.count = used;
+      oppInst.back.count = used;
+      oppInst.ivory.instanceMatrix.needsUpdate = true;
+      oppInst.back.instanceMatrix.needsUpdate = true;
     }
 
     // D. Rebuild YOUR OWN Standing 3D POV Hand along the Bottom Rail
@@ -3061,21 +3569,16 @@ export function MahjongTable3D({
       }
     }
 
-    // E2. Render 3D 1,000-pt Riichi Sticks snugly against the center compass bezel (reusing shared geometries!)
+    // E2. Render 3D 1,000-pt Riichi Sticks snugly against the center compass bezel (reusing shared geos & mats!)
     const riichiGroup = riichiSticksGroupRef.current;
-    if (riichiGroup && riichiSharedGeosRef.current) {
+    const chipAssets = sharedChipAssetsRef.current;
+    if (riichiGroup && riichiSharedGeosRef.current && chipAssets) {
       disposeDynamicGroup(riichiGroup, sharedMats);
       for (const { seat, side } of allSeats) {
         if (!hand.players[seat].isRiichi) continue;
         const stickGroup = new THREE.Group();
-        const bar = new THREE.Mesh(
-          riichiSharedGeosRef.current.bar,
-          new THREE.MeshStandardMaterial({ color: 0xfaf6ec, roughness: 0.28 }),
-        );
-        const dot = new THREE.Mesh(
-          riichiSharedGeosRef.current.dot,
-          new THREE.MeshStandardMaterial({ color: 0xc92c22, roughness: 0.35 }),
-        );
+        const bar = new THREE.Mesh(riichiSharedGeosRef.current.bar, chipAssets.riichiBarMat);
+        const dot = new THREE.Mesh(riichiSharedGeosRef.current.dot, chipAssets.riichiDotMat);
         stickGroup.add(bar, dot);
         if (side === 'bottom') {
           stickGroup.position.set(0, 0.03, 1.09);
@@ -3160,40 +3663,6 @@ export function MahjongTable3D({
 
     for (const { seat, side } of allSeats) {
       placeMeldsForSide(hand.players[seat].melds, seat, side);
-    }
-
-    // F2. Tactile 3D Parlor Chip Stacks tucked beside each seat's left rail corner!
-    const chipGroup = chipStacksGroupRef.current;
-    if (chipGroup) {
-      disposeDynamicGroup(chipGroup, sharedMats);
-      const viewerHasGoldStack = Boolean(
-        room.viewerWallet?.unlockedCosmetics?.includes('stack_gold'),
-      );
-      const chipGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.042, 16);
-      for (const { seat, side } of allSeats) {
-        const slot = room.seats[seat];
-        const bal = slot.seatWallet?.balance ?? Math.max(500, slot.score);
-        const chipsCount = Math.max(2, Math.min(8, Math.round(Math.log10(Math.max(100, bal)) * 2)));
-        const isGold = seat === bottomSeat && viewerHasGoldStack;
-        const chipMat = new THREE.MeshPhysicalMaterial({
-          color: isGold ? 0xe5be67 : seat === 0 ? 0xb53024 : 0x1e6b4f,
-          roughness: isGold ? 0.25 : 0.38,
-          metalness: isGold ? 0.65 : 0.18,
-          clearcoat: 0.45,
-        });
-        const stackRoot = new THREE.Group();
-        for (let c = 0; c < chipsCount; c += 1) {
-          const disc = new THREE.Mesh(chipGeo, chipMat);
-          disc.position.y = 0.024 + c * 0.044;
-          disc.castShadow = true;
-          stackRoot.add(disc);
-        }
-        if (side === 'bottom') stackRoot.position.set(-4.38, 0, 4.35);
-        else if (side === 'top') stackRoot.position.set(4.38, 0, -4.35);
-        else if (side === 'right') stackRoot.position.set(4.35, 0, 4.38);
-        else stackRoot.position.set(-4.35, 0, -4.38);
-        chipGroup.add(stackRoot);
-      }
     }
 
     // G. Trigger Real-Life 3D Throw & Draw Flight Animations for ALL new history events
@@ -3427,11 +3896,7 @@ export function MahjongTable3D({
     isMobileViewport,
     riichiAllowedTileIds,
     lockedTileId,
-    room.seats,
-    room.viewerWallet,
     prefs.showTileIndices,
-    showCompassDiff,
-    seatPresences,
     isFinalLap,
   ]);
 
@@ -3637,7 +4102,11 @@ export function MahjongTable3D({
     }
 
     if (event.kind === 'dice_roll') {
-      if (diceRef.current) diceRef.current.spinTime = 0.72;
+      if (diceRef.current) {
+        diceRef.current.animDuration = 0.78;
+        diceRef.current.animTime = 0.78;
+        diceRef.current.bounceSoundFired = false;
+      }
       soundEngine.playDiceRoll();
       return;
     }
@@ -6060,4 +6529,4 @@ export function MahjongTable3D({
       )}
     </div>
   );
-}
+});

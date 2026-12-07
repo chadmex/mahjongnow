@@ -11,6 +11,7 @@ import {
 } from '@mahjongnow/engine';
 import type { ClientRoomState, RulesetId, SeatIndex, WalletSummary } from '@mahjongnow/engine';
 import { computeHandSuperlatives, computeSeatStandings } from '../lib/arcadeRank';
+import { useLocale } from '../lib/i18n';
 import { soundEngine } from '../lib/sound';
 import { MahjongTile } from './MahjongTile';
 import { ShameReceiptModal } from './ShameReceiptModal';
@@ -50,6 +51,7 @@ export function RoundResultModal({
   loadingNext,
   hideSponsor = false,
 }: RoundResultModalProps) {
+  const { pick } = useLocale();
   const [peekingBoard, setPeekingBoard] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [revealedFanCount, setRevealedFanCount] = useState<number>(99);
@@ -263,14 +265,22 @@ export function RoundResultModal({
             <div className="mj-ledger-hero__left">
               <span className="mj-ledger-kicker">
                 {room.matchComplete
-                  ? 'EAST-WIND MATCH SETTLED · 完場結算'
+                  ? room.rulesetId === 'orama-18'
+                    ? pick(
+                        '8-GAME ORAMA MATCH SETTLED · 完場結算',
+                        '8 PERMAINAN PB ORAMA 108 SELESAI',
+                      )
+                    : pick(
+                        'EAST-WIND MATCH SETTLED · 完場結算',
+                        'PERTANDINGAN SELESAI · REKAP AKHIR',
+                      )
                   : isWin
                     ? result.tierLabel
-                      ? `${result.tierLabel.toUpperCase()} · ${result.winMethod === 'tsumo' ? 'SELF-DRAW' : 'DISCARD WIN'}`
+                      ? `${result.tierLabel.toUpperCase()} · ${result.winMethod === 'tsumo' ? pick('SELF-DRAW', 'ZI-MO') : pick('DISCARD WIN', 'HU')}`
                       : result.winMethod === 'tsumo'
-                        ? 'SELF-DRAW VICTORY'
-                        : 'DISCARD VICTORY'
-                    : 'WALL EXHAUSTED · DRAW'}
+                        ? pick('SELF-DRAW VICTORY', 'MENANG ZI-MO')
+                        : pick('DISCARD VICTORY', 'MENANG HU')
+                    : pick('WALL EXHAUSTED · DRAW', 'SERI · TEMBOK HABIS')}
               </span>
               <h2 className="mj-ledger-title">
                 {isWin && winnerSeat ? `${winnerSeat.name} Takes the Hand` : 'Exhaustive Wall Draw'}
@@ -617,6 +627,7 @@ export function RoundResultModal({
                   {standings.ordered.map((st) => {
                     const p = room.seats[st.seat];
                     const delta = result.scoreDeltas[st.seat];
+                    const oramaQuadBonus = room.hand?.players[st.seat]?.oramaQuadPoints ?? 0;
                     const wind = WIND_LABELS[SEAT_WINDS[st.seat]];
                     const isHandWinner = isWin && result.winner === st.seat;
                     return (
@@ -635,13 +646,17 @@ export function RoundResultModal({
                         <div className="mj-ledger-seat-row__id">
                           <strong>
                             {p.name}
-                            {st.seat === room.viewerSeat ? ' (You)' : ''}
+                            {st.seat === room.viewerSeat ? pick(' (You)', ' (Anda)') : ''}
                           </strong>
-                          {p.seatWallet && (
+                          {oramaQuadBonus > 0 ? (
+                            <span style={{ color: '#86efac' }}>
+                              {pick(`Direct Quad +${oramaQuadBonus}`, `Kuartet Langsung +${oramaQuadBonus}`)}
+                            </span>
+                          ) : p.seatWallet ? (
                             <span>
                               {p.seatWallet.tierChinese} · {p.seatWallet.rankPoints} RP
                             </span>
-                          )}
+                          ) : null}
                         </div>
                         <div className="mj-ledger-seat-row__nums mj-tabular">
                           <strong>{p.score.toLocaleString()}</strong>

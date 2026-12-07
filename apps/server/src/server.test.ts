@@ -1285,4 +1285,92 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
     expect(chaosToggle.json<ClientRoomState>().integrityMode).toBe('backroom_chaos');
     expect(chaosToggle.json<ClientRoomState>().stakeTier).toBe('street');
   });
+
+  it('detects Indonesia geo-locale (id-en vs en-zh), enforces turn shot clock + ORAMA extensions, and guards dice control', async () => {
+    const built = await buildServer({
+      roomManagerOptions: { botDelayMs: 5000 },
+    });
+    app = built.app;
+    const server = app;
+    // 1. Geo-locale detection via proxy headers
+    const indoSession = await server.inject({
+      method: 'GET',
+      url: '/api/session',
+      headers: { 'x-vercel-ip-country': 'ID' },
+    });
+    expect(indoSession.statusCode).toBe(200);
+    const indoData = indoSession.json<{ wsToken: string; detectedCountry: string; suggestedLocale: string }>();
+    expect(indoData.detectedCountry).toBe('ID');
+    expect(indoData.suggestedLocale).toBe('id-en');
+
+    const hkSession = await server.inject({
+      method: 'GET',
+      url: '/api/session',
+      headers: { 'x-vercel-ip-country': 'HK' },
+    });
+    expect(hkSession.json<{ suggestedLocale: string }>().suggestedLocale).toBe('en-zh');
+
+    // 2. Create PB ORAMA 108 room with 8s Pemula shot clock & request +15s extension
+    const createOrama = await server.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      headers: { 'x-mahjongnow-session': indoData.wsToken },
+      payload: {
+        mode: 'solo',
+        rulesetId: 'orama-18',
+        oramaLevel: 'pemula',
+        turnTimerPreset: 'orama_beginner',
+        stakeTier: 'street',
+      },
+    });
+    expect(createOrama.statusCode).toBe(201);
+    const oramaRoom = createOrama.json<ClientRoomState>();
+    expect(oramaRoom.turnTimerPreset).toBe('orama_beginner');
+    expect(oramaRoom.oramaLevel).toBe('pemula');
+    expect(oramaRoom.hand?.turnDeadlineAt).toBeTruthy();
+    expect(oramaRoom.hand?.jokerIndicator).toBeTruthy();
+    expect(oramaRoom.hand?.jokerTileKind).toBeTruthy();
+    expect(oramaRoom.hand?.players[0].extensionsLeft).toBe(2);
+
+    const prevDeadline = oramaRoom.hand!.turnDeadlineAt!;
+    const extendRes = await server.inject({
+      method: 'POST',
+      url: `/api/rooms/${oramaRoom.roomCode}/extend-turn`,
+      headers: { 'x-mahjongnow-session': indoData.wsToken },
+    });
+    expect(extendRes.statusCode).toBe(200);
+    const extendedRoom = extendRes.json<ClientRoomState>();
+    expect(extendedRoom.hand?.players[0].extensionsLeft).toBe(1);
+    expect(extendedRoom.hand!.turnDeadlineAt!).toBeGreaterThan(prevDeadline + 10_000);
+
+    // 3. Dice Throw: Street Free table allows controlled dice [6, 6, 6]
+    const controlledDiceRes = await server.inject({
+      method: 'POST',
+      url: `/api/rooms/${oramaRoom.roomCode}/dice`,
+      headers: { 'x-mahjongnow-session': indoData.wsToken },
+      payload: { diceCount: 3, controlledDice: [6, 6, 6], power: 0.9, style: 'slam', material: 'gold' },
+    });
+    expect(controlledDiceRes.statusCode).toBe(200);
+    const controlledData = controlledDiceRes.json<{ roll: { dice: number[]; sum: number; isControlled?: boolean } }>();
+    expect(controlledData.roll.dice).toEqual([6, 6, 6]);
+    expect(controlledData.roll.sum).toBe(18);
+    expect(controlledData.roll.isControlled).toBe(true);
+
+    // 4. Dice Throw on Ranked Stakes (mong_kok + parlor_stakes): controlledDice MUST be ignored (fair RNG!)
+    const rankedRes = await server.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      headers: { 'x-mahjongnow-session': indoData.wsToken },
+      payload: { mode: 'solo', rulesetId: 'hk-136-v1', stakeTier: 'mong_kok', integrityMode: 'parlor_stakes' },
+    });
+    const rankedRoom = rankedRes.json<ClientRoomState>();
+    const fairDiceRes = await server.inject({
+      method: 'POST',
+      url: `/api/rooms/${rankedRoom.roomCode}/dice`,
+      headers: { 'x-mahjongnow-session': indoData.wsToken },
+      payload: { diceCount: 3, controlledDice: [6, 6, 6] },
+    });
+    expect(fairDiceRes.statusCode).toBe(200);
+    expect(fairDiceRes.json<{ roll: { isControlled?: boolean } }>().roll.isControlled).toBe(false);
+  });
 });

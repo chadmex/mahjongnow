@@ -3,11 +3,16 @@ import type {
   AmbientPresetId,
   BotSpeedMode,
   ClientRoomState,
+  DiceMaterialId,
+  DiceRollEvent,
+  DiceThrowStyle,
+  OramaSkillLevel,
   PlayerAction,
   SeatActivityKind,
   SeatIndex,
   SeatPresence,
   TileKind,
+  TurnTimerPreset,
   VrAvatarStyle,
   VrEmoteKind,
   WhiteboardStroke,
@@ -16,11 +21,13 @@ import {
   ApiError,
   buildWsUrl,
   clearWhiteboardHttp,
+  extendTurnHttp,
   fetchRoom,
   sendRoomChatHttp,
   sendRoomReactionHttp,
   sendWhiteboardStrokeHttp,
   submitRoomActionHttp,
+  throwDiceHttp,
 } from './api';
 
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'error';
@@ -130,6 +137,7 @@ export interface RoomMediaHandlers {
   onSeatPresence?: (presence: SeatPresence) => void;
   onWhiteboardStroke?: (stroke: WhiteboardStroke) => void;
   onWhiteboardClear?: (byName: string) => void;
+  onDiceRoll?: (roll: DiceRollEvent) => void;
 }
 
 function makeActionId(): string {
@@ -140,7 +148,7 @@ function makeActionId(): string {
 }
 
 export function useRoomConnection(roomCode: string | null) {
-  const [roomState, setRoomState] = useState<ClientRoomState | null>(null);
+  const [roomState, setRoomStateRaw] = useState<ClientRoomState | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
   const [loadError, setLoadError] = useState<{ message: string; reason?: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -150,7 +158,19 @@ export function useRoomConnection(roomCode: string | null) {
   const wsRef = useRef<WebSocket | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const versionRef = useRef<number | undefined>(undefined);
+  const hydratedRoomCodeRef = useRef<string | null>(null);
   const mediaHandlersRef = useRef<RoomMediaHandlers>({});
+
+  const setRoomState: React.Dispatch<React.SetStateAction<ClientRoomState | null>> = useCallback(
+    (action) => {
+      setRoomStateRaw((prev) => {
+        const next = typeof action === 'function' ? action(prev) : action;
+        hydratedRoomCodeRef.current = next ? next.roomCode.toUpperCase() : null;
+        return next;
+      });
+    },
+    [],
+  );
   /** Optimistic local whiteboard strokes kept alive across bot-turn room_state snapshots & WS hiccups! */
   const pendingWbStrokesRef = useRef<WhiteboardStroke[]>([]);
   const pendingWbClearRef = useRef<boolean>(false);
@@ -184,6 +204,11 @@ export function useRoomConnection(roomCode: string | null) {
         prev.hand.legalActions.length === fresh.hand.legalActions.length &&
         prev.hand.pendingClaim?.canViewerAct === fresh.hand.pendingClaim?.canViewerAct &&
         prev.hand.pendingClaim?.viewerSubmitted === fresh.hand.pendingClaim?.viewerSubmitted &&
+        prev.hand.pendingClaim?.deadlineAt === fresh.hand.pendingClaim?.deadlineAt &&
+        prev.hand.turnDeadlineAt === fresh.hand.turnDeadlineAt &&
+        prev.hand.turnDurationMs === fresh.hand.turnDurationMs &&
+        prev.hand.diceRoll?.id === fresh.hand.diceRoll?.id &&
+        prev.hand.jokerTileKind === fresh.hand.jokerTileKind &&
         prev.hand.result?.type === fresh.hand.result?.type
       ) {
         normalized = { ...fresh, hand: prev.hand };
@@ -342,6 +367,7 @@ export function useRoomConnection(roomCode: string | null) {
             stroke?: WhiteboardStroke;
             byName?: string;
             presence?: SeatPresence;
+            roll?: DiceRollEvent;
           };
 
           if (msg.type === 'pong') {
@@ -445,6 +471,10 @@ export function useRoomConnection(roomCode: string | null) {
             mediaHandlersRef.current.onWhiteboardClear?.(
               typeof msg.byName === 'string' ? msg.byName : 'Someone',
             );
+          } else if (msg.type === 'dice_roll' && msg.roll) {
+            const roll = msg.roll;
+            setRoomState((prev) => (prev ? { ...prev, lastDiceRoll: roll } : prev));
+            mediaHandlersRef.current.onDiceRoll?.(roll);
           } else if (msg.type === 'seat_presence' && msg.presence) {
             // Stamp local receipt time so client/server clock skew never expires live peer presence early!
             mediaHandlersRef.current.onSeatPresence?.({
@@ -514,21 +544,27 @@ export function useRoomConnection(roomCode: string | null) {
     setConnectionState('connecting');
     setLoadError(null);
 
-    void fetchRoom(roomCode)
-      .then((initial) => {
-        if (cancelled) return;
-        setRoomState((prev) => mergeIncomingRoomState(initial, prev));
-        connectSocket();
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        if (err instanceof ApiError) {
-          setLoadError({ message: err.message, reason: err.reason });
-        } else {
-          setLoadError({ message: 'Unable to reach table. Please try again.' });
-        }
-        setConnectionState('error');
-      });
+    // If createRoom/joinRoom already hydrated this exact roomCode, open WebSocket immediately
+    // without a redundant GET /api/rooms/:code round-trip + second 3D scene rebuild!
+    if (hydratedRoomCodeRef.current === roomCode.toUpperCase()) {
+      connectSocket();
+    } else {
+      void fetchRoom(roomCode)
+        .then((initial) => {
+          if (cancelled) return;
+          setRoomState((prev) => mergeIncomingRoomState(initial, prev));
+          connectSocket();
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          if (err instanceof ApiError) {
+            setLoadError({ message: err.message, reason: err.reason });
+          } else {
+            setLoadError({ message: 'Unable to reach table. Please try again.' });
+          }
+          setConnectionState('error');
+        });
+    }
 
     // Immediately recover WebSocket when returning from another app (e.g. Telegram on iOS) or regaining network!
     const handleWake = () => {
@@ -803,6 +839,48 @@ export function useRoomConnection(roomCode: string | null) {
     [sendRaw],
   );
 
+  const sendTurnTimerPreset = useCallback(
+    (turnTimerPreset: TurnTimerPreset, oramaLevel?: OramaSkillLevel) =>
+      sendRaw({ type: 'turn_timer_set', turnTimerPreset, oramaLevel }),
+    [sendRaw],
+  );
+
+  const sendTurnExtend = useCallback(async () => {
+    if (!roomCode) return;
+    if (sendRaw({ type: 'turn_extend' })) return;
+    try {
+      const updated = await extendTurnHttp(roomCode);
+      setRoomState((prev) => mergeIncomingRoomState(updated, prev));
+    } catch (err: unknown) {
+      if (err instanceof ApiError) setActionError(err.message);
+    }
+  }, [mergeIncomingRoomState, roomCode, sendRaw, setRoomState]);
+
+  const sendDiceThrow = useCallback(
+    async (input: {
+      diceCount?: 2 | 3;
+      power?: number;
+      angle?: number;
+      spin?: number;
+      style?: DiceThrowStyle;
+      material?: DiceMaterialId;
+      desiredDice?: number[];
+    }) => {
+      if (!roomCode) return;
+      if (sendRaw({ type: 'dice_throw', ...input })) return;
+      try {
+        const res = await throwDiceHttp(roomCode, input);
+        if (res.roll) {
+          setRoomState((prev) => (prev ? { ...prev, lastDiceRoll: res.roll } : prev));
+          mediaHandlersRef.current.onDiceRoll?.(res.roll);
+        }
+      } catch (err: unknown) {
+        if (err instanceof ApiError) setActionError(err.message);
+      }
+    },
+    [roomCode, sendRaw, setRoomState],
+  );
+
   const sendWhiteboardStroke = useCallback(
     (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) => {
       const fullStroke: WhiteboardStroke = {
@@ -912,6 +990,9 @@ export function useRoomConnection(roomCode: string | null) {
     sendBluffCall,
     sendLoanSharkAccept,
     sendBotSpeed,
+    sendTurnTimerPreset,
+    sendTurnExtend,
+    sendDiceThrow,
     sendWhiteboardStroke,
     sendWhiteboardClear,
     sendPresence,

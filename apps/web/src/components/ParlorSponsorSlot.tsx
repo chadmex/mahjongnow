@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Minus } from 'lucide-react';
+import { useLocale } from '../lib/i18n';
 
 export const AADS_UNIT_ID = '2464603';
 export const AADS_ADAPTIVE_SRC = `https://acceptable.a-ads.com/${AADS_UNIT_ID}/?size=Adaptive`;
@@ -38,24 +39,36 @@ export function ParlorSponsorSlot({
   onMinimize,
   className = '',
 }: ParlorSponsorSlotProps) {
+  const { pick } = useLocale();
   const src = customSrc?.trim() || AADS_ADAPTIVE_SRC;
   const isAads = !customSrc?.trim();
+  const [iframeReady, setIframeReady] = useState(variant === 'intermission');
+
+  // Defer third-party ad iframe hydration by 750ms on Landing/Table/Ledger so it never competes
+  // with first paint, WebSocket handshake, or WebGL table initialization!
+  useEffect(() => {
+    if (variant === 'intermission') {
+      setIframeReady(true);
+      return;
+    }
+    setIframeReady(false);
+    const id = window.setTimeout(() => setIframeReady(true), 750);
+    return () => window.clearTimeout(id);
+  }, [variant, src]);
 
   const label =
     variant === 'intermission'
-      ? 'SPONSOR · 茶歇贊助'
+      ? pick('SPONSOR · 茶歇贊助', 'SPONSOR · JEDA TEH')
       : variant === 'table'
-        ? 'SPONSOR · 贊助'
-        : variant === 'ledger'
-          ? 'PARLOR SPONSOR · 雀館贊助'
-          : 'PARLOR SPONSOR · 雀館贊助';
+        ? pick('SPONSOR · 贊助', 'SPONSOR · MEJA')
+        : pick('PARLOR SPONSOR · 雀館贊助', 'SPONSOR · MEJA GRATIS');
 
   const note =
     variant === 'intermission'
-      ? 'Free tables'
+      ? pick('Free tables', 'Meja gratis')
       : variant === 'table'
         ? null
-        : 'Supports free servers';
+        : pick('Supports free servers', 'Dukung server gratis');
 
   return (
     <aside
@@ -84,25 +97,41 @@ export function ParlorSponsorSlot({
       <div
         id="frame"
         className="mj-sponsor-plaque__frame"
-        style={{ width: '100%', margin: 'auto', position: 'relative', zIndex: 2 }}
+        style={{
+          width: '100%',
+          margin: 'auto',
+          position: 'relative',
+          zIndex: 2,
+          minHeight: IFRAME_HEIGHT_BY_VARIANT[variant],
+        }}
       >
-        <iframe
-          {...(isAads ? { 'data-aa': AADS_UNIT_ID } : {})}
-          src={src}
-          title="Parlor Sponsor Advertisement"
-          loading="lazy"
-          referrerPolicy="no-referrer-when-downgrade"
-          className="mj-sponsor-plaque__iframe"
-          style={{
-            border: 0,
-            padding: 0,
-            width: '100%',
-            height: IFRAME_HEIGHT_BY_VARIANT[variant],
-            overflow: 'hidden',
-            display: 'block',
-            margin: 'auto',
-          }}
-        />
+        {iframeReady ? (
+          <iframe
+            {...(isAads ? { 'data-aa': AADS_UNIT_ID } : {})}
+            src={src}
+            title="Parlor Sponsor Advertisement"
+            loading="lazy"
+            referrerPolicy="no-referrer-when-downgrade"
+            className="mj-sponsor-plaque__iframe"
+            style={{
+              border: 0,
+              padding: 0,
+              width: '100%',
+              height: IFRAME_HEIGHT_BY_VARIANT[variant],
+              overflow: 'hidden',
+              display: 'block',
+              margin: 'auto',
+            }}
+          />
+        ) : (
+          <div
+            style={{
+              height: IFRAME_HEIGHT_BY_VARIANT[variant],
+              width: '100%',
+            }}
+            aria-hidden="true"
+          />
+        )}
       </div>
     </aside>
   );

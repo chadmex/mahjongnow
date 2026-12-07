@@ -10,6 +10,7 @@ import {
   evaluateWinningHand,
   getDailyNanikiruPuzzle,
   getLegalActions,
+  getTimeoutDiscardAction,
   getWaitingTiles,
   isSeatFuriten,
   isStandardWinningHand,
@@ -873,5 +874,126 @@ describe('Hong Kong 136-Tile & Multi-Ruleset Engine', () => {
     // Seat 0's robbed kong_added MUST revert back to its original 3-tile Pong!
     expect(afterRob.players[0].melds[0]?.type).toBe('pong');
     expect(afterRob.players[0].melds[0]?.tiles).toHaveLength(3);
+  });
+
+  it('matches official PB ORAMA 108 (2026 Championship PDF): Jokers, Flowers, BAB VI/X, and BAB XIII.7 guard', () => {
+    // 1. BAB XI Example 1 from Official PDF (Page 11):
+    // 4 Trio (+3) + Self-Draw (+1, open) + Red Dragon (+2) + No Joker (+2) + Red Flower matching Seat #1 (+1 + +1 = +2) = 10 pts -> 80 score!
+    const openRedDragon: Meld = {
+      type: 'pong',
+      tiles: makeTiles(['C', 'C', 'C'], 100),
+      fromSeat: 1,
+      claimedTileId: 102,
+    };
+    const pdfEx1Concealed = makeTiles(['2m', '2m', '2m', '5p', '5p', '5p', '7s', '7s', '7s', '9m', '9m'], 0);
+    const ex1 = evaluateWinningHand({
+      rulesetId: 'orama-18',
+      concealed: pdfEx1Concealed,
+      melds: [openRedDragon],
+      winningTile: pdfEx1Concealed[10]!,
+      winningTileInConcealed: true,
+      seatWind: 'E',
+      prevalentWind: 'E',
+      winMethod: 'tsumo',
+      isReplacementDraw: false,
+      isLastTile: false,
+      flowers: ['f_r1'],
+      jokerTileKind: '3s',
+    });
+    expect(ex1).not.toBeNull();
+    expect(ex1!.totalFan).toBe(10); // 3 (4 Trio) + 1 (Zi-Mo) + 2 (Red Dragon) + 2 (No Joker) + 1 (Red Flower) + 1 (Seat #1 Flower)
+    expect(ex1!.basePoints).toBe(80);
+
+    // 2. Wildcard Joker Hand: Trio Joker (+20) + 4 Trio (+3) + Mixed Flush (+3) — skips No. 25 Each Joker!
+    const jokerHand = makeTiles(['1m', '1m', '1m', '9m', '9m', '9m', 'E', 'E', 'E', '4p', '4p', '4p', '5m', '5m'], 0);
+    const jokerWin = evaluateWinningHand({
+      rulesetId: 'orama-18',
+      concealed: jokerHand,
+      melds: [],
+      winningTile: jokerHand[13]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'ron',
+      isReplacementDraw: false,
+      isLastTile: false,
+      jokerTileKind: '4p', // 3 copies of 4p act as Pure Trio Joker (+20)!
+    });
+    expect(jokerWin).not.toBeNull();
+    expect(jokerWin!.fans.some((f) => f.code === 'orama_joker_trio' && f.fan === 20)).toBe(true);
+    expect(jokerWin!.fans.some((f) => f.code === 'orama_each_joker')).toBe(false);
+
+    // 3. 4 Jokers Instant Win (BAB VII No. 29: +10 pts on own turn without standard melds!)
+    const fourJokerHand = makeTiles(['4p', '4p', '4p', '4p', '1m', '3m', '6p', '8p', '2s', '5s', '7s', 'E', 'W', 'C'], 0);
+    const instant4J = evaluateWinningHand({
+      rulesetId: 'orama-18',
+      concealed: fourJokerHand,
+      melds: [],
+      winningTile: fourJokerHand[0]!,
+      winningTileInConcealed: true,
+      seatWind: 'E',
+      prevalentWind: 'E',
+      winMethod: 'tsumo',
+      isReplacementDraw: false,
+      isLastTile: false,
+      jokerTileKind: '4p',
+    });
+    expect(instant4J).not.toBeNull();
+    expect(instant4J!.fans.some((f) => f.code === 'orama_4_jokers' && f.fan === 10)).toBe(true);
+
+    // 4. BAB XIII.7: Penanda Joker created on deal & Jokers cannot be discarded while non-jokers exist!
+    const oramaHand = createInitialHand({ rulesetId: 'orama-18', seed: 'ORAMA26' });
+    expect(oramaHand.jokerIndicator).toBeTruthy();
+    expect(oramaHand.jokerTileKind).toBeTruthy();
+    expect(oramaHand.deadWall).toHaveLength(1);
+    expect(oramaHand.diceRoll?.dice).toHaveLength(3);
+    const eastLegalDiscards = getLegalActions(oramaHand, 0).filter((o) => o.action.type === 'discard');
+    const eastTilesById = new Map(oramaHand.players[0].concealed.map((t) => [t.id, t]));
+    for (const opt of eastLegalDiscards) {
+      if (opt.action.type === 'discard') {
+        expect(eastTilesById.get(opt.action.tileId)?.kind).not.toBe(oramaHand.jokerTileKind);
+      }
+    }
+    const autoDiscard = getTimeoutDiscardAction(oramaHand, 0);
+    expect(autoDiscard).not.toBeNull();
+    if (autoDiscard?.type === 'discard') {
+      expect(eastTilesById.get(autoDiscard.tileId)?.kind).not.toBe(oramaHand.jokerTileKind);
+    }
+  });
+
+  it('enforces Taiwan 16 16-tile Dead Wall (鐵八墩), 連莊拉莊 2N+1 Tai on dealer win & loss, and MCR All Even Pungs (24 Fan)', () => {
+    const twHand = createInitialHand({ rulesetId: 'tw-16', seed: 'TW16TEST', honbaCount: 2 });
+    expect(twHand.deadWall).toHaveLength(16);
+    expect(twHand.doraIndicators).toHaveLength(0); // Must NOT create fake Riichi Dora!
+    expect(twHand.honbaCount).toBe(2);
+
+    // Non-dealer Seat 1 wins Tsumo with 2 Tai against Dealer Seat 0 on Streak 2 (2*2+1 = +5 extra Tai from Dealer!)
+    const twDeltas = calculateScoreDeltas(1, 'tsumo', null, 50, {
+      rulesetId: 'tw-16',
+      totalFan: 2,
+      dealerSeat: 0,
+      honbaCount: 2,
+    });
+    expect(twDeltas[2]).toBe(-50); // 30 + 2*10
+    expect(twDeltas[3]).toBe(-50);
+    expect(twDeltas[0]).toBe(-100); // 30 + (2 + 5)*10 = 100!
+    expect(twDeltas[1]).toBe(200);
+
+    // MCR All Even Pungs (全雙刻, 24 Fan)
+    const evenHand = makeTiles(['2m', '2m', '2m', '4m', '4m', '4m', '6p', '6p', '6p', '8s', '8s', '8s', '2p', '2p'], 0);
+    const evenEval = evaluateWinningHand({
+      rulesetId: 'mcr',
+      concealed: evenHand,
+      melds: [],
+      winningTile: evenHand[13]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'ron',
+      isReplacementDraw: false,
+      isLastTile: false,
+    });
+    expect(evenEval).not.toBeNull();
+    expect(evenEval!.fans.some((f) => f.code === 'mcr_all_even_pungs' && f.fan === 24)).toBe(true);
   });
 });

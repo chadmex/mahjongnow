@@ -1,6 +1,7 @@
 import {
   ALL_TILE_KINDS,
   GREEN_TILE_KINDS,
+  ORAMA_FLOWER_LABELS,
   REVERSIBLE_TILE_KINDS,
   THIRTEEN_ORPHAN_KINDS,
   TILE_KIND_INDEX,
@@ -21,6 +22,8 @@ import type {
   AnimalKind,
   FanItem,
   Meld,
+  OramaFlowerKind,
+  OramaSkillLevel,
   RulesetId,
   SeatIndex,
   Suit,
@@ -55,6 +58,14 @@ export interface EvaluateWinInput {
   isLastTile: boolean;
   /** SG/MY Animal bonus tiles collected by this seat */
   bonusTiles?: readonly AnimalKind[];
+  /** PB ORAMA 108 Flower tiles collected by this seat */
+  flowers?: readonly OramaFlowerKind[];
+  /** PB ORAMA 108 active Wildcard Joker tile kind */
+  jokerTileKind?: TileKind | null;
+  /** PB ORAMA 108 competitive tier ('kejuaraan' = 5-pt min, 'pemula' = 0-pt min) */
+  oramaLevel?: OramaSkillLevel;
+  /** Dealer repeat streak count (Riichi Honba & Taiwan 16 連莊拉莊) */
+  honbaCount?: number;
   /** Riichi-specific context */
   isRiichi?: boolean;
   isDoubleRiichi?: boolean;
@@ -268,13 +279,275 @@ export function checkMcrKnittedHand(
   return 'none';
 }
 
+interface OramaWildcardDecomp {
+  melds: { type: 'chow' | 'pong'; kinds: TileKind[]; isPureJokerTrio?: boolean }[];
+  pair: TileKind;
+  isPureJokerPair: boolean;
+  hasPureJokerTrio: boolean;
+}
+
+function findOramaWildcardMelds(
+  counts: number[],
+  jokersLeft: number,
+  neededMelds: number,
+  startIdx: number,
+  jokerKind: TileKind,
+  acc: { type: 'chow' | 'pong'; kinds: TileKind[]; isPureJokerTrio?: boolean }[],
+  results: { type: 'chow' | 'pong'; kinds: TileKind[]; isPureJokerTrio?: boolean }[][],
+  maxResults: number,
+): void {
+  if (results.length >= maxResults) return;
+  if (neededMelds === 0) {
+    if (jokersLeft !== 0) return;
+    for (let i = 0; i < counts.length; i += 1) {
+      if (counts[i]! !== 0) return;
+    }
+    results.push([...acc]);
+    return;
+  }
+
+  let idx = startIdx;
+  while (idx < counts.length && counts[idx]! === 0) {
+    idx += 1;
+  }
+
+  // Try spending 3 jokers as a Pure Trio Joker (+20 pts!)
+  if (jokersLeft >= 3 && !acc.some((m) => m.isPureJokerTrio)) {
+    acc.push({ type: 'pong', kinds: [jokerKind, jokerKind, jokerKind], isPureJokerTrio: true });
+    findOramaWildcardMelds(counts, jokersLeft - 3, neededMelds - 1, idx, jokerKind, acc, results, maxResults);
+    acc.pop();
+    if (results.length >= maxResults) return;
+  }
+
+  if (idx >= counts.length) return;
+  const kind = ALL_TILE_KINDS[idx]!;
+  const c0 = counts[idx]!;
+
+  // Natural Pong
+  if (c0 >= 3) {
+    counts[idx]! -= 3;
+    acc.push({ type: 'pong', kinds: [kind, kind, kind] });
+    findOramaWildcardMelds(counts, jokersLeft, neededMelds - 1, idx, jokerKind, acc, results, maxResults);
+    acc.pop();
+    counts[idx]! += 3;
+  }
+  // 1-Joker Pong
+  if (c0 >= 2 && jokersLeft >= 1) {
+    counts[idx]! -= 2;
+    acc.push({ type: 'pong', kinds: [kind, kind, kind] });
+    findOramaWildcardMelds(counts, jokersLeft - 1, neededMelds - 1, idx, jokerKind, acc, results, maxResults);
+    acc.pop();
+    counts[idx]! += 2;
+  }
+  // 2-Joker Pong
+  if (c0 >= 1 && jokersLeft >= 2) {
+    counts[idx]! -= 1;
+    acc.push({ type: 'pong', kinds: [kind, kind, kind] });
+    findOramaWildcardMelds(counts, jokersLeft - 2, neededMelds - 1, idx, jokerKind, acc, results, maxResults);
+    acc.pop();
+    counts[idx]! += 1;
+  }
+
+  // Suit Chows (0, 1, or 2 jokers)
+  if (isSuitTile(kind)) {
+    const suit = getTileSuit(kind)!;
+    const rank = Number(kind[0]);
+    if (rank <= 7) {
+      const k2 = makeSuitKind(suit, rank + 1)!;
+      const k3 = makeSuitKind(suit, rank + 2)!;
+      const i2 = TILE_KIND_INDEX[k2];
+      const i3 = TILE_KIND_INDEX[k3];
+      // Natural Chow
+      if (counts[i2]! >= 1 && counts[i3]! >= 1) {
+        counts[idx]! -= 1;
+        counts[i2]! -= 1;
+        counts[i3]! -= 1;
+        acc.push({ type: 'chow', kinds: [kind, k2, k3] });
+        findOramaWildcardMelds(counts, jokersLeft, neededMelds - 1, idx, jokerKind, acc, results, maxResults);
+        acc.pop();
+        counts[idx]! += 1;
+        counts[i2]! += 1;
+        counts[i3]! += 1;
+      }
+      // 1-Joker Chow missing middle (r, [J], r+2)
+      if (counts[i2]! === 0 && counts[i3]! >= 1 && jokersLeft >= 1) {
+        counts[idx]! -= 1;
+        counts[i3]! -= 1;
+        acc.push({ type: 'chow', kinds: [kind, k2, k3] });
+        findOramaWildcardMelds(counts, jokersLeft - 1, neededMelds - 1, idx, jokerKind, acc, results, maxResults);
+        acc.pop();
+        counts[idx]! += 1;
+        counts[i3]! += 1;
+      }
+      // 1-Joker Chow missing high (r, r+1, [J])
+      if (counts[i2]! >= 1 && jokersLeft >= 1) {
+        counts[idx]! -= 1;
+        counts[i2]! -= 1;
+        acc.push({ type: 'chow', kinds: [kind, k2, k3] });
+        findOramaWildcardMelds(counts, jokersLeft - 1, neededMelds - 1, idx, jokerKind, acc, results, maxResults);
+        acc.pop();
+        counts[idx]! += 1;
+        counts[i2]! += 1;
+      }
+      // 2-Joker Chow (r, [J], [J])
+      if (jokersLeft >= 2) {
+        counts[idx]! -= 1;
+        acc.push({ type: 'chow', kinds: [kind, k2, k3] });
+        findOramaWildcardMelds(counts, jokersLeft - 2, neededMelds - 1, idx, jokerKind, acc, results, maxResults);
+        acc.pop();
+        counts[idx]! += 1;
+      }
+    }
+    // 1-Joker Chow missing low ([J], r, r+1) when rank is 2..8
+    if (rank >= 2 && rank <= 8 && jokersLeft >= 1) {
+      const kPrev = makeSuitKind(suit, rank - 1)!;
+      const kNext = makeSuitKind(suit, rank + 1)!;
+      const iNext = TILE_KIND_INDEX[kNext];
+      if (counts[iNext]! >= 1) {
+        counts[idx]! -= 1;
+        counts[iNext]! -= 1;
+        acc.push({ type: 'chow', kinds: [kPrev, kind, kNext] });
+        findOramaWildcardMelds(counts, jokersLeft - 1, neededMelds - 1, idx, jokerKind, acc, results, maxResults);
+        acc.pop();
+        counts[idx]! += 1;
+        counts[iNext]! += 1;
+      }
+    }
+    // 2-Joker high-end Chow ([J], [J], r) when rank is 8 or 9
+    if (rank >= 8 && jokersLeft >= 2) {
+      const kA = makeSuitKind(suit, rank - 2)!;
+      const kB = makeSuitKind(suit, rank - 1)!;
+      counts[idx]! -= 1;
+      acc.push({ type: 'chow', kinds: [kA, kB, kind] });
+      findOramaWildcardMelds(counts, jokersLeft - 2, neededMelds - 1, idx, jokerKind, acc, results, maxResults);
+      acc.pop();
+      counts[idx]! += 1;
+    }
+  }
+}
+
+function findOramaWildcardDecomps(
+  nonJokerKinds: readonly TileKind[],
+  jokerCount: number,
+  exposedMeldCount: number,
+  jokerKind: TileKind,
+): OramaWildcardDecomp[] {
+  const neededMelds = 4 - exposedMeldCount;
+  if (neededMelds < 0 || nonJokerKinds.length + jokerCount !== neededMelds * 3 + 2) return [];
+  const counts = buildCounts(nonJokerKinds);
+  const out: OramaWildcardDecomp[] = [];
+  const seenSig = new Set<string>();
+
+  const pushResults = (
+    pair: TileKind,
+    isPureJokerPair: boolean,
+    meldSets: { type: 'chow' | 'pong'; kinds: TileKind[]; isPureJokerTrio?: boolean }[][],
+  ) => {
+    for (const melds of meldSets) {
+      const hasPureJokerTrio = melds.some((m) => m.isPureJokerTrio);
+      const sig = `${pair}:${isPureJokerPair ? 1 : 0}:${hasPureJokerTrio ? 1 : 0}|${melds
+        .map((m) => `${m.type}:${m.kinds.join('')}:${m.isPureJokerTrio ? 'J' : ''}`)
+        .sort()
+        .join(',')}`;
+      if (seenSig.has(sig)) continue;
+      seenSig.add(sig);
+      out.push({ melds, pair, isPureJokerPair, hasPureJokerTrio });
+      if (out.length >= 28) return;
+    }
+  };
+
+  // 1. Pure Joker Pair (+10 pts!)
+  if (jokerCount >= 2) {
+    const meldSets: { type: 'chow' | 'pong'; kinds: TileKind[]; isPureJokerTrio?: boolean }[][] = [];
+    findOramaWildcardMelds(counts, jokerCount - 2, neededMelds, 0, jokerKind, [], meldSets, 12);
+    pushResults(jokerKind, true, meldSets);
+  }
+
+  // 2. Natural pairs
+  for (let i = 0; i < counts.length && out.length < 28; i += 1) {
+    if (counts[i]! >= 2) {
+      counts[i]! -= 2;
+      const meldSets: { type: 'chow' | 'pong'; kinds: TileKind[]; isPureJokerTrio?: boolean }[][] = [];
+      findOramaWildcardMelds(counts, jokerCount, neededMelds, 0, jokerKind, [], meldSets, 8);
+      counts[i]! += 2;
+      pushResults(ALL_TILE_KINDS[i]!, false, meldSets);
+    }
+  }
+
+  // 3. Single tile + 1 Joker as pair
+  if (jokerCount >= 1) {
+    for (let i = 0; i < counts.length && out.length < 28; i += 1) {
+      if (counts[i]! >= 1) {
+        counts[i]! -= 1;
+        const meldSets: { type: 'chow' | 'pong'; kinds: TileKind[]; isPureJokerTrio?: boolean }[][] = [];
+        findOramaWildcardMelds(counts, jokerCount - 1, neededMelds, 0, jokerKind, [], meldSets, 6);
+        counts[i]! += 1;
+        pushResults(ALL_TILE_KINDS[i]!, false, meldSets);
+      }
+    }
+  }
+
+  return out;
+}
+
+function isOramaWildcardSevenPairs(
+  nonJokerKinds: readonly TileKind[],
+  jokerCount: number,
+  exposedMeldCount: number,
+): boolean {
+  if (exposedMeldCount !== 0 || nonJokerKinds.length + jokerCount !== 14) return false;
+  const counts = buildCounts(nonJokerKinds);
+  let odd = 0;
+  for (let i = 0; i < counts.length; i += 1) {
+    if (counts[i]! % 2 === 1) odd += 1;
+  }
+  return odd <= jokerCount && (jokerCount - odd) % 2 === 0;
+}
+
+function isOramaWildcardThirteenOrphans(
+  nonJokerKinds: readonly TileKind[],
+  jokerCount: number,
+  exposedMeldCount: number,
+): boolean {
+  if (exposedMeldCount !== 0 || nonJokerKinds.length + jokerCount !== 14) return false;
+  const orphanSet = new Set<TileKind>(THIRTEEN_ORPHAN_KINDS);
+  const counts = buildCounts(nonJokerKinds);
+  let pairs = 0;
+  let missingUnique = 0;
+  for (const k of nonJokerKinds) {
+    if (!orphanSet.has(k)) return false;
+  }
+  for (const k of THIRTEEN_ORPHAN_KINDS) {
+    const c = counts[TILE_KIND_INDEX[k]]!;
+    if (c > 2) return false;
+    if (c === 2) pairs += 1;
+    if (c === 0) missingUnique += 1;
+  }
+  if (pairs > 1) return false;
+  const needForPair = pairs === 1 ? 0 : 1;
+  return missingUnique + needForPair <= jokerCount;
+}
+
 export function isStructuralWinningHand(
   concealedKinds: readonly TileKind[],
   exposedMeldCount: number,
   rulesetId: RulesetId = 'hk-136-v1',
+  jokerTileKind?: TileKind | null,
 ): boolean {
   if (rulesetId === 'tw-16') {
     return isStandardWinningHand(concealedKinds, exposedMeldCount, 5);
+  }
+  if (rulesetId === 'orama-18' && jokerTileKind) {
+    const nonJokers = concealedKinds.filter((k) => k !== jokerTileKind);
+    const jCount = concealedKinds.length - nonJokers.length;
+    if (jCount === 4) return true;
+    if (jCount > 0) {
+      if (isOramaWildcardThirteenOrphans(nonJokers, jCount, exposedMeldCount)) return true;
+      if (isOramaWildcardSevenPairs(nonJokers, jCount, exposedMeldCount)) return true;
+      if (findOramaWildcardDecomps(nonJokers, jCount, exposedMeldCount, jokerTileKind).length > 0) {
+        return true;
+      }
+    }
   }
   if (isStandardWinningHand(concealedKinds, exposedMeldCount, 4)) return true;
   if (isThirteenOrphansHand(concealedKinds, exposedMeldCount)) return true;
@@ -295,6 +568,7 @@ export function getWaitingTiles(
   exposedMeldCount: number,
   rulesetId: RulesetId = 'hk-136-v1',
   existingMelds?: readonly Meld[],
+  jokerTileKind?: TileKind | null,
 ): TileKind[] {
   const requiredMelds = rulesetId === 'tw-16' ? 5 : 4;
   const expectedCount = (requiredMelds - exposedMeldCount) * 3 + 1;
@@ -314,7 +588,7 @@ export function getWaitingTiles(
   for (const candidate of ALL_TILE_KINDS) {
     // You cannot legally wait on a 5th copy of a tile you already hold all 4 copies of!
     if (ownCounts[TILE_KIND_INDEX[candidate]]! >= 4) continue;
-    if (isStructuralWinningHand([...baseKinds, candidate], exposedMeldCount, rulesetId)) {
+    if (isStructuralWinningHand([...baseKinds, candidate], exposedMeldCount, rulesetId, jokerTileKind)) {
       waits.push(candidate);
     }
   }
@@ -834,17 +1108,28 @@ export function calculateScoreDeltas(
     return deltas;
   }
 
-  // 5. Taiwanese 16-Tile (台灣16張 · Base 30 + Tai × 10)
+  // 5. Taiwanese 16-Tile (台灣16張 · Base 30 + Tai × 10 + 連莊拉莊 2N+1 on Dealer Win & Loss!)
   if (rulesetId === 'tw-16') {
     const tai = Math.max(0, options?.totalFan ?? 0);
+    const dealerSeat = options?.dealerSeat ?? 0;
+    const streak = Math.max(0, options?.honbaCount ?? 0);
+    const dealerExtraTai = winner !== dealerSeat ? 2 * streak + 1 : 0;
     const unitPay = 30 + tai * 10;
+    const dealerUnitPay = 30 + (tai + dealerExtraTai) * 10;
+
     if (winMethod === 'tsumo') {
+      let sum = 0;
       for (const s of [0, 1, 2, 3] as SeatIndex[]) {
-        deltas[s] = s === winner ? unitPay * 3 : -unitPay;
+        if (s === winner) continue;
+        const pay = s === dealerSeat ? dealerUnitPay : unitPay;
+        deltas[s] = -pay;
+        sum += pay;
       }
+      deltas[winner] = sum;
     } else if (fromSeat !== null) {
-      deltas[winner] = unitPay;
-      deltas[fromSeat] = -unitPay;
+      const pay = fromSeat === dealerSeat ? dealerUnitPay : unitPay;
+      deltas[winner] = pay;
+      deltas[fromSeat] = -pay;
     }
     return deltas;
   }
@@ -1066,13 +1351,13 @@ function scoreHKClassicDecomp(decomp: ConcealedDecomp, input: EvaluateWinInput):
       description: 'Claimed another player’s Added Kong tile to win.',
     });
   }
-  if (input.isLastTile) {
+  if (input.isLastTile && input.winMethod === 'tsumo') {
     fans.push({
       code: 'last_tile',
       name: 'Last Tile Win',
       chinese: '海底撈月',
       fan: 1,
-      description: 'Won on the very last tile of the wall.',
+      description: 'Self-drew the very last tile of the wall.',
     });
   }
 
@@ -1121,8 +1406,8 @@ function evaluateHKNew18(
     if (input.winMethod === 'robbing_kong') {
       fans.push({ code: 'robbing_kong', name: 'Robbing the Kong', chinese: '搶槓', fan: 1, description: 'Robbed an Added Kong.' });
     }
-    if (input.isLastTile) {
-      fans.push({ code: 'last_tile', name: 'Last Tile Win', chinese: '海底撈月', fan: 1, description: 'Won on the final tile of the wall.' });
+    if (input.isLastTile && input.winMethod === 'tsumo') {
+      fans.push({ code: 'last_tile', name: 'Last Tile Win', chinese: '海底撈月', fan: 1, description: 'Self-drew the final tile of the wall.' });
     }
   };
 
@@ -1163,13 +1448,23 @@ function evaluateHKNew18(
         description: 'Seven pairs in a concealed hand.',
       },
     ];
-    const { suits, hasHonors } = getSuitStats(concealedKinds);
+    const { suits, hasHonors, hasWinds, hasDragons } = getSuitStats(concealedKinds);
     if (suits.size === 0 && hasHonors) {
       fans.push({ code: 'all_honors', name: 'All Honors', chinese: '字一色', fan: 10, description: 'Only honor tiles.' });
     } else if (suits.size === 1 && !hasHonors) {
       fans.push({ code: 'pure_one_suit', name: 'Pure One Suit', chinese: '清一色', fan: 7, description: 'Single suit, no honors.' });
     } else if (suits.size === 1 && hasHonors) {
       fans.push({ code: 'mixed_one_suit', name: 'Mixed One Suit', chinese: '混一色', fan: 3, description: 'Single suit plus honors.' });
+    }
+    if (concealedKinds.every(isTerminalTile)) {
+      fans.push({ code: 'all_terminals', name: 'All Terminals', chinese: '清么九', fan: 10, description: 'Only 1s and 9s.' });
+    } else if (suits.size > 0 && concealedKinds.every(isTerminalOrHonor)) {
+      fans.push({ code: 'mixed_terminals', name: 'Mixed Terminals', chinese: '混么九', fan: 5, description: 'Only 1s, 9s, and Honors.' });
+    } else if (concealedKinds.every(isSimpleTile)) {
+      fans.push({ code: 'all_simples', name: 'All Simples', chinese: '斷么九', fan: 2, description: 'Only 2–8 tiles.' });
+    }
+    if (suits.size === 3 && hasWinds && hasDragons) {
+      fans.push({ code: 'five_families', name: 'Five Families', chinese: '五門齊', fan: 2, description: 'All 3 suits plus Winds and Dragons.' });
     }
     const hogs = countTileHogs(concealedKinds, []);
     if (hogs > 0) {
@@ -1742,11 +2037,32 @@ function evaluateMCR(
     });
   };
 
+  const addMcrSpecialSituational = (fans: FanItem[]) => {
+    let excludeSelfDrawn = false;
+    if (input.winMethod === 'robbing_kong') {
+      fans.push({ code: 'mcr_robbing_kong', name: 'Robbing the Kong', chinese: '搶槓和', fan: 8, description: 'Won by robbing an Added Kong.' });
+    }
+    if (input.isLastTile) {
+      fans.push({
+        code: 'mcr_last_tile',
+        name: input.winMethod === 'tsumo' ? 'Last Tile Draw' : 'Last Tile Claim',
+        chinese: input.winMethod === 'tsumo' ? '妙手回春' : '海底撈月',
+        fan: 8,
+        description: 'Won on the final tile of the wall.',
+      });
+      if (input.winMethod === 'tsumo') excludeSelfDrawn = true;
+    }
+    if (input.winMethod === 'tsumo' && !excludeSelfDrawn) {
+      fans.push({ code: 'mcr_tsumo', name: 'Self-Drawn', chinese: '自摸', fan: 1, description: 'Self-drawn win.' });
+    }
+  };
+
   // Special A: Thirteen Orphans (88 Fan)
   if (isThirteenOrphansHand(concealedKinds, exposedCount)) {
     const fans: FanItem[] = [
       { code: 'mcr_thirteen_orphans', name: 'Thirteen Orphans', chinese: '十三么', fan: 88, description: 'All 13 terminal & honor tiles + 1 duplicate.' },
     ];
+    addMcrSpecialSituational(fans);
     finalizeMcr([{ type: 'special', kinds: [...concealedKinds], exposed: false }], fans);
   }
 
@@ -1758,37 +2074,52 @@ function evaluateMCR(
         ? { code: 'mcr_greater_knitted', name: 'Greater Honors & Knitted', chinese: '七星不靠', fan: 24, description: 'All 7 honors + 7 knitted suited tiles.' }
         : { code: 'mcr_lesser_knitted', name: 'Lesser Honors & Knitted', chinese: '全不靠', fan: 12, description: '14 distinct knitted suited & honor tiles.' },
     ];
-    if (input.winMethod === 'tsumo') {
-      fans.push({ code: 'mcr_tsumo', name: 'Self-Drawn', chinese: '自摸', fan: 1, description: 'Self-drawn win.' });
-    }
+    addMcrSpecialSituational(fans);
     finalizeMcr([{ type: 'special', kinds: [...concealedKinds], exposed: false }], fans);
   }
 
-  // Special C: Seven Pairs (24 Fan)
+  // Special C: Seven Pairs (24 Fan) / Seven Shifted Pairs (連七對, 88 Fan)
   if (isSevenPairsHand(concealedKinds, exposedCount, false)) {
-    const fans: FanItem[] = [
-      { code: 'mcr_seven_pairs', name: 'Seven Pairs', chinese: '七對', fan: 24, description: 'Seven pairs in a concealed hand.' },
-    ];
     const { suits, hasHonors } = getSuitStats(concealedKinds);
-    if (suits.size === 0 && hasHonors) {
-      fans.push({ code: 'mcr_all_honors', name: 'All Honors', chinese: '字一色', fan: 64, description: 'Only Wind & Dragon tiles.' });
-    } else if (suits.size === 1 && !hasHonors) {
-      fans.push({ code: 'mcr_full_flush', name: 'Full Flush', chinese: '清一色', fan: 24, description: 'Single numbered suit only.' });
-    } else if (suits.size === 1 && hasHonors) {
-      fans.push({ code: 'mcr_half_flush', name: 'Half Flush', chinese: '混一色', fan: 6, description: 'Single suit plus Honors.' });
+    const pairRanks = Array.from(new Set(concealedKinds.map((k) => getTileRank(k) ?? -1))).sort((a, b) => a - b);
+    const isSevenShiftedPairs =
+      suits.size === 1 &&
+      !hasHonors &&
+      pairRanks.length === 7 &&
+      pairRanks[6]! - pairRanks[0]! === 6;
+
+    const fans: FanItem[] = isSevenShiftedPairs
+      ? [
+          {
+            code: 'mcr_seven_shifted_pairs',
+            name: 'Seven Shifted Pairs',
+            chinese: '連七對',
+            fan: 88,
+            description: 'Seven consecutive pairs in a single suit (excludes Seven Pairs & Full Flush).',
+          },
+        ]
+      : [
+          { code: 'mcr_seven_pairs', name: 'Seven Pairs', chinese: '七對', fan: 24, description: 'Seven pairs in a concealed hand.' },
+        ];
+    if (!isSevenShiftedPairs) {
+      if (suits.size === 0 && hasHonors) {
+        fans.push({ code: 'mcr_all_honors', name: 'All Honors', chinese: '字一色', fan: 64, description: 'Only Wind & Dragon tiles.' });
+      } else if (suits.size === 1 && !hasHonors) {
+        fans.push({ code: 'mcr_full_flush', name: 'Full Flush', chinese: '清一色', fan: 24, description: 'Single numbered suit only.' });
+      } else if (suits.size === 1 && hasHonors) {
+        fans.push({ code: 'mcr_half_flush', name: 'Half Flush', chinese: '混一色', fan: 6, description: 'Single suit plus Honors.' });
+      }
+      if (concealedKinds.every(isSimpleTile)) {
+        fans.push({ code: 'mcr_all_simples', name: 'All Simples', chinese: '斷么', fan: 2, description: 'Only 2–8 tiles.' });
+      } else if (!hasHonors && suits.size > 1) {
+        fans.push({ code: 'mcr_no_honors', name: 'No Honors', chinese: '無字', fan: 1, description: 'No Winds or Dragons.' });
+      }
+      const hogs = countTileHogs(concealedKinds, []);
+      if (hogs > 0) {
+        fans.push({ code: 'mcr_tile_hog', name: `Tile Hog ×${hogs}`, chinese: '四歸一', fan: hogs * 2, description: 'Four identical tiles without a Kong.' });
+      }
     }
-    if (concealedKinds.every(isSimpleTile)) {
-      fans.push({ code: 'mcr_all_simples', name: 'All Simples', chinese: '斷么', fan: 2, description: 'Only 2–8 tiles.' });
-    } else if (!hasHonors && suits.size > 1) {
-      fans.push({ code: 'mcr_no_honors', name: 'No Honors', chinese: '無字', fan: 1, description: 'No Winds or Dragons.' });
-    }
-    const hogs = countTileHogs(concealedKinds, []);
-    if (hogs > 0) {
-      fans.push({ code: 'mcr_tile_hog', name: `Tile Hog ×${hogs}`, chinese: '四歸一', fan: hogs * 2, description: 'Four identical tiles without a Kong.' });
-    }
-    if (input.winMethod === 'tsumo') {
-      fans.push({ code: 'mcr_tsumo', name: 'Self-Drawn', chinese: '自摸', fan: 1, description: 'Self-drawn win.' });
-    }
+    addMcrSpecialSituational(fans);
     finalizeMcr(buildSevenPairsGroups(concealedKinds), fans);
   }
 
@@ -1887,6 +2218,19 @@ function evaluateMCR(
       fans.push({ code: 'mcr_full_flush', name: 'Full Flush', chinese: '清一色', fan: 24, description: 'Single numbered suit with no honors.' });
       excludesNoHonors = true;
       excludesVoidedSuit = true;
+    }
+    if (
+      pongs.length === 4 &&
+      !hasHonors &&
+      allKinds.every((k) => {
+        const r = getTileRank(k) ?? 1;
+        return r % 2 === 0;
+      })
+    ) {
+      fans.push({ code: 'mcr_all_even_pungs', name: 'All Even Pungs', chinese: '全雙刻', fan: 24, description: 'All triplets and pair consist exclusively of even numbers (2, 4, 6, 8).' });
+      excludesAllPongs = true;
+      excludesAllSimples = true;
+      excludesNoHonors = true;
     }
     if (maxShiftedPongs === 3) {
       fans.push({ code: 'mcr_pure_shifted_pungs', name: 'Pure Shifted Pungs', chinese: '一色三節高', fan: 24, description: 'Three consecutive triplets in one suit.' });
@@ -2006,10 +2350,38 @@ function evaluateMCR(
     } else if (concealedKongs === 2 && totalKongs === 2) {
       fans.push({ code: 'mcr_two_concealed_kongs', name: 'Two Concealed Kongs', chinese: '雙暗槓', fan: 8, description: 'Two concealed Kongs.' });
     } else if (exposedKongs === 1 && concealedKongs === 1 && totalKongs === 2) {
-      fans.push({ code: 'mcr_mixed_two_kongs', name: 'Two Kongs (1 Melded + 1 Concealed)', chinese: '明暗槓', fan: 6, description: 'One exposed Kong plus one concealed Kong.' });
+      fans.push({ code: 'mcr_mixed_two_kongs', name: 'Two Kongs (1 Melded + 1 Concealed)', chinese: '明暗槓', fan: 5, description: 'One exposed Kong plus one concealed Kong (2014 MCR 5 Fan).' });
     }
 
     // 2-Fan Patterns
+    if (!hasTriplePong(pongs)) {
+      const rankSuitCount = new Map<number, Set<Suit>>();
+      for (const p of pongs) {
+        const r = getTileRank(p.kind);
+        const s = getTileSuit(p.kind);
+        if (r !== null && s !== null) {
+          let set = rankSuitCount.get(r);
+          if (!set) {
+            set = new Set();
+            rankSuitCount.set(r, set);
+          }
+          set.add(s);
+        }
+      }
+      let doublePungs = 0;
+      for (const set of rankSuitCount.values()) {
+        if (set.size === 2) doublePungs += 1;
+      }
+      if (doublePungs > 0) {
+        fans.push({
+          code: 'mcr_double_pung',
+          name: doublePungs > 1 ? `Double Pung ×${doublePungs}` : 'Double Pung',
+          chinese: '雙同刻',
+          fan: doublePungs * 2,
+          description: 'Two triplets of the same number in different suits.',
+        });
+      }
+    }
     if (dragonPongs.length === 1 && !fans.some((f) => f.code === 'mcr_big_three_dragons' || f.code === 'mcr_little_three_dragons')) {
       fans.push({ code: 'mcr_dragon_pung', name: 'Dragon Pung', chinese: '箭刻', fan: 2, description: 'Triplet of a Dragon tile.' });
     }
@@ -2124,7 +2496,7 @@ function evaluateMCR(
 }
 
 // ============================================================================
-// 5. Indonesia ORAMA 108 / Orama 18 (orama-18 · 5 Pt Min · Non-Negative ×8 / ×6)
+// 5. Indonesia PB ORAMA 108 (Versi Kejuaraan 2026 - Final · All 35 Patterns)
 // ============================================================================
 
 function evaluateOrama(
@@ -2134,29 +2506,179 @@ function evaluateOrama(
   const candidates: WinEvaluation[] = [];
   const exposedCount = input.melds.length;
   const isClosed = !input.melds.some((m) => m.type !== 'kong_concealed');
+  const jokerKind = input.jokerTileKind ?? null;
+  const nonJokerConcealed = jokerKind
+    ? concealedKinds.filter((k) => k !== jokerKind)
+    : [...concealedKinds];
+  const jokerCount = concealedKinds.length - nonJokerConcealed.length;
+  const hasJoker = jokerCount > 0;
+  const flowers = input.flowers ?? [];
+  const minPointsRequired = input.oramaLevel === 'pemula' ? 0 : 5;
+  const seatNumber: 1 | 2 | 3 | 4 =
+    input.seatWind === 'E' ? 1 : input.seatWind === 'S' ? 2 : input.seatWind === 'W' ? 3 : 4;
 
-  const finalizeOrama = (groups: WinningMeldGroup[], fans: FanItem[]) => {
-    if (input.winMethod === 'tsumo') {
-      fans.push({ code: 'orama_zimo', name: 'Self-Draw (Zi-Mo)', chinese: '自摸', fan: 1, description: 'Self-drawn win (pays ×8 non-negative).' });
+  const appendOramaFlowers = (
+    fans: FanItem[],
+    allHandKinds: readonly TileKind[],
+    skipInstantEightFlowers: boolean,
+  ) => {
+    const redFlowers = flowers.filter((f) => ORAMA_FLOWER_LABELS[f].color === 'red');
+    const blackFlowers = flowers.filter((f) => ORAMA_FLOWER_LABELS[f].color === 'black');
+
+    if (flowers.length === 8 && !skipInstantEightFlowers) {
+      // No. 34: 8 Bunga Lengkap (+10, does NOT stack with 30, 31, 32, 33)
+      fans.push({
+        code: 'orama_8_flowers',
+        name: 'All 8 Flowers (8 Bunga Lengkap)',
+        chinese: '八花齊全',
+        fan: 10,
+        description: 'Collected all 8 Red & Black flowers (+10 pts, replaces individual flower bonuses).',
+      });
+    } else if (flowers.length > 0) {
+      const hasAll4Red = redFlowers.length === 4;
+      const hasAll4Black = blackFlowers.length === 4;
+
+      if (hasAll4Red) {
+        // No. 33: 4 Bunga Merah (+7, excludes No. 30 and red No. 31)
+        fans.push({
+          code: 'orama_4_red_flowers',
+          name: '4 Red Flowers (4 Bunga Merah)',
+          chinese: '四紅花',
+          fan: 7,
+          description: 'All 4 Red flowers (excludes individual red & red seat flower bonuses).',
+        });
+      } else if (redFlowers.length > 0) {
+        // No. 30: Setiap Bunga Merah (+1 each)
+        fans.push({
+          code: 'orama_red_flowers',
+          name: redFlowers.length > 1 ? `Red Flowers ×${redFlowers.length} (Bunga Merah)` : 'Red Flower (Bunga Merah)',
+          chinese: '紅花',
+          fan: redFlowers.length,
+          description: '+1 pt for each Red flower tile.',
+        });
+        // No. 31 (Red): Bunga Nomor Sesuai Tempat Duduk (+1, stacks with No. 30)
+        if (redFlowers.some((f) => ORAMA_FLOWER_LABELS[f].num === seatNumber)) {
+          fans.push({
+            code: 'orama_seat_flower_red',
+            name: `Seat Red Flower #${seatNumber} (Bunga Duduk)`,
+            chinese: '本位紅花',
+            fan: 1,
+            description: 'Red flower matching your seat wind number (+1 pt, stacks with Red Flower).',
+          });
+        }
+      }
+
+      if (hasAll4Black) {
+        // No. 32: 4 Bunga Hitam (+3, excludes black No. 31)
+        fans.push({
+          code: 'orama_4_black_flowers',
+          name: '4 Black Flowers (4 Bunga Hitam)',
+          chinese: '四黑花',
+          fan: 3,
+          description: 'All 4 Black flowers (excludes black seat flower bonus).',
+        });
+      } else if (blackFlowers.some((f) => ORAMA_FLOWER_LABELS[f].num === seatNumber)) {
+        // No. 31 (Black): Bunga Nomor Sesuai Tempat Duduk (+1)
+        fans.push({
+          code: 'orama_seat_flower_black',
+          name: `Seat Black Flower #${seatNumber} (Bunga Duduk)`,
+          chinese: '本位黑花',
+          fan: 1,
+          description: 'Black flower matching your seat wind number (+1 pt).',
+        });
+      }
     }
-    if (input.winMethod === 'tsumo' && input.isReplacementDraw) {
-      fans.push({ code: 'orama_kong_bloom', name: 'Kong Replacement Win', chinese: '槓上開花', fan: 2, description: 'Won on replacement draw.' });
+
+    // No. 35: Tanpa Bunga, Tanpa Surat, Tanpa Angin (+2)
+    if (flowers.length === 0 && !allHandKinds.some(isHonorTile)) {
+      fans.push({
+        code: 'orama_no_flower_honor',
+        name: 'No Flowers, Winds or Dragons (Tanpa Bunga/Surat/Angin)',
+        chinese: '無花無字',
+        fan: 2,
+        description: 'No flower tiles collected and no Wind or Dragon tiles in winning hand.',
+      });
     }
-    if (input.winMethod === 'robbing_kong') {
-      fans.push({ code: 'orama_rob_kong', name: 'Robbing the Kong', chinese: '搶槓', fan: 2, description: 'Won by robbing an Added Kong.' });
+  };
+
+  const finalizeOrama = (
+    groups: WinningMeldGroup[],
+    fans: FanItem[],
+    allHandKinds: readonly TileKind[],
+    opts: {
+      isInstantSpecial?: boolean;
+      skipNoJokerBonus?: boolean;
+      skipEachJokerBonus?: boolean;
+      skipWinMethod?: boolean;
+      skipFlowers?: boolean;
+    } = {},
+  ) => {
+    // BAB V: No. 17 Zi-Mo (+1), No. 18 Closed Hand (+1), No. 19 Pure Win from Wall (+3, excludes 17 & 18)
+    if (!opts.skipWinMethod) {
+      if (isClosed && input.winMethod === 'tsumo') {
+        fans.push({
+          code: 'orama_pure_wall',
+          name: 'Pure Win from Wall (Menang dari Dinding Seluruhnya)',
+          chinese: '門清自摸',
+          fan: 3,
+          description: 'Closed hand + Self-Draw (+3 pts, replaces Zi-Mo & Closed Hand).',
+        });
+      } else {
+        if (input.winMethod === 'tsumo') {
+          fans.push({
+            code: 'orama_zimo',
+            name: 'Self-Drawn / Zi-Mo (Menang Sendiri)',
+            chinese: '自摸',
+            fan: 1,
+            description: 'Won by drawing your own tile (+1 pt, pays ×8 non-negative).',
+          });
+        }
+        if (isClosed) {
+          fans.push({
+            code: 'orama_closed',
+            name: 'Closed Hand (Tangan Tertutup)',
+            chinese: '門前清',
+            fan: 1,
+            description: 'No exposed calls before winning (+1 pt).',
+          });
+        }
+      }
     }
-    if (input.isLastTile) {
-      fans.push({ code: 'orama_last_tile', name: 'Last Tile Win', chinese: '海底撈月', fan: 2, description: 'Won on the final tile of the wall.' });
+
+    // BAB VII: No. 25 Each Joker (+1) / No. 26 No Joker (+2)
+    if (!hasJoker && !opts.skipNoJokerBonus) {
+      fans.push({
+        code: 'orama_no_joker',
+        name: 'No Joker (Tanpa Joker)',
+        chinese: '無百搭',
+        fan: 2,
+        description: 'Winning hand contains zero Joker tiles (+2 pts).',
+      });
+    } else if (hasJoker && !opts.skipEachJokerBonus) {
+      fans.push({
+        code: 'orama_each_joker',
+        name: jokerCount > 1 ? `Jokers ×${jokerCount} (Setiap Joker)` : 'Joker (Setiap Joker)',
+        chinese: '百搭',
+        fan: jokerCount,
+        description: '+1 pt for each Joker tile held in the winning hand.',
+      });
+    }
+
+    if (!opts.skipFlowers) {
+      appendOramaFlowers(fans, allHandKinds, Boolean(opts.isInstantSpecial));
     }
 
     const totalPts = fans.reduce((s, f) => s + f.fan, 0);
-    if (totalPts < 5) return; // ORAMA competitive minimum = 5 points!
+    if (totalPts < minPointsRequired) return;
 
     const mult = input.winMethod === 'tsumo' ? 8 : 6;
     candidates.push({
       rulesetId: 'orama-18',
       unitLabel: 'Pts',
-      tierLabel: input.winMethod === 'tsumo' ? `ORAMA ×8 Self-Draw` : `ORAMA ×6 Discard Win`,
+      tierLabel:
+        input.winMethod === 'tsumo'
+          ? 'PB ORAMA 108 · ×8 Zi-Mo'
+          : 'PB ORAMA 108 · ×6 HU',
       melds: groups,
       fans,
       totalFan: totalPts,
@@ -2165,102 +2687,462 @@ function evaluateOrama(
     });
   };
 
-  // Special A: 13 Orphans (+40 Pts without jokers)
-  if (isThirteenOrphansHand(concealedKinds, exposedCount)) {
+  // Special Instant Win A — BAB VII No. 29: 4 Jokers (+10, own turn only, no No. 25)
+  if (input.winMethod === 'tsumo' && jokerCount === 4) {
+    const fans: FanItem[] = [
+      {
+        code: 'orama_4_jokers',
+        name: '4 Jokers Instant Win (4 Joker)',
+        chinese: '四百搭直和',
+        fan: 10,
+        description: 'All 4 Jokers held on your own turn — instant win (+10 pts, excludes No. 25).',
+      },
+    ];
     finalizeOrama(
       [{ type: 'special', kinds: [...concealedKinds], exposed: false }],
-      [{ code: 'orama_13_orphans', name: '13 Orphans', chinese: '十三么', fan: 40, description: 'ORAMA 40-point grand hand.' }],
+      fans,
+      concealedKinds,
+      { isInstantSpecial: true, skipEachJokerBonus: true },
     );
   }
 
-  // Special B: Seven Pairs (+20 Pts without jokers)
-  if (isSevenPairsHand(concealedKinds, exposedCount, false)) {
+  // Special Instant Win B — BAB VIII No. 34: 8 Flowers Instant Win (+10, own turn only, no 30-33)
+  if (input.winMethod === 'tsumo' && flowers.length === 8) {
     const fans: FanItem[] = [
-      { code: 'orama_seven_pairs', name: 'Seven Pairs', chinese: '七對子', fan: 20, description: 'ORAMA 20-point Seven Pairs (no jokers).' },
+      {
+        code: 'orama_8_flowers_instant',
+        name: 'All 8 Flowers Instant Win (8 Bunga Lengkap)',
+        chinese: '八花直和',
+        fan: 10,
+        description: 'All 8 Red & Black flowers collected — instant win on own turn (+10 pts).',
+      },
     ];
-    const { suits, hasHonors } = getSuitStats(concealedKinds);
-    if (suits.size === 1 && !hasHonors) {
-      fans.push({ code: 'orama_all_flush', name: 'All Flush', chinese: '清一色', fan: 25, description: 'Single suit, no honors.' });
-    } else if (suits.size === 1 && hasHonors) {
-      fans.push({ code: 'orama_mixed_flush', name: 'Mixed Flush', chinese: '混一色', fan: 3, description: 'Single suit plus Honors.' });
-    }
-    finalizeOrama(buildSevenPairsGroups(concealedKinds), fans);
+    finalizeOrama(
+      [{ type: 'special', kinds: [...concealedKinds], exposed: false }],
+      fans,
+      concealedKinds,
+      { isInstantSpecial: true, skipFlowers: true },
+    );
   }
 
-  // Standard 4 Melds + 1 Pair
-  const decomps = findStandardDecompositions(concealedKinds, exposedCount);
+  // Special C — BAB IV No. 14: 13 Pusaka / 13 Orphans (+30 with joker / +40 without joker)
+  const is13Orphans =
+    jokerCount > 0
+      ? isOramaWildcardThirteenOrphans(nonJokerConcealed, jokerCount, exposedCount)
+      : isThirteenOrphansHand(concealedKinds, exposedCount);
+  if (is13Orphans) {
+    const fans: FanItem[] = [
+      {
+        code: 'orama_13_orphans',
+        name: '13 Orphans (13 Pusaka)',
+        chinese: '十三么',
+        fan: hasJoker ? 30 : 40,
+        description: hasJoker ? 'PB ORAMA 13 Orphans with Joker (+30 pts).' : 'PB ORAMA pure 13 Orphans (+40 pts).',
+      },
+    ];
+    finalizeOrama(
+      [{ type: 'special', kinds: [...concealedKinds], exposed: false }],
+      fans,
+      concealedKinds,
+    );
+  }
+
+  // Special D — BAB IV No. 7: Tujuh Pasangan / Seven Pairs (+10 with joker / +20 without joker)
+  // Restriction: No-joker +20 does NOT stack with No. 26 (No Joker +2) or No. 24 (Pair 2/8 +1).
+  const is7Pairs =
+    jokerCount > 0
+      ? isOramaWildcardSevenPairs(nonJokerConcealed, jokerCount, exposedCount)
+      : isSevenPairsHand(concealedKinds, exposedCount, false);
+  if (is7Pairs) {
+    const countsNonJ = buildCounts(nonJokerConcealed);
+    let oddCount = 0;
+    for (let i = 0; i < countsNonJ.length; i += 1) {
+      if (countsNonJ[i]! % 2 === 1) oddCount += 1;
+    }
+    const canPureJokerPair = jokerCount >= 2 && jokerCount - oddCount >= 2;
+    const fans: FanItem[] = [
+      {
+        code: 'orama_seven_pairs',
+        name: 'Seven Pairs (Tujuh Pasangan)',
+        chinese: '七對子',
+        fan: hasJoker ? 10 : 20,
+        description: hasJoker
+          ? 'Seven pairs using Joker(s) (+10 pts).'
+          : 'Pure Seven Pairs without Joker (+20 pts, excludes No Joker +2 & Pair 2/8).',
+      },
+    ];
+    const { suits, hasHonors } = getSuitStats(nonJokerConcealed);
+    if (suits.size === 0 && hasHonors) {
+      fans.push({
+        code: 'orama_all_honors',
+        name: 'All Honors (Semua Angin/Surat)',
+        chinese: '字一色',
+        fan: hasJoker ? 20 : 30,
+        description: 'Only Wind & Dragon tiles (+20/+30 pts).',
+      });
+    } else if (suits.size === 1 && !hasHonors) {
+      fans.push({
+        code: 'orama_all_flush',
+        name: 'All Flush (Seragam Lengkap)',
+        chinese: '清一色',
+        fan: hasJoker ? 15 : 25,
+        description: 'Single suit only (+15/+25 pts).',
+      });
+    } else if (suits.size === 1 && hasHonors) {
+      fans.push({
+        code: 'orama_mixed_flush',
+        name: 'Mixed Flush (Setengah Seragam)',
+        chinese: '混一色',
+        fan: 3,
+        description: 'Single suit plus Winds/Dragons (+3 pts).',
+      });
+    }
+    if (nonJokerConcealed.every(isTerminalTile) && nonJokerConcealed.length > 0) {
+      fans.push({
+        code: 'orama_all_terminals',
+        name: 'All Terminals (Semua Terminal)',
+        chinese: '清么九',
+        fan: hasJoker ? 20 : 30,
+        description: 'Only 1 and 9 tiles (+20/+30 pts).',
+      });
+    } else if (suits.size > 0 && hasHonors && nonJokerConcealed.every(isTerminalOrHonor)) {
+      fans.push({
+        code: 'orama_mixed_terminals',
+        name: 'Mixed Terminals (Campuran Terminal)',
+        chinese: '混么九',
+        fan: 3,
+        description: 'Only 1s, 9s, Winds, and Dragons (+3 pts).',
+      });
+    }
+    if (canPureJokerPair) {
+      fans.push({
+        code: 'orama_joker_pair',
+        name: '2 Jokers as Pair (Pasangan Joker)',
+        chinese: '雙百搭眼',
+        fan: 10,
+        description: '2 Jokers used as a pair (+10 pts, excludes No. 24 & No. 25).',
+      });
+    }
+    finalizeOrama(
+      hasJoker
+        ? [{ type: 'special', kinds: [...concealedKinds], exposed: false }]
+        : buildSevenPairsGroups(concealedKinds),
+      fans,
+      nonJokerConcealed,
+      {
+        skipNoJokerBonus: !hasJoker,
+        skipEachJokerBonus: canPureJokerPair,
+      },
+    );
+  }
+
+  // Standard 4 Melds + 1 Pair (exact 0-joker OR wildcard 1..4-joker decompositions)
+  const decomps: OramaWildcardDecomp[] =
+    jokerCount > 0 && jokerKind
+      ? findOramaWildcardDecomps(nonJokerConcealed, jokerCount, exposedCount, jokerKind)
+      : findStandardDecompositions(concealedKinds, exposedCount, 4).map((d) => ({
+          melds: d.melds,
+          pair: d.pair,
+          isPureJokerPair: false,
+          hasPureJokerTrio: false,
+        }));
+
   for (const decomp of decomps) {
-    const allGroups = getAllGroups(decomp, input.melds);
+    const allGroups: WinningMeldGroup[] = [
+      ...input.melds.map<WinningMeldGroup>((m) => ({
+        type: m.type === 'chow' ? 'chow' : m.type === 'pong' ? 'pong' : 'kong',
+        kinds: m.tiles.map((t) => t.kind),
+        exposed: m.type !== 'kong_concealed',
+      })),
+      ...decomp.melds.map<WinningMeldGroup>((m) => ({
+        type: m.type,
+        kinds: m.kinds,
+        exposed: false,
+      })),
+      {
+        type: 'pair',
+        kinds: [decomp.pair, decomp.pair],
+        exposed: false,
+      },
+    ];
     const fourMelds = allGroups.filter((g) => g.type !== 'pair');
-    const allKinds = allGroups.flatMap((g) => g.kinds);
+    const nonPureJokerMelds = [
+      ...input.melds.map<WinningMeldGroup>((m) => ({
+        type: m.type === 'chow' ? 'chow' : m.type === 'pong' ? 'pong' : 'kong',
+        kinds: m.tiles.map((t) => t.kind),
+        exposed: m.type !== 'kong_concealed',
+      })),
+      ...decomp.melds
+        .filter((m) => !m.isPureJokerTrio)
+        .map<WinningMeldGroup>((m) => ({ type: m.type, kinds: m.kinds, exposed: false })),
+    ];
+    const naturalKinds = [
+      ...nonPureJokerMelds.flatMap((g) => g.kinds),
+      ...(decomp.isPureJokerPair ? [] : [decomp.pair, decomp.pair]),
+    ];
+
     const { chows, pongs } = analyzeFourMelds(fourMelds);
-    const { suits, hasHonors } = getSuitStats(allKinds);
+    const { pongs: nonJokerTrioPongs } = analyzeFourMelds(nonPureJokerMelds);
+    const { suits, hasHonors } = getSuitStats(naturalKinds);
     const fans: FanItem[] = [];
 
-    const dragonPongs = pongs.filter((p) => isDragonTile(p.kind));
-    const windPongs = pongs.filter((p) => isWindTile(p.kind));
+    const dragonPongs = nonJokerTrioPongs.filter((p) => isDragonTile(p.kind));
+    const windPongs = nonJokerTrioPongs.filter((p) => isWindTile(p.kind));
+    const quadCount = input.melds.filter(
+      (m) => m.type === 'kong_exposed' || m.type === 'kong_concealed' || m.type === 'kong_added',
+    ).length;
 
-    if (isNineGatesHand(concealedKinds, exposedCount)) {
-      fans.push({ code: 'orama_nine_gates', name: '9 Gates', chinese: '九蓮寶燈', fan: 40, description: 'ORAMA 40-point Nine Gates.' });
+    let excludeAllTriplets = false;
+    let excludeDragons = false;
+    let excludeWinds = false;
+    let excludeAllFlush = false;
+    let excludePair28 = false;
+    let excludeEachJoker = false;
+
+    // No. 16: Semua Kuartet / All Quads (+40 / +50, excludes No. 2)
+    if (quadCount === 4) {
+      fans.push({
+        code: 'orama_all_quads',
+        name: 'All Quads (Semua Kuartet)',
+        chinese: '四槓子',
+        fan: hasJoker ? 40 : 50,
+        description: 'Four Quads in one hand (+40/+50 pts, excludes All Triplets).',
+      });
+      excludeAllTriplets = true;
     }
+
+    // No. 15: 9 Pintu / 9 Gates (+30 / +40, excludes No. 8 All Flush)
+    if (!hasJoker && isNineGatesHand(concealedKinds, exposedCount)) {
+      fans.push({
+        code: 'orama_nine_gates',
+        name: '9 Gates (9 Pintu)',
+        chinese: '九蓮寶燈',
+        fan: 40,
+        description: 'Pure 1112345678999 + 1 in one suit (+40 pts, excludes All Flush).',
+      });
+      excludeAllFlush = true;
+    }
+
+    // No. 13: Empat Angin Besar (+30 / +40) & No. 12: Empat Angin Kecil (+25 / +35)
     if (windPongs.length === 4) {
-      fans.push({ code: 'orama_big_four_winds', name: 'Big 4 Winds', chinese: '大四喜', fan: 40, description: 'All four Wind triplets.' });
-    } else if (windPongs.length === 3 && isWindTile(decomp.pair)) {
-      fans.push({ code: 'orama_little_four_winds', name: 'Small 4 Winds', chinese: '小四喜', fan: 15, description: 'Three Wind triplets + Wind pair.' });
-    } else {
-      for (const wp of windPongs) {
-        if (wp.kind === input.seatWind) {
-          fans.push({ code: 'orama_seat_wind', name: `Seat Wind (${WIND_LABELS[input.seatWind].en})`, chinese: '門風', fan: 1, description: 'Seat wind triplet.' });
-        }
-        if (wp.kind === input.prevalentWind) {
-          fans.push({ code: 'orama_round_wind', name: `Round Wind (${WIND_LABELS[input.prevalentWind].en})`, chinese: '圈風', fan: 1, description: 'Round wind triplet.' });
-        }
-      }
+      fans.push({
+        code: 'orama_big_four_winds',
+        name: 'Big 4 Winds (Empat Angin Besar)',
+        chinese: '大四喜',
+        fan: hasJoker ? 30 : 40,
+        description: 'All four Wind triplets/quads (+30/+40 pts, excludes All Triplets & Winds).',
+      });
+      excludeAllTriplets = true;
+      excludeWinds = true;
+    } else if (windPongs.length === 3 && !decomp.isPureJokerPair && isWindTile(decomp.pair)) {
+      fans.push({
+        code: 'orama_small_four_winds',
+        name: 'Small 4 Winds (Empat Angin Kecil)',
+        chinese: '小四喜',
+        fan: hasJoker ? 25 : 35,
+        description: 'Three Wind triplets/quads + Wind pair (+25/+35 pts, excludes Winds).',
+      });
+      excludeWinds = true;
     }
 
+    // No. 9: Tiga Surat Besar (+20 / +30) & No. 6: Tiga Surat Kecil (+3)
     if (dragonPongs.length === 3) {
-      fans.push({ code: 'orama_big_three_dragons', name: 'Big 3 Dragons', chinese: '大三元', fan: 30, description: 'All three Dragon triplets.' });
-    } else if (dragonPongs.length === 2 && isDragonTile(decomp.pair)) {
-      fans.push({ code: 'orama_small_three_dragons', name: 'Small 3 Dragons', chinese: '小三元', fan: 12, description: 'Two Dragon triplets + Dragon pair.' });
+      fans.push({
+        code: 'orama_big_three_dragons',
+        name: 'Big 3 Dragons (Tiga Surat Besar)',
+        chinese: '大三元',
+        fan: hasJoker ? 20 : 30,
+        description: 'All three Dragon triplets/quads (+20/+30 pts, excludes Dragon triplets).',
+      });
+      excludeDragons = true;
+    } else if (dragonPongs.length === 2 && !decomp.isPureJokerPair && isDragonTile(decomp.pair)) {
+      fans.push({
+        code: 'orama_small_three_dragons',
+        name: 'Small 3 Dragons (Tiga Surat Kecil)',
+        chinese: '小三元',
+        fan: 3,
+        description: 'Two Dragon triplets/quads + third Dragon pair (+3 pts).',
+      });
+    }
+
+    // No. 10: Semua Angin/Surat (+20 / +30, excludes No. 2, 20/21, 22/23)
+    // No. 11: Semua Terminal (+20 / +30)
+    // No. 8: Seragam Lengkap (+15 / +25)
+    // No. 3: Setengah Seragam (+3)
+    // No. 5: Campuran Terminal (+3)
+    if (suits.size === 0 && hasHonors && naturalKinds.length > 0) {
+      fans.push({
+        code: 'orama_all_honors',
+        name: 'All Honors (Semua Angin/Surat)',
+        chinese: '字一色',
+        fan: hasJoker ? 20 : 30,
+        description: 'Exclusively Wind & Dragon tiles (+20/+30 pts, excludes All Triplets & Honor sets).',
+      });
+      excludeAllTriplets = true;
+      excludeDragons = true;
+      excludeWinds = true;
+    } else if (naturalKinds.length > 0 && naturalKinds.every(isTerminalTile)) {
+      fans.push({
+        code: 'orama_all_terminals',
+        name: 'All Terminals (Semua Terminal)',
+        chinese: '清么九',
+        fan: hasJoker ? 20 : 30,
+        description: 'Exclusively 1 and 9 tiles (+20/+30 pts).',
+      });
     } else {
-      for (const dp of dragonPongs) {
-        const label = dp.kind === 'C' ? 'Red Dragon' : dp.kind === 'F' ? 'Green Dragon' : 'White Dragon';
-        fans.push({ code: `orama_dragon_${dp.kind}`, name: `${label} Triplet`, chinese: '箭刻', fan: 1, description: `${label} triplet.` });
+      if (suits.size === 1 && !hasHonors && !excludeAllFlush) {
+        fans.push({
+          code: 'orama_all_flush',
+          name: 'All Flush (Seragam Lengkap)',
+          chinese: '清一色',
+          fan: hasJoker ? 15 : 25,
+          description: 'Single suit only (+15/+25 pts).',
+        });
+      } else if (suits.size === 1 && hasHonors) {
+        fans.push({
+          code: 'orama_mixed_flush',
+          name: 'Mixed Flush (Setengah Seragam)',
+          chinese: '混一色',
+          fan: 3,
+          description: 'Single suit plus Winds/Dragons (+3 pts).',
+        });
+      }
+      if (suits.size > 0 && hasHonors && naturalKinds.every(isTerminalOrHonor)) {
+        fans.push({
+          code: 'orama_mixed_terminals',
+          name: 'Mixed Terminals (Campuran Terminal)',
+          chinese: '混么九',
+          fan: 3,
+          description: 'Only 1s, 9s, Winds, and Dragons (+3 pts).',
+        });
       }
     }
 
-    if (suits.size === 0 && hasHonors) {
-      fans.push({ code: 'orama_all_honors', name: 'All Honors', chinese: '字一色', fan: 25, description: 'Exclusively Wind & Dragon tiles.' });
-    } else if (suits.size === 1 && !hasHonors && !fans.some((f) => f.code === 'orama_nine_gates')) {
-      fans.push({ code: 'orama_all_flush', name: 'All Flush', chinese: '清一色', fan: 25, description: 'Single suit, no honors (no jokers).' });
-    } else if (suits.size === 1 && hasHonors) {
-      fans.push({ code: 'orama_mixed_flush', name: 'Mixed Flush', chinese: '混一色', fan: 3, description: 'Single suit plus Honors.' });
+    // No. 1: 4 Deret Urut (+2) — PDF note: NO seat/round wind and NO dragons!
+    const pairIsForbiddenForAllSeq =
+      !decomp.isPureJokerPair &&
+      (isDragonTile(decomp.pair) ||
+        decomp.pair === input.seatWind ||
+        decomp.pair === input.prevalentWind);
+    if (chows.length === 4 && !pairIsForbiddenForAllSeq && !naturalKinds.some(isDragonTile)) {
+      fans.push({
+        code: 'orama_all_seq',
+        name: 'All Sequences (4 Deret Urut)',
+        chinese: '平胡',
+        fan: 2,
+        description: '4 sequences with no seat/round wind and no dragons (+2 pts).',
+      });
+    } else if (pongs.length === 4 && !excludeAllTriplets) {
+      // No. 2: 4 Trio (+3)
+      fans.push({
+        code: 'orama_all_triplets',
+        name: 'All Triplets (4 Trio)',
+        chinese: '對對糊',
+        fan: 3,
+        description: 'Four triplets or quads (+3 pts).',
+      });
     }
 
-    if (chows.length === 4) {
-      fans.push({ code: 'orama_all_seq', name: 'All Sequences', chinese: '平胡', fan: 2, description: 'All four melds are sequences.' });
-    } else if (pongs.length === 4) {
-      fans.push({ code: 'orama_all_triplets', name: 'All Triplets', chinese: '對對糊', fan: 3, description: 'All four melds are triplets or Kongs.' });
-    }
-
+    // No. 4: Urutan Lengkap / Pure Sequence 1-9 (+3)
     if (hasPureStraight(chows)) {
-      fans.push({ code: 'orama_pure_seq', name: 'Pure Sequence (1–9)', chinese: '一條龍', fan: 3, description: '1-2-3, 4-5-6, 7-8-9 in one suit.' });
+      fans.push({
+        code: 'orama_pure_seq',
+        name: 'Pure Sequence 1–9 (Urutan Lengkap)',
+        chinese: '一條龍',
+        fan: 3,
+        description: '1-2-3, 4-5-6, 7-8-9 in one suit (+3 pts).',
+      });
     }
 
-    if (isClosed) {
-      fans.push({ code: 'orama_concealed', name: 'Concealed Hand', chinese: '門前清', fan: 2, description: 'Completed without exposed calls.' });
+    // BAB VI: No. 20 Red Dragon (+2), No. 21 White/Green Dragon (+1)
+    if (!excludeDragons) {
+      for (const dp of dragonPongs) {
+        if (dp.kind === 'C') {
+          fans.push({
+            code: 'orama_red_dragon',
+            name: 'Red Dragon Triplet/Quad (Surat Merah)',
+            chinese: '紅中',
+            fan: 2,
+            description: 'Red Dragon triplet or quad (+2 pts).',
+          });
+        } else {
+          const label = dp.kind === 'F' ? 'Green Dragon (Surat Hijau)' : 'White Dragon (Surat Putih)';
+          fans.push({
+            code: `orama_dragon_${dp.kind}`,
+            name: label,
+            chinese: dp.kind === 'F' ? '發財' : '白板',
+            fan: 1,
+            description: `${label} triplet or quad (+1 pt).`,
+          });
+        }
+      }
     }
 
-    const openKongs = input.melds.filter((m) => m.type === 'kong_exposed' || m.type === 'kong_added').length;
-    const closedKongs = input.melds.filter((m) => m.type === 'kong_concealed').length;
-    if (openKongs > 0) {
-      fans.push({ code: 'orama_open_kong', name: `Exposed Kong ×${openKongs}`, chinese: '明槓', fan: openKongs, description: 'ORAMA quad bonus (+1 each).' });
-    }
-    if (closedKongs > 0) {
-      fans.push({ code: 'orama_closed_kong', name: `Concealed Kong ×${closedKongs}`, chinese: '暗槓', fan: closedKongs * 2, description: 'ORAMA concealed quad bonus (+2 each).' });
+    // BAB VI: No. 22 Round Wind (+1) & No. 23 Seat Wind (+1, stacks with No. 22!)
+    if (!excludeWinds) {
+      for (const wp of windPongs) {
+        if (wp.kind === input.prevalentWind) {
+          fans.push({
+            code: 'orama_round_wind',
+            name: `Round Wind ${WIND_LABELS[input.prevalentWind].en} (Angin Meja)`,
+            chinese: '圈風',
+            fan: 1,
+            description: 'Prevalent round wind triplet/quad (+1 pt).',
+          });
+        }
+        if (wp.kind === input.seatWind) {
+          fans.push({
+            code: 'orama_seat_wind',
+            name: `Seat Wind ${WIND_LABELS[input.seatWind].en} (Angin Duduk)`,
+            chinese: '門風',
+            fan: 1,
+            description: 'Seat wind triplet/quad (+1 pt, stacks with Round Wind).',
+          });
+        }
+      }
     }
 
-    finalizeOrama(allGroups, fans);
+    // BAB VII: No. 27 Pasangan Joker (+10, excludes No. 24 & No. 25)
+    // BAB VII: No. 28 Trio Joker (+20, excludes No. 25)
+    if (decomp.isPureJokerPair) {
+      fans.push({
+        code: 'orama_joker_pair',
+        name: '2 Jokers as Pair (Pasangan Joker)',
+        chinese: '雙百搭眼',
+        fan: 10,
+        description: '2 Jokers form the pair (+10 pts, excludes No. 24 & No. 25).',
+      });
+      excludePair28 = true;
+      excludeEachJoker = true;
+    }
+    if (decomp.hasPureJokerTrio) {
+      fans.push({
+        code: 'orama_joker_trio',
+        name: '3 Jokers as Triplet (Trio Joker)',
+        chinese: '三百搭刻',
+        fan: 20,
+        description: '3 Jokers form a triplet (+20 pts, excludes No. 25).',
+      });
+      excludeEachJoker = true;
+    }
+
+    // BAB VI: No. 24 Pasangan Angka 2 atau 8 (+1)
+    if (!excludePair28 && !decomp.isPureJokerPair) {
+      const pairRank = getTileRank(decomp.pair);
+      if (pairRank === 2 || pairRank === 8) {
+        fans.push({
+          code: 'orama_pair_2_or_8',
+          name: `Pair of ${pairRank}s (Pasangan Angka 2/8)`,
+          chinese: pairRank === 2 ? '二眼' : '八眼',
+          fan: 1,
+          description: 'Pair of 2s or 8s in any suit (+1 pt).',
+        });
+      }
+    }
+
+    finalizeOrama(allGroups, fans, naturalKinds, {
+      skipEachJokerBonus: excludeEachJoker,
+    });
   }
 
   return candidates.sort((a, b) => b.totalFan - a.totalFan)[0] ?? null;
@@ -2302,28 +3184,8 @@ function evaluateSGMY(
         name: `Animal Bonus ×${animals.length}`,
         chinese: '動物台',
         fan: animals.length,
-        description: 'Each SG/MY Animal tile (Cat, Mouse, Rooster, Centipede) awards +1 Tai.',
+        description: 'Each SG/MY Animal tile awards +1 Tai (predator pairs also trigger Instant Bite cash!).',
       });
-      const hasCatMouse = animals.includes('cat') && animals.includes('mouse');
-      const hasRoosterCenti = animals.includes('rooster') && animals.includes('centipede');
-      if (hasCatMouse) {
-        fans.push({
-          code: 'sg_cat_mouse',
-          name: 'Cat Eats Mouse Bite',
-          chinese: '貓咬鼠',
-          fan: 1,
-          description: 'Matched Cat + Mouse animal pair (+1 extra Tai).',
-        });
-      }
-      if (hasRoosterCenti) {
-        fans.push({
-          code: 'sg_rooster_centipede',
-          name: 'Rooster Eats Centipede Bite',
-          chinese: '雞咬蜈蚣',
-          fan: 1,
-          description: 'Matched Rooster + Centipede animal pair (+1 extra Tai).',
-        });
-      }
     }
 
     if (isClosed && input.winMethod === 'tsumo') {
@@ -2441,8 +3303,9 @@ function evaluateSGMY(
     }
 
     if (chows.length === 4 && !hasHonors) {
-      if (animals.length === 0) {
-        fans.push({ code: 'sg_pure_ping_hu', name: 'Pure Ping Hu (No Animals)', chinese: '大平胡', fan: 4, description: 'All sequences, no honors & no animals (4 Tai!).' });
+      const sgWaits = analyzeWaitFlags(decomp, input.winningTile.kind);
+      if (animals.length === 0 && sgWaits.canRyanmen) {
+        fans.push({ code: 'sg_pure_ping_hu', name: 'Pure Ping Hu (No Animals)', chinese: '大平胡', fan: 4, description: 'All sequences, two-sided wait, no honors & no animals (4 Tai!).' });
       } else {
         fans.push({ code: 'sg_ping_hu', name: 'Ping Hu (All Chows)', chinese: '平胡', fan: 1, description: 'All four melds are sequences with no honors.' });
       }
@@ -2479,7 +3342,18 @@ function evaluateTW16(
     const fans: FanItem[] = [];
 
     if (input.seatWind === 'E') {
-      fans.push({ code: 'tw_dealer', name: 'Dealer (Banker)', chinese: '莊家', fan: 1, description: 'East Dealer bonus (+1 Tai).' });
+      const streak = Math.max(0, input.honbaCount ?? 0);
+      if (streak > 0) {
+        fans.push({
+          code: 'tw_dealer_streak',
+          name: `Dealer Streak (連${streak}拉${streak})`,
+          chinese: `莊家連${streak}拉${streak}`,
+          fan: 2 * streak + 1,
+          description: `East Dealer repeat bonus (2×${streak} + 1 = ${2 * streak + 1} Tai).`,
+        });
+      } else {
+        fans.push({ code: 'tw_dealer', name: 'Dealer (Banker)', chinese: '莊家', fan: 1, description: 'East Dealer bonus (+1 Tai).' });
+      }
     }
 
     if (isClosed && input.winMethod === 'tsumo') {
@@ -2531,8 +3405,13 @@ function evaluateTW16(
       fans.push({ code: 'tw_half_flush', name: 'Half Flush', chinese: '湊一色', fan: 4, description: 'Single numbered suit plus Honors.' });
     }
 
-    if (chows.length === 5 && !hasHonors && input.winMethod !== 'tsumo') {
-      fans.push({ code: 'tw_ping_hu', name: 'All Chows (Ping Hu)', chinese: '平胡', fan: 2, description: 'All five melds are sequences with no honors.' });
+    if (
+      chows.length === 5 &&
+      !hasHonors &&
+      input.winMethod !== 'tsumo' &&
+      analyzeWaitFlags(decomp, input.winningTile.kind).canRyanmen
+    ) {
+      fans.push({ code: 'tw_ping_hu', name: 'All Chows (Ping Hu)', chinese: '平胡', fan: 2, description: 'All five melds are sequences, no honors, two-sided wait.' });
     } else if (pongs.length === 5) {
       fans.push({ code: 'tw_all_pongs', name: 'All Triplets', chinese: '碰碰胡', fan: 4, description: 'All five melds are triplets or Kongs.' });
     }
@@ -2555,8 +3434,8 @@ function evaluateTW16(
     if (input.winMethod === 'robbing_kong') {
       fans.push({ code: 'tw_rob_kong', name: 'Robbing the Kong', chinese: '搶槓', fan: 1, description: 'Won by robbing an Added Kong.' });
     }
-    if (input.isLastTile) {
-      fans.push({ code: 'tw_last_tile', name: 'Last Tile Win', chinese: '海底撈月', fan: 1, description: 'Won on the final tile of the wall.' });
+    if (input.isLastTile && input.winMethod === 'tsumo') {
+      fans.push({ code: 'tw_last_tile', name: 'Last Tile Win', chinese: '海底撈月', fan: 1, description: 'Self-drew the final tile of the wall.' });
     }
 
     if (fans.length === 0) {

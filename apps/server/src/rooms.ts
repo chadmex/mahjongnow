@@ -7,17 +7,21 @@ import {
   DEFAULT_BOT_PERSONA_ORDER,
   SEAT_WINDS,
   STARTING_CHIP_BALANCE,
+  TURN_TIMER_PRESETS,
   WINDS,
   applyAction,
   canEnterStakeTier,
   chooseBotAction,
+  computeDiceWallBreakSeat,
   computeHandChipSettlements,
   createInitialHand,
   expirePendingClaim,
   getRulesetMeta,
   getStakeTier,
+  getTimeoutDiscardAction,
   getWaitingTiles,
   isValidStakeTierId,
+  isValidTurnTimerPreset,
   projectClientHandState,
 } from '@mahjongnow/engine';
 import type {
@@ -27,11 +31,15 @@ import type {
   ChaosSeatStats,
   ChatMessage,
   ClientRoomState,
+  DiceMaterialId,
+  DiceRollEvent,
+  DiceThrowStyle,
   HandLedgerEntry,
   HandState,
   LoanSharkOffer,
   MatchIntegrityMode,
   MusicSource,
+  OramaSkillLevel,
   ParlorRaidState,
   ParlorRouletteState,
   PartyModifiers,
@@ -43,6 +51,7 @@ import type {
   RoomWatchState,
   RulesetId,
   SeatActivityKind,
+  TurnTimerPreset,
   SeatIndex,
   SeatParticipant,
   SeatPresence,
@@ -298,9 +307,15 @@ interface RoomRecord {
   sockets: Map<WebSocket, string>;
   /** Guests who have loaded or connected to this room (keeps HTTP chat/react/whiteboard fallback working across brief WS drops) */
   knownSpectators: Set<string>;
-  /** Active timers for bot pacing, claim expiration, and host disconnect grace periods */
+  /** Active timers for bot pacing, claim expiration, turn shot clock, and host disconnect grace periods */
   botTimer: ReturnType<typeof setTimeout> | null;
   claimTimer: ReturnType<typeof setTimeout> | null;
+  turnTimer: ReturnType<typeof setTimeout> | null;
+  turnDeadlineAt: number | null;
+  turnDurationMs: number | null;
+  turnTimerPreset: TurnTimerPreset;
+  oramaLevel: OramaSkillLevel;
+  lastDiceRoll: DiceRollEvent | null;
   raidTimer: ReturnType<typeof setTimeout> | null;
   raidBombBotTimer: ReturnType<typeof setTimeout> | null;
   rouletteTimer: ReturnType<typeof setTimeout> | null;
@@ -337,6 +352,7 @@ export interface RoomActionResult {
 export interface RoomManagerOptions {
   botDelayMs?: number;
   claimTimeoutMs?: number;
+  turnTimeoutMs?: number;
   voiceGraceMs?: number;
   lookupGuestName?: (guestId: string) => string | null;
   lookupPlayerWallet?: (guestId: string) => WalletSummary | null;
@@ -458,6 +474,7 @@ export class RoomManager {
   private readonly rooms = new Map<string, RoomRecord>();
   private readonly botDelayMs: number | undefined;
   private readonly claimTimeoutMs: number | undefined;
+  private readonly turnTimeoutMs: number | undefined;
   private readonly voiceGraceMs: number;
   private readonly lookupGuestName: ((guestId: string) => string | null) | undefined;
   private readonly lookupPlayerWallet: ((guestId: string) => WalletSummary | null) | undefined;
@@ -470,6 +487,7 @@ export class RoomManager {
   constructor(options: RoomManagerOptions = {}) {
     this.botDelayMs = options.botDelayMs;
     this.claimTimeoutMs = options.claimTimeoutMs;
+    this.turnTimeoutMs = options.turnTimeoutMs;
     this.voiceGraceMs = options.voiceGraceMs ?? 5000;
     this.lookupGuestName = options.lookupGuestName;
     this.lookupPlayerWallet = options.lookupPlayerWallet;
@@ -499,6 +517,27 @@ export class RoomManager {
       clearTimeout(room.claimTimer);
       room.claimTimer = null;
     }
+    if (room.turnTimer) {
+      clearTimeout(room.turnTimer);
+      room.turnTimer = null;
+    }
+    room.turnDeadlineAt = null;
+    room.turnDurationMs = null;
+  }
+
+  private getSeatScores(room: RoomRecord): Record<SeatIndex, number> {
+    return {
+      0: room.seats[0].score,
+      1: room.seats[1].score,
+      2: room.seats[2].score,
+      3: room.seats[3].score,
+    };
+  }
+
+  private getEffectiveClaimWindowMs(room: RoomRecord): number {
+    if (this.claimTimeoutMs !== undefined) return this.claimTimeoutMs;
+    const base = TURN_TIMER_PRESETS[room.turnTimerPreset]?.claimMs ?? 12_000;
+    return room.partyModifiers.blitzClock ? Math.min(5500, base) : base;
   }
 
   private clearRaidTimer(room: RoomRecord): void {
@@ -572,6 +611,8 @@ export class RoomManager {
     options?: {
       seed?: string;
       botSpeed?: BotSpeedMode;
+      turnTimerPreset?: TurnTimerPreset;
+      oramaLevel?: OramaSkillLevel;
       partyModifiers?: PartyModifiers;
       stakeTier?: StakeTierId;
       integrityMode?: MatchIntegrityMode;
@@ -650,6 +691,22 @@ export class RoomManager {
           ? 'backroom_chaos'
           : 'parlor_stakes';
 
+    const chosenOramaLevel: OramaSkillLevel =
+      options?.oramaLevel === 'pemula' ? 'pemula' : 'kejuaraan';
+    const defaultTimer: TurnTimerPreset =
+      mode === 'private'
+        ? rulesetId === 'orama-18'
+          ? chosenOramaLevel === 'pemula'
+            ? 'orama_beginner'
+            : 'orama_pro'
+          : 'standard'
+        : 'off';
+    const chosenTurnTimer: TurnTimerPreset = isValidTurnTimerPreset(options?.turnTimerPreset)
+      ? options.turnTimerPreset
+      : options?.partyModifiers?.blitzClock
+        ? 'blitz'
+        : defaultTimer;
+
     const room: RoomRecord = {
       code,
       mode,
@@ -679,6 +736,12 @@ export class RoomManager {
       knownSpectators: new Set<string>([host.guestId]),
       botTimer: null,
       claimTimer: null,
+      turnTimer: null,
+      turnDeadlineAt: null,
+      turnDurationMs: null,
+      turnTimerPreset: chosenTurnTimer,
+      oramaLevel: chosenOramaLevel,
+      lastDiceRoll: null,
       raidTimer: null,
       raidBombBotTimer: null,
       rouletteTimer: null,
@@ -1135,7 +1198,12 @@ export class RoomManager {
   updateRoomSettings(
     code: string,
     requester: GuestSession,
-    input: { botSpeed?: BotSpeedMode; partyModifiers?: PartyModifiers },
+    input: {
+      botSpeed?: BotSpeedMode;
+      turnTimerPreset?: TurnTimerPreset;
+      oramaLevel?: OramaSkillLevel;
+      partyModifiers?: PartyModifiers;
+    },
   ): RoomActionResult {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return { ok: false, error: 'Table not found.' };
@@ -1145,6 +1213,25 @@ export class RoomManager {
     if (input.botSpeed === 'chill' || input.botSpeed === 'snappy' || input.botSpeed === 'turbo') {
       room.botSpeed = input.botSpeed;
     }
+    let timerChanged = false;
+    if (isValidTurnTimerPreset(input.turnTimerPreset)) {
+      if (room.mode === 'private' && room.hostGuestId !== requester.guestId) {
+        return { ok: false, error: 'Only the table host can change the shot clock.' };
+      }
+      if (room.turnTimerPreset !== input.turnTimerPreset) {
+        room.turnTimerPreset = input.turnTimerPreset;
+        timerChanged = true;
+      }
+    }
+    if (input.oramaLevel === 'kejuaraan' || input.oramaLevel === 'pemula') {
+      if (room.mode === 'private' && room.hostGuestId !== requester.guestId) {
+        return { ok: false, error: 'Only the table host can change ORAMA tier.' };
+      }
+      room.oramaLevel = input.oramaLevel;
+      if (room.hand && room.rulesetId === 'orama-18') {
+        room.hand = { ...room.hand, oramaLevel: input.oramaLevel, version: room.hand.version + 1 };
+      }
+    }
     if (input.partyModifiers && typeof input.partyModifiers === 'object') {
       room.partyModifiers = {
         luckyWild: Boolean(input.partyModifiers.luckyWild),
@@ -1152,9 +1239,137 @@ export class RoomManager {
         bankerBomb: Boolean(input.partyModifiers.bankerBomb),
       };
     }
+    if (timerChanged && room.hand && room.hand.phase === 'discard') {
+      this.clearTimers(room);
+      this.scheduleAutomation(room);
+    }
     room.updatedAt = Date.now();
     this.broadcastRoom(room);
     return { ok: true, state: this.projectRoomForGuest(room, requester) };
+  }
+
+  /** PB ORAMA 108 BAB III.5: Request a +15s thinking extension (up to 2 per hand) during your timed turn */
+  requestTurnExtension(code: string, requester: GuestSession): RoomActionResult {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || !room.hand) return { ok: false, error: 'No active hand.' };
+    const seat = this.findSeatForGuest(room, requester.guestId);
+    if (seat === null || room.hand.phase !== 'discard' || room.hand.activeSeat !== seat) {
+      return { ok: false, error: 'Extensions can only be requested on your active turn.' };
+    }
+    if (!room.turnDeadlineAt) {
+      return { ok: false, error: 'No active shot clock to extend.' };
+    }
+    const player = room.hand.players[seat];
+    const remaining = player.extensionsLeft ?? 0;
+    if (remaining <= 0) {
+      return { ok: false, error: 'No +15s extensions left for this hand.' };
+    }
+    const bonusMs = TURN_TIMER_PRESETS[room.turnTimerPreset]?.extensionMs ?? 15_000;
+    const nextPlayers = {
+      ...room.hand.players,
+      [seat]: { ...player, extensionsLeft: remaining - 1 },
+    };
+    room.hand = { ...room.hand, players: nextPlayers, version: room.hand.version + 1 };
+    const now = Date.now();
+    const nextRemain = Math.max(1000, room.turnDeadlineAt - now) + bonusMs;
+    if (room.turnTimer) {
+      clearTimeout(room.turnTimer);
+      room.turnTimer = null;
+    }
+    room.turnDeadlineAt = now + nextRemain;
+    room.turnDurationMs = Math.max(room.turnDurationMs ?? nextRemain, nextRemain);
+    const expectedHandNum = room.hand.handNumber;
+    const expectedVersion = room.hand.version;
+    room.turnTimer = setTimeout(() => {
+      room.turnTimer = null;
+      this.handleTurnTimeout(room.code, expectedHandNum, expectedVersion, seat);
+    }, nextRemain + 150);
+    room.updatedAt = now;
+    this.pushSystemOrBotChat(
+      room,
+      null,
+      'Parlor Clock',
+      `${room.seats[seat].name} used a +15s Extension (${remaining - 1} left).`,
+    );
+    this.broadcastRoom(room);
+    return { ok: true, state: this.projectRoomForGuest(room, requester) };
+  }
+
+  /** Interactive 3D Dice Throw (打骰 / Lempar Dadu) — fair on Ranked Stakes; supports Loaded Dice on Free/Backroom! */
+  throwDice(
+    code: string,
+    requester: GuestSession,
+    input: {
+      diceCount?: 2 | 3;
+      controlledDice?: number[] | null;
+      power?: number;
+      angle?: number;
+      spin?: number;
+      style?: DiceThrowStyle;
+      material?: DiceMaterialId;
+    } = {},
+  ): { ok: boolean; error?: string; roll?: DiceRollEvent; state?: ClientRoomState } {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return { ok: false, error: 'Table not found.' };
+    if (!this.isRoomMemberOrSpectator(room, requester.guestId)) {
+      return { ok: false, error: 'Join the table first to throw the dice.' };
+    }
+    const meta = getRulesetMeta(room.rulesetId);
+    const count: 2 | 3 = input.diceCount === 2 ? 2 : input.diceCount === 3 ? 3 : meta.diceCount;
+    const allowControlled =
+      room.integrityMode === 'backroom_chaos' || room.stakeTier === 'street';
+    const rawControlled =
+      allowControlled && Array.isArray(input.controlledDice) && input.controlledDice.length === count
+        ? input.controlledDice.map((n) => Math.max(1, Math.min(6, Math.round(Number(n) || 1))))
+        : null;
+    const dice =
+      rawControlled ?? Array.from({ length: count }, () => crypto.randomInt(1, 7));
+    const sum = dice.reduce((acc, v) => acc + v, 0);
+    const seat = this.findSeatForGuest(room, requester.guestId) ?? 0;
+    const now = Date.now();
+    const style: DiceThrowStyle =
+      input.style === 'lob' || input.style === 'slam' ? input.style : 'flick';
+    const material: DiceMaterialId =
+      input.material === 'jade' || input.material === 'gold' ? input.material : 'ivory';
+    const power = Math.max(0.2, Math.min(1, Number(input.power ?? 0.68) || 0.68));
+    const angle = Math.max(-1.1, Math.min(1.1, Number(input.angle ?? 0) || 0));
+    const spin = Math.max(-1, Math.min(1, Number(input.spin ?? 0.4) || 0.4));
+
+    const roll: DiceRollEvent = {
+      id: `dice-${now}-${crypto.randomInt(1000, 9999)}`,
+      seat,
+      rollerName: requester.name,
+      dice,
+      sum,
+      breakSeat: computeDiceWallBreakSeat(dice, 0),
+      power,
+      angle,
+      spin,
+      style,
+      material,
+      isControlled: Boolean(rawControlled),
+      jokerIndicator: room.hand?.jokerIndicator ?? null,
+      jokerTileKind: room.hand?.jokerTileKind ?? null,
+      timestamp: now,
+    };
+
+    room.lastDiceRoll = roll;
+    if (room.hand) {
+      room.hand = { ...room.hand, diceRoll: roll };
+    }
+    room.updatedAt = now;
+
+    // Broadcast instant live dice animation packet to all sockets at the table!
+    const payload = JSON.stringify({ type: 'dice_roll', roll });
+    for (const ws of room.sockets.keys()) {
+      try {
+        if (ws.readyState === ws.OPEN) ws.send(payload);
+      } catch {
+        // ignore broken pipe
+      }
+    }
+    this.broadcastRoom(room);
+    return { ok: true, roll, state: this.projectRoomForGuest(room, requester) };
   }
 
   startNextHand(code: string, requester: GuestSession): RoomActionResult {
@@ -1208,11 +1423,16 @@ export class RoomManager {
         eastRetains = eastWon || eastTenpaiDraw;
         room.honbaCount = eastRetains || res.type === 'draw' ? room.honbaCount + 1 : 0;
       } else if (room.rulesetId === 'mcr' || room.rulesetId === 'orama-18') {
-        // MCR & ORAMA rotate dealer every hand cleanly
+        // MCR & PB ORAMA 108 BAB II.3: Dealer ALWAYS rotates right every hand even on win or draw!
         eastRetains = false;
+        room.honbaCount = 0;
+      } else if (room.rulesetId === 'tw-16') {
+        // Taiwan 16: Dealer retains on East win OR exhaustive draw, incrementing 連莊拉莊 streak (honbaCount)!
+        eastRetains = (res.type === 'win' && res.winner === 0) || res.type === 'draw';
+        room.honbaCount = eastRetains ? room.honbaCount + 1 : 0;
       } else {
-        // HK Classic, HK New 18, SG/MY & Taiwan 16: dealer retains on East win
-        eastRetains = res.type === 'win' && res.winner === 0;
+        // HK Classic, HK New 18, SG/MY: Dealer retains on East win OR exhaustive draw!
+        eastRetains = (res.type === 'win' && res.winner === 0) || res.type === 'draw';
       }
     }
 
@@ -1245,9 +1465,14 @@ export class RoomManager {
       prevalentWind,
       carryoverRiichiSticks: room.carryoverRiichiSticks,
       honbaCount: room.honbaCount,
+      oramaLevel: room.oramaLevel,
       seed,
       now: Date.now(),
     });
+    if (room.hand.diceRoll) {
+      room.hand.diceRoll = { ...room.hand.diceRoll, rollerName: room.seats[0].name };
+      room.lastDiceRoll = room.hand.diceRoll;
+    }
     room.status = 'playing';
     room.appliedActionIds.clear();
     room.bluffCalledSeats = [];
@@ -1294,7 +1519,10 @@ export class RoomManager {
     }
 
     try {
-      const nextHand = applyAction(room.hand, seat, action, Date.now());
+      const nextHand = applyAction(room.hand, seat, action, Date.now(), {
+        claimWindowMs: this.getEffectiveClaimWindowMs(room),
+        seatScores: this.getSeatScores(room),
+      });
       if (options?.actionId) {
         room.appliedActionIds.add(options.actionId);
       }
@@ -1604,7 +1832,7 @@ export class RoomManager {
 
     const botDelay = this.getEffectiveBotDelayMs(room);
 
-    // 1. If in discard phase and active seat is a bot -> schedule bot action
+    // 1. If in discard phase: bot turn -> schedule bot; human turn -> schedule authoritative shot clock!
     if (hand.phase === 'discard') {
       const activeSlot = room.seats[hand.activeSeat];
       if (activeSlot.kind === 'bot') {
@@ -1612,6 +1840,24 @@ export class RoomManager {
           room.botTimer = null;
           this.runBotStep(room.code);
         }, botDelay);
+      } else if (activeSlot.kind === 'human') {
+        const presetTurnMs = TURN_TIMER_PRESETS[room.turnTimerPreset]?.turnMs ?? 0;
+        const durationMs =
+          this.turnTimeoutMs !== undefined && presetTurnMs > 0
+            ? this.turnTimeoutMs
+            : presetTurnMs;
+        if (durationMs > 0) {
+          const now = Date.now();
+          room.turnDurationMs = durationMs;
+          room.turnDeadlineAt = now + durationMs;
+          const expectedHandNum = hand.handNumber;
+          const expectedVersion = hand.version;
+          const expectedSeat = hand.activeSeat;
+          room.turnTimer = setTimeout(() => {
+            room.turnTimer = null;
+            this.handleTurnTimeout(room.code, expectedHandNum, expectedVersion, expectedSeat);
+          }, durationMs + 150);
+        }
       }
       return;
     }
@@ -1653,18 +1899,52 @@ export class RoomManager {
     }
   }
 
+  private handleTurnTimeout(
+    code: string,
+    expectedHandNum: number,
+    expectedVersion: number,
+    expectedSeat: SeatIndex,
+  ): void {
+    const cur = this.rooms.get(code);
+    if (
+      !cur?.hand ||
+      cur.hand.phase !== 'discard' ||
+      cur.hand.handNumber !== expectedHandNum ||
+      cur.hand.version !== expectedVersion ||
+      cur.hand.activeSeat !== expectedSeat ||
+      cur.seats[expectedSeat].kind !== 'human'
+    ) {
+      return;
+    }
+    const autoAction = getTimeoutDiscardAction(cur.hand, expectedSeat);
+    if (!autoAction) return;
+    try {
+      const nextHand = applyAction(cur.hand, expectedSeat, autoAction, Date.now(), {
+        claimWindowMs: this.getEffectiveClaimWindowMs(cur),
+        seatScores: this.getSeatScores(cur),
+      });
+      this.commitHandTransition(cur, nextHand);
+    } catch {
+      // ignore race if state changed
+    }
+  }
+
   private runBotStep(code: string): void {
     const room = this.rooms.get(code);
     if (!room?.hand || room.hand.phase === 'finished') return;
 
     const hand = room.hand;
+    const actionOpts = {
+      claimWindowMs: this.getEffectiveClaimWindowMs(room),
+      seatScores: this.getSeatScores(room),
+    };
 
     if (hand.phase === 'discard') {
       const seat = hand.activeSeat;
       if (room.seats[seat].kind !== 'bot') return;
       const action = chooseBotAction(hand, seat, room.seats[seat].personaId);
       if (!action) return;
-      const nextHand = applyAction(hand, seat, action, Date.now());
+      const nextHand = applyAction(hand, seat, action, Date.now(), actionOpts);
       this.commitHandTransition(room, nextHand);
       return;
     }
@@ -1676,7 +1956,7 @@ export class RoomManager {
       if (pendingBotSeat === undefined) return;
       const action = chooseBotAction(hand, pendingBotSeat, room.seats[pendingBotSeat].personaId);
       if (!action) return;
-      const nextHand = applyAction(hand, pendingBotSeat, action, Date.now());
+      const nextHand = applyAction(hand, pendingBotSeat, action, Date.now(), actionOpts);
       if (action.type === 'pong' || action.type === 'chow') {
         if (crypto.randomInt(100) < 42) {
           this.emitBotBanter(room, pendingBotSeat, 'pongOrChi', false);
@@ -3343,7 +3623,13 @@ export class RoomManager {
       viewerIsHost: room.hostGuestId === viewer.guestId,
       viewerGuestId: viewer.guestId,
       viewerName: viewer.name,
-      hand: room.hand ? projectClientHandState(room.hand, viewerSeat) : null,
+      hand: room.hand
+        ? projectClientHandState(room.hand, viewerSeat, {
+            deadlineAt: room.turnDeadlineAt,
+            durationMs: room.turnDurationMs,
+            seatScores: this.getSeatScores(room),
+          })
+        : null,
       music: room.music,
       watch: room.watch,
       voiceParticipants,
@@ -3354,6 +3640,10 @@ export class RoomManager {
       spectatorCount: spectatorIds.size,
       canTakeOverBotSeats,
       botSpeed: room.botSpeed,
+      turnTimerPreset: room.turnTimerPreset,
+      oramaLevel: room.oramaLevel,
+      serverNow: Date.now(),
+      lastDiceRoll: room.lastDiceRoll,
       partyModifiers: room.partyModifiers,
       activeRaid: room.activeRaid,
       roulette: room.roulette,

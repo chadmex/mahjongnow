@@ -555,8 +555,8 @@ export function TableMusicPanel({
               </a>
             )}
 
-            {/* Official Spotify Dark Compact Embed */}
-            {spotifyEmbedSrc && (
+            {/* Official Spotify Dark Compact Embed — only mount when opened or actively playing (eliminates room-entry iframe lag!) */}
+            {spotifyEmbedSrc && (open || music.isPlaying) && (
               <div className="mj-embed-box">
                 <iframe
                   key={spotifyEmbedSrc}
@@ -570,8 +570,8 @@ export function TableMusicPanel({
               </div>
             )}
 
-            {/* Official SoundCloud Widget */}
-            {soundCloudEmbedSrc && (
+            {/* Official SoundCloud Widget — lazy-mounted only when opened or playing so entering a table doesn't download ~800kB SoundCloud SPA! */}
+            {soundCloudEmbedSrc && (open || music.isPlaying) && (
               <div className="mj-embed-box">
                 <iframe
                   key={music.url}
@@ -586,8 +586,8 @@ export function TableMusicPanel({
               </div>
             )}
 
-            {/* YouTube Embed (with JS API listening handshake on load!) */}
-            {youtubeEmbedSrc && (
+            {/* YouTube Embed (lazy-mounted only when opened or playing!) */}
+            {youtubeEmbedSrc && (open || music.isPlaying) && (
               <div className="mj-embed-box">
                 <iframe
                   key={youtubeVideoId ?? music.url}

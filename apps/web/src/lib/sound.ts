@@ -131,47 +131,67 @@ class MahjongSoundEngine {
     return this.masterLimiter;
   }
 
-  /** Procedural 190ms exponentially-decayed stereo Kowloon parlor room impulse response */
-  private getParlorReverbSend(ctx: AudioContext): AudioNode {
-    if (!this.reverbSend) {
-      const convolver = ctx.createConvolver();
-      const length = Math.floor(ctx.sampleRate * 0.19);
-      const ir = ctx.createBuffer(2, length, ctx.sampleRate);
-      for (let ch = 0; ch < 2; ch += 1) {
-        const data = ir.getChannelData(ch);
-        for (let i = 0; i < length; i += 1) {
-          const decay = Math.pow(1 - i / length, 3.2);
-          data[i] = (Math.random() * 2 - 1) * decay * 0.45;
-        }
-      }
-      convolver.buffer = ir;
+  private reverbInitializing = false;
 
-      const send = ctx.createGain();
-      send.gain.value = 0.16;
-      send.connect(convolver);
-      convolver.connect(this.getOutputNode(ctx));
-      this.parlorReverb = convolver;
-      this.reverbSend = send;
+  /** Procedural 190ms exponentially-decayed stereo Kowloon parlor room impulse response (deferred to idle so first click never stutters!) */
+  private getParlorReverbSend(ctx: AudioContext): AudioNode | null {
+    if (this.reverbSend) return this.reverbSend;
+    if (!this.reverbInitializing) {
+      this.reverbInitializing = true;
+      const buildReverb = () => {
+        if (this.reverbSend || this.ctx !== ctx) return;
+        try {
+          const convolver = ctx.createConvolver();
+          const length = Math.floor(ctx.sampleRate * 0.19);
+          const ir = ctx.createBuffer(2, length, ctx.sampleRate);
+          for (let ch = 0; ch < 2; ch += 1) {
+            const data = ir.getChannelData(ch);
+            for (let i = 0; i < length; i += 1) {
+              const decay = Math.pow(1 - i / length, 3.2);
+              data[i] = (Math.random() * 2 - 1) * decay * 0.45;
+            }
+          }
+          convolver.buffer = ir;
+
+          const send = ctx.createGain();
+          send.gain.value = 0.16;
+          send.connect(convolver);
+          convolver.connect(this.getOutputNode(ctx));
+          this.parlorReverb = convolver;
+          this.reverbSend = send;
+        } catch {
+          // fallback to dry audio
+        }
+      };
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        (window as unknown as { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback(
+          buildReverb,
+          { timeout: 600 },
+        );
+      } else {
+        setTimeout(buildReverb, 180);
+      }
     }
-    return this.reverbSend;
+    return null;
   }
 
   private routeSpatial(ctx: AudioContext, pan: number, withReverb = true): AudioNode {
     const out = this.getOutputNode(ctx);
+    const rev = withReverb ? this.getParlorReverbSend(ctx) : null;
     const dest: AudioNode =
       typeof ctx.createStereoPanner === 'function' && Math.abs(pan) > 0.01
         ? (() => {
             const p = ctx.createStereoPanner();
             p.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, pan)), ctx.currentTime);
             p.connect(out);
-            if (withReverb) p.connect(this.getParlorReverbSend(ctx));
+            if (rev) p.connect(rev);
             return p;
           })()
         : (() => {
             const g = ctx.createGain();
             g.gain.value = 1;
             g.connect(out);
-            if (withReverb) g.connect(this.getParlorReverbSend(ctx));
+            if (rev) g.connect(rev);
             return g;
           })();
     return dest;

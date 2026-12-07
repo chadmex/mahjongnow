@@ -7,7 +7,7 @@ import {
   isDragonTile,
   isWindTile,
 } from '@mahjongnow/engine';
-import type { SeatIndex, TileKind, WindCode } from '@mahjongnow/engine';
+import type { DiceMaterialId, SeatIndex, TileKind, WindCode } from '@mahjongnow/engine';
 
 const CHINESE_NUMERALS = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
 
@@ -18,6 +18,10 @@ const BLUE = '#183d6b';
 
 const faceTextureCache = new Map<string, THREE.CanvasTexture>();
 const bumpTextureCache = new Map<string, THREE.CanvasTexture>();
+const faceMaterialCache = new Map<string, THREE.Material>();
+const feltTextureCache = new Map<string, THREE.CanvasTexture>();
+const woodTextureCache = new Map<string, THREE.CanvasTexture>();
+const dieFaceTextureCache = new Map<string, THREE.CanvasTexture>();
 
 function drawDot(
   ctx: CanvasRenderingContext2D,
@@ -443,7 +447,7 @@ export function getTileEngraveBumpTexture(
   const bumpCanvas = document.createElement('canvas');
   bumpCanvas.width = bw;
   bumpCanvas.height = bh;
-  const bCtx = bumpCanvas.getContext('2d')!;
+  const bCtx = bumpCanvas.getContext('2d', { willReadFrequently: true })!;
   bCtx.drawImage(srcCanvas, 0, 0, bw, bh);
 
   try {
@@ -469,13 +473,69 @@ export function getTileEngraveBumpTexture(
   return tex;
 }
 
-/** Procedural woven felt texture for realistic close-up table surface */
+/**
+ * Cached tile face materials so 3D rebuilds allocate & dispose ZERO materials per turn!
+ * Flat table discards/melds use lightweight MeshStandardMaterial (no bump readback stalls);
+ * close-up standing player POV tiles keep crisp MeshPhysicalMaterial with carved bump relief.
+ */
+export function getCachedTileFaceMaterial(options: {
+  kind: TileKind;
+  showIndex: boolean;
+  standing: boolean;
+  dimmed?: boolean;
+  tsumogiriTint?: boolean;
+  maxAnisotropy: number;
+}): THREE.Material {
+  const key = `${options.kind}:${options.showIndex ? 1 : 0}:${options.standing ? 'P' : 'F'}:${
+    options.dimmed ? 1 : 0
+  }:${options.tsumogiriTint ? 1 : 0}`;
+  const cached = faceMaterialCache.get(key);
+  if (cached) return cached;
+
+  const faceTex = getTileFaceTexture(options.kind, options.showIndex, options.maxAnisotropy);
+  let mat: THREE.Material;
+  if (options.standing) {
+    const bumpTex = getTileEngraveBumpTexture(options.kind, options.showIndex);
+    mat = new THREE.MeshPhysicalMaterial({
+      map: faceTex,
+      bumpMap: bumpTex,
+      bumpScale: 0.018,
+      color: options.dimmed ? 0x9b958a : 0xffffff,
+      roughness: 0.42,
+      metalness: 0.0,
+      clearcoat: 0.46,
+      clearcoatRoughness: 0.24,
+      envMapIntensity: 0.22,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+  } else {
+    mat = new THREE.MeshStandardMaterial({
+      map: faceTex,
+      color: options.dimmed ? 0x9b958a : options.tsumogiriTint ? 0xebe3d3 : 0xffffff,
+      roughness: 0.46,
+      metalness: 0.02,
+      envMapIntensity: 0.2,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+  }
+  mat.userData.sharedCachedMaterial = true;
+  faceMaterialCache.set(key, mat);
+  return mat;
+}
+
+/** Procedural woven felt texture for realistic close-up table surface (fast single-pass + cached) */
 export function createFeltTexture(baseHex: string, vignetteHex: string): THREE.CanvasTexture {
+  const cacheKey = `${baseHex}:${vignetteHex}`;
+  const existing = feltTextureCache.get(cacheKey);
+  if (existing) return existing;
+
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
 
   const rad = ctx.createRadialGradient(size / 2, size / 2, 24, size / 2, size / 2, size * 0.72);
   rad.addColorStop(0, baseHex);
@@ -483,18 +543,27 @@ export function createFeltTexture(baseHex: string, vignetteHex: string): THREE.C
   ctx.fillStyle = rad;
   ctx.fillRect(0, 0, size, size);
 
-  // Fine woven baize felt micro-fiber texture
-  for (let y = 0; y < size; y += 2) {
-    for (let x = (y % 4 === 0 ? 0 : 1); x < size; x += 2) {
-      const hash = (x * 73 + y * 151) & 15;
-      if (hash === 0) {
-        ctx.fillStyle = 'rgba(255, 245, 225, 0.032)';
-        ctx.fillRect(x, y, 1.5, 1.5);
-      } else if (hash === 1) {
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.042)';
-        ctx.fillRect(x, y, 1.5, 1.5);
+  // Single-pass ImageData woven baize micro-grain (<2ms vs 65k fillRect calls!)
+  try {
+    const img = ctx.getImageData(0, 0, size, size);
+    const d = img.data;
+    for (let y = 0; y < size; y += 2) {
+      const rowOff = y * size;
+      const xStart = y % 4 === 0 ? 0 : 1;
+      for (let x = xStart; x < size; x += 2) {
+        const hash = (x * 73 + y * 151) & 15;
+        if (hash === 0 || hash === 1) {
+          const delta = hash === 0 ? 7 : -8;
+          const idx = (rowOff + x) * 4;
+          d[idx] = Math.max(0, Math.min(255, d[idx]! + delta));
+          d[idx + 1] = Math.max(0, Math.min(255, d[idx + 1]! + delta));
+          d[idx + 2] = Math.max(0, Math.min(255, d[idx + 2]! + delta));
+        }
       }
     }
+    ctx.putImageData(img, 0, 0);
+  } catch {
+    // ignore
   }
 
   // Subtle inlaid double hairline on the felt (classic Hong Kong parlor table detail)
@@ -508,13 +577,17 @@ export function createFeltTexture(baseHex: string, vignetteHex: string): THREE.C
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
+  feltTextureCache.set(cacheKey, tex);
   return tex;
 }
 
-/** Procedural rich lacquered walnut / mahogany wood grain texture */
+/** Procedural rich lacquered walnut / mahogany wood grain texture (cached) */
 export function createWoodTexture(baseHex: string): THREE.CanvasTexture {
+  const existing = woodTextureCache.get(baseHex);
+  if (existing) return existing;
+
   const w = 512;
   const h = 128;
   const canvas = document.createElement('canvas');
@@ -552,13 +625,21 @@ export function createWoodTexture(baseHex: string): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
+  woodTextureCache.set(baseHex, tex);
   return tex;
 }
 
-/** Crisp ivory die face textures for the two 3D dice on the center block (HK red 1 & 4) */
-export function createDieFaceTexture(pips: number): THREE.CanvasTexture {
+/** Crisp cached die face textures for 2 or 3 physical 3D dice (Ivory, Emerald Jade, Antique Brass Gold) */
+export function createDieFaceTexture(
+  pips: number,
+  material: DiceMaterialId = 'ivory',
+): THREE.CanvasTexture {
+  const cacheKey = `${material}:${pips}`;
+  const existing = dieFaceTextureCache.get(cacheKey);
+  if (existing) return existing;
+
   const s = 128;
   const canvas = document.createElement('canvas');
   canvas.width = s;
@@ -566,17 +647,41 @@ export function createDieFaceTexture(pips: number): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   const grad = ctx.createLinearGradient(0, 0, s, s);
-  grad.addColorStop(0, '#fffdf8');
-  grad.addColorStop(1, '#ebe2cf');
+  if (material === 'jade') {
+    grad.addColorStop(0, '#277a58');
+    grad.addColorStop(1, '#124632');
+  } else if (material === 'gold') {
+    grad.addColorStop(0, '#f0cc78');
+    grad.addColorStop(1, '#b5842e');
+  } else {
+    grad.addColorStop(0, '#fffdf8');
+    grad.addColorStop(1, '#ebe2cf');
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, s, s);
 
-  ctx.strokeStyle = 'rgba(130, 110, 80, 0.25)';
+  ctx.strokeStyle =
+    material === 'jade'
+      ? 'rgba(218, 245, 230, 0.28)'
+      : material === 'gold'
+        ? 'rgba(72, 46, 12, 0.34)'
+        : 'rgba(130, 110, 80, 0.25)';
   ctx.lineWidth = 4;
   ctx.strokeRect(4, 4, s - 8, s - 8);
 
   const isRed = pips === 1 || pips === 4;
-  const color = isRed ? '#bf2d22' : '#1b1d20';
+  const color =
+    material === 'jade'
+      ? isRed
+        ? '#f2604c'
+        : '#f4e3b2'
+      : material === 'gold'
+        ? isRed
+          ? '#a61c17'
+          : '#24180c'
+        : isRed
+          ? '#bf2d22'
+          : '#1b1d20';
   const r = pips === 1 ? 18 : 11;
 
   const coords: Record<number, [number, number][]> = {
@@ -623,6 +728,7 @@ export function createDieFaceTexture(pips: number): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
+  dieFaceTextureCache.set(cacheKey, tex);
   return tex;
 }
 

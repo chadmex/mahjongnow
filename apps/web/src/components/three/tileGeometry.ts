@@ -43,11 +43,11 @@ function createBeveledFlatSlab(
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: extrudeDepth,
     bevelEnabled: true,
-    bevelSegments: 3,
+    bevelSegments: 1,
     steps: 1,
     bevelSize,
     bevelThickness: bevelSize,
-    curveSegments: 6,
+    curveSegments: 3,
   });
 
   // ExtrudeGeometry extrudes along +Z; rotate -90° around X so thickness goes along +Y
@@ -79,11 +79,11 @@ function createBeveledStandingSlab(
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: extrudeDepth,
     bevelEnabled: true,
-    bevelSegments: 3,
+    bevelSegments: 1,
     steps: 1,
     bevelSize,
     bevelThickness: bevelSize,
-    curveSegments: 6,
+    curveSegments: 3,
   });
 
   geo.computeBoundingBox();

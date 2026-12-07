@@ -69,10 +69,11 @@ export function useTabMusicStream({
   const iceServersRef = useRef<RTCIceServer[]>(getIceServersSync());
 
   useEffect(() => {
+    if (!roomCode) return;
     void getIceServers().then((servers) => {
       iceServersRef.current = servers;
     });
-  }, []);
+  }, [roomCode]);
   const isListeningRef = useRef(false);
   const volumeRef = useRef<{ vol: number; muted: boolean }>({ vol: 0.55, muted: false });
 

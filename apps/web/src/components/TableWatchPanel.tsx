@@ -176,8 +176,9 @@ export function TableWatchPanel({
     }
   }, [minimized, activeStream]);
 
-  // Clamp PiP position inside viewport on resize / size cycle
+  // Clamp PiP position inside viewport on resize / size cycle (only when active!)
   useEffect(() => {
+    if (!active) return;
     const clampPos = () => {
       const rect = pipRef.current?.getBoundingClientRect();
       const w = rect?.width || 240;
@@ -222,8 +223,9 @@ export function TableWatchPanel({
     ytReadyRef.current = false;
   }, [ytVideoId, watch.source]);
 
-  // Listen for YouTube 'onReady' handshake strictly from this PiP iframe
+  // Listen for YouTube 'onReady' handshake strictly when YouTube watch party is active
   useEffect(() => {
+    if (watch.source !== 'youtube') return;
     const onMessage = (ev: MessageEvent) => {
       if (typeof ev.data !== 'string') return;
       if (!ytRef.current?.contentWindow || ev.source !== ytRef.current.contentWindow) return;
@@ -243,7 +245,7 @@ export function TableWatchPanel({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, []);
+  }, [watch.source]);
 
   useEffect(() => {
     if (watch.source !== 'youtube' || !ytVideoId || !ytReadyRef.current) return;
