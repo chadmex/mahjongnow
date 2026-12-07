@@ -35,6 +35,7 @@ import { soundEngine } from '../lib/sound';
 import { ChipStackGlyph, HankoStamp, KowloonSealBadge } from './icons/ParlorGlyphs';
 import { ParlorWardrobeSelector } from './ParlorWardrobeDrawer';
 import type { ParlorLedgerTab } from './ParlorLedgerModal';
+import { ParlorSponsorSlot } from './ParlorSponsorSlot';
 
 interface LobbyViewProps {
   room: ClientRoomState;
@@ -58,6 +59,7 @@ interface LobbyViewProps {
   onSendChat?: (text: string) => Promise<boolean> | void;
   actionBusy: boolean;
   error: string | null;
+  hideSponsor?: boolean;
 }
 
 export function LobbyView({
@@ -79,6 +81,7 @@ export function LobbyView({
   onSendChat,
   actionBusy,
   error,
+  hideSponsor = false,
 }: LobbyViewProps) {
   const [copied, setCopied] = useState(false);
   const [nameInput, setNameInput] = useState(guestName);
@@ -360,6 +363,8 @@ export function LobbyView({
                 </button>
               )}
             </div>
+
+            {!hideSponsor && <ParlorSponsorSlot variant="banner" className="mj-lobby-sponsor" />}
           </section>
 
           {/* RIGHT: House Configuration, Name, Attire Drawer & Table Chat */}

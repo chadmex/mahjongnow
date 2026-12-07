@@ -659,6 +659,7 @@ function MahjongNowApp() {
           onOpenSettings={() => setSettingsOpen(true)}
           busyMode={busyMode}
           error={landingError}
+          hideSponsor={ledgerOpen || dailyPuzzleOpen}
         />
       ) : loadError ? (
         <div className="mj-error-screen">
@@ -697,6 +698,7 @@ function MahjongNowApp() {
           onSendChat={sendChatMessage}
           actionBusy={roomActionBusy}
           error={roomActionErr}
+          hideSponsor={ledgerOpen || dailyPuzzleOpen}
         />
       ) : (
         <GameTable
@@ -744,6 +746,7 @@ function MahjongNowApp() {
           onToggleVoiceMute={voice.inVoice ? voice.toggleMute : undefined}
           loadingNext={loadingNext}
           takingSeat={roomActionBusy}
+          hideSponsor={ledgerOpen || dailyPuzzleOpen}
         />
       )}
 

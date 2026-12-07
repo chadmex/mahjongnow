@@ -21,6 +21,7 @@ import {
   RankTabletBadge,
 } from './icons/ParlorGlyphs';
 import type { ParlorLedgerTab } from './ParlorLedgerModal';
+import { ParlorSponsorSlot } from './ParlorSponsorSlot';
 
 interface RoundResultModalProps {
   room: ClientRoomState;
@@ -33,6 +34,7 @@ interface RoundResultModalProps {
   onNextHand: () => void;
   onExit: () => void;
   loadingNext: boolean;
+  hideSponsor?: boolean;
 }
 
 export function RoundResultModal({
@@ -46,6 +48,7 @@ export function RoundResultModal({
   onNextHand,
   onExit,
   loadingNext,
+  hideSponsor = false,
 }: RoundResultModalProps) {
   const [peekingBoard, setPeekingBoard] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(false);
@@ -680,6 +683,10 @@ export function RoundResultModal({
               )}
             </div>
           </div>
+
+          {!hideSponsor && !receiptOpen && (
+            <ParlorSponsorSlot variant="ledger" className="mj-ledger-sponsor" />
+          )}
 
           {/* Match-End 1-Click Rematch & Double Stakes (加底 ×2) Bar OR Next Hand Footer */}
           <div className="mj-ledger-footer">

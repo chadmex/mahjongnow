@@ -19,6 +19,7 @@ import { soundEngine } from '../lib/sound';
 import { MahjongTile } from './MahjongTile';
 import { ChipStackGlyph, KowloonSealBadge } from './icons/ParlorGlyphs';
 import type { ParlorLedgerTab } from './ParlorLedgerModal';
+import { ParlorSponsorSlot } from './ParlorSponsorSlot';
 
 interface LandingViewProps {
   guestName: string;
@@ -43,6 +44,7 @@ interface LandingViewProps {
   onOpenSettings: () => void;
   busyMode: 'solo' | 'private' | 'cage' | null;
   error: string | null;
+  hideSponsor?: boolean;
 }
 
 const FAN_TILES: ReadonlyArray<{ kind: TileKind; label: string }> = [
@@ -94,6 +96,7 @@ export function LandingView({
   onOpenSettings,
   busyMode,
   error,
+  hideSponsor = false,
 }: LandingViewProps) {
   const { themeId, setThemeId } = useTheme();
   const [editingName, setEditingName] = useState(false);
@@ -498,6 +501,8 @@ export function LandingView({
               {error ?? roomInputErr}
             </div>
           )}
+
+          {!hideSponsor && <ParlorSponsorSlot variant="banner" className="mj-poster-sponsor" />}
         </section>
       </main>
 

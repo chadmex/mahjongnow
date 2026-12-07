@@ -78,6 +78,7 @@ import { ArcadeItemBox } from './ArcadeItemBox';
 import { AvatarVideoBubble } from './AvatarVideoBubble';
 import { ChipStackGlyph, HankoStamp, KowloonSealBadge, RankTabletBadge } from './icons/ParlorGlyphs';
 import type { ParlorLedgerTab } from './ParlorLedgerModal';
+import { ParlorSponsorSlot } from './ParlorSponsorSlot';
 import { computeSeatStandings, formatRankOrdinal } from '../lib/arcadeRank';
 import type { ArcadeItemDef, RankOrdinal } from '../lib/arcadeRank';
 
@@ -145,6 +146,7 @@ interface GameTableProps {
   onToggleVoiceMute?: () => void;
   loadingNext: boolean;
   takingSeat?: boolean;
+  hideSponsor?: boolean;
 }
 
 const QUICK_REACTIONS = [
@@ -260,6 +262,7 @@ export function GameTable({
   onToggleVoiceMute,
   loadingNext,
   takingSeat = false,
+  hideSponsor = false,
 }: GameTableProps) {
   const { theme, themeId, setThemeId, toggleTheme, prefs, updatePrefs } = useTheme();
   const hand = room.hand;
@@ -290,6 +293,7 @@ export function GameTable({
   const [loanExpiredTick, setLoanExpiredTick] = useState(0);
   const [celebratingHandNum, setCelebratingHandNum] = useState<number | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [tableSponsorMinimized, setTableSponsorMinimized] = useState(false);
   const [externalFlipNonce, setExternalFlipNonce] = useState(0);
   // Open live table Chat sidebar by default on desktop (>= 1024px wide AND > 500px tall — never landscape phones!)
   const [drawerOpen, setDrawerOpen] = useState<boolean>(() =>
@@ -2797,6 +2801,29 @@ export function GameTable({
               ))}
             </ol>
           )}
+
+          {/* Dedicated Sidebar Sponsor Dock (zero overlap with 2D/3D table or player rack) */}
+          {drawerOpen &&
+            !hideSponsor &&
+            !(hand.phase === 'finished' && hand.result && celebratingHandNum !== hand.handNumber) && (
+              <div className="mj-drawer-sponsor-dock">
+                {tableSponsorMinimized ? (
+                  <button
+                    type="button"
+                    className="mj-table-sponsor-pill"
+                    onClick={() => setTableSponsorMinimized(false)}
+                    title="Show parlor sponsor"
+                  >
+                    <span>SPONSOR · 雀館贊助</span>
+                  </button>
+                ) : (
+                  <ParlorSponsorSlot
+                    variant="table"
+                    onMinimize={() => setTableSponsorMinimized(true)}
+                  />
+                )}
+              </div>
+            )}
         </aside>
       </div>
 
@@ -2812,6 +2839,7 @@ export function GameTable({
           onNextHand={() => void onNextHand()}
           onExit={onGoHome}
           loadingNext={loadingNext}
+          hideSponsor={hideSponsor}
         />
       )}
     </div>

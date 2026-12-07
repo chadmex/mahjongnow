@@ -30,6 +30,7 @@ import {
   KowloonSealBadge,
   RankTabletBadge,
 } from './icons/ParlorGlyphs';
+import { ParlorSponsorSlot } from './ParlorSponsorSlot';
 
 export type ParlorLedgerTab = 'passbook' | 'seals' | 'cashier';
 
@@ -40,27 +41,6 @@ interface ParlorLedgerModalProps {
   onClose: () => void;
   onWalletUpdated: (next: WalletSummary) => void;
 }
-
-const SPONSOR_PLATES = [
-  {
-    chop: '茶',
-    title: 'Kam Fung Silk-Stocking Milk Tea',
-    subtitle: 'Wan Chai · Hand-pulled Ceylon blend since 1956',
-    caption: 'Boss Ah Fatt settles your parlor tea tab when the hourglass runs clear.',
-  },
-  {
-    chop: '牌',
-    title: 'Kwong Hing Hand-Carved Mahjong Workshop',
-    subtitle: 'Jordan Road · Bamboo-back acrylic & bone ivory engravings',
-    caption: 'Every tile carved with three passes of cinnabar ink and oiled lacquer.',
-  },
-  {
-    chop: '局',
-    title: 'Kowloon Midnight Parlor Syndicate',
-    subtitle: 'Four Winds · Zero Wait · Official 7-Ruleset Table',
-    caption: 'Thank you for supporting free servers and keeping every parlor room open.',
-  },
-];
 
 function formatCountdown(msRemaining: number): string {
   const safe = Math.max(0, Math.floor(msRemaining / 1000));
@@ -259,13 +239,6 @@ export function ParlorLedgerModal({
     ? Math.max(0, wallet.nextAdReplenishAt - nowTs)
     : 0;
   const canStartAd = Boolean(wallet?.canClaimAdReplenish || cooldownLeftMs === 0);
-  const activePlate =
-    SPONSOR_PLATES[
-      Math.min(
-        SPONSOR_PLATES.length - 1,
-        Math.floor(((adDurationSec - adSecondsLeft) / Math.max(1, adDurationSec)) * SPONSOR_PLATES.length),
-      )
-    ]!;
   const adProgressPct =
     adSessionId && adDurationSec > 0
       ? Math.min(100, Math.round(((adDurationSec - adSecondsLeft) / adDurationSec) * 100))
@@ -436,26 +409,7 @@ export function ParlorLedgerModal({
 
                 {adSessionId ? (
                   <div className="mj-ad-intermission">
-                    {rewardAdTagUrl ? (
-                      <iframe
-                        src={rewardAdTagUrl}
-                        title="Parlor Sponsor Intermission"
-                        className="mj-ad-intermission__frame"
-                        sandbox="allow-scripts allow-same-origin allow-popups"
-                      />
-                    ) : (
-                      <div className="mj-ad-intermission__plate">
-                        <span className="mj-ad-intermission__badge">SPONSOR INTERMISSION</span>
-                        <div className="mj-ad-intermission__plate-head">
-                          <HankoStamp char={activePlate.chop} tone="brass" size={34} />
-                          <div>
-                            <h4>{activePlate.title}</h4>
-                            <span>{activePlate.subtitle}</span>
-                          </div>
-                        </div>
-                        <p>{activePlate.caption}</p>
-                      </div>
-                    )}
+                    <ParlorSponsorSlot variant="intermission" customSrc={rewardAdTagUrl} />
 
                     <div className="mj-ad-intermission__bar">
                       <div style={{ width: `${adProgressPct}%` }} />
