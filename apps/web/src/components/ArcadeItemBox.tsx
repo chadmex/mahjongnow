@@ -2,24 +2,24 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ARCADE_ITEMS, rollRubberBandItem } from '../lib/arcadeRank';
 import type { ArcadeItemDef, RankOrdinal } from '../lib/arcadeRank';
 import { soundEngine } from '../lib/sound';
+import { KauCimTubeGlyph } from './icons/ParlorGlyphs';
 
 interface ArcadeItemBoxProps {
-  /** Number of charge pips accumulated (0..maxCharges) */
   chargeCount: number;
   maxCharges?: number;
   viewerRank: RankOrdinal;
-  /** True when viewer is standing/playing and allowed to spin/fire */
   enabled: boolean;
-  /** Fires the rolled Mario Kart item into the parlor */
   onUseItem: (item: ArcadeItemDef) => void;
-  /** Resets charge count after an item is fired */
   onConsumeCharge: () => void;
 }
 
 type BoxPhase = 'charging' | 'ready' | 'spinning' | 'armed';
 
-const REEL_EMOJIS = ARCADE_ITEMS.map((i) => i.emoji);
+const REEL_CHARS = ARCADE_ITEMS.map((i) => i.sealChar);
 
+/**
+ * Kowloon Parlor Kau Cim Fortune Stick Tube (籤筒) — replaces generic Mario Kart ? Box.
+ */
 export function ArcadeItemBox({
   chargeCount,
   maxCharges = 3,
@@ -67,7 +67,6 @@ export function ArcadeItemBox({
 
     if (phaseRef.current !== 'ready') return;
 
-    // Spin decelerating Mario Kart item roulette!
     const winner = rollRubberBandItem(viewerRank);
     setPhase('spinning');
     const delays = [55, 65, 75, 90, 110, 135, 165, 200];
@@ -80,7 +79,7 @@ export function ArcadeItemBox({
         soundEngine.playItemRouletteLand(winner.rarity);
         return;
       }
-      setReelIdx((prev) => (prev + 1) % REEL_EMOJIS.length);
+      setReelIdx((prev) => (prev + 1) % REEL_CHARS.length);
       soundEngine.playItemRouletteTick(step);
       const wait = delays[step]!;
       step += 1;
@@ -90,7 +89,6 @@ export function ArcadeItemBox({
     tick();
   }, [enabled, viewerRank, onUseItem, onConsumeCharge]);
 
-  // Press 'I' hotkey to spin / fire your Mario Kart Item Box!
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -120,12 +118,12 @@ export function ArcadeItemBox({
 
   const label =
     phase === 'armed' && armedItem
-      ? `${armedItem.name} — Tap or press I!`
+      ? `${armedItem.chinese} · ${armedItem.name} — Tap or press I`
       : phase === 'spinning'
-        ? 'Rolling Mario Kart Item Box…'
+        ? 'Shaking Kau Cim Fortune Tube…'
         : phase === 'ready'
-          ? 'Mystery ? Item Box Ready! Tap or press I to spin!'
-          : `Item Box charging (${Math.min(chargeCount, maxCharges)}/${maxCharges} turns${viewerRank >= 3 ? ' · Comeback 2×' : ''})`;
+          ? 'Fortune Stick Ready — Tap or press I to draw'
+          : `Fortune Tube charging (${Math.min(chargeCount, maxCharges)}/${maxCharges} turns${viewerRank >= 3 ? ' · Underdog 2×' : ''})`;
 
   return (
     <button
@@ -149,20 +147,22 @@ export function ArcadeItemBox({
       </svg>
 
       <span className="mj-arcade-item-box__icon" aria-hidden="true">
-        {phase === 'armed' && armedItem
-          ? armedItem.emoji
-          : phase === 'spinning'
-            ? REEL_EMOJIS[reelIdx]
-            : '?'}
+        {phase === 'armed' && armedItem ? (
+          <span className="mj-arcade-item-box__chop">{armedItem.sealChar}</span>
+        ) : phase === 'spinning' ? (
+          <span className="mj-arcade-item-box__chop">{REEL_CHARS[reelIdx]}</span>
+        ) : (
+          <KauCimTubeGlyph size={24} />
+        )}
       </span>
 
       <span className="mj-arcade-item-box__tag">
         {phase === 'armed' && armedItem
-          ? 'FIRE'
+          ? 'PLAY'
           : phase === 'spinning'
-            ? 'SPIN'
+            ? 'DRAW'
             : phase === 'ready'
-              ? 'ITEM · I'
+              ? '籤 · I'
               : `${Math.min(chargeCount, maxCharges)}/${maxCharges}`}
       </span>
     </button>

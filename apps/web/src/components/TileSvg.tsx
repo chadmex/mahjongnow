@@ -4,10 +4,10 @@ import type { TileKind } from '@mahjongnow/engine';
 
 const CHINESE_NUMERALS = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
 
-const INK = '#181a1d';
-const RED = '#b52b22';
-const GREEN = '#156a4b';
-const BLUE = '#194575';
+const INK = '#1a1816';
+const RED = '#a8231c';
+const GREEN = '#135c40';
+const BLUE = '#183d6b';
 
 function renderDot(cx: number, cy: number, r: number, color: string, key: string) {
   return (
@@ -23,11 +23,22 @@ function renderDots(rank: number) {
   if (rank === 1) {
     return (
       <g>
-        <circle cx={32} cy={44} r={19.5} fill={RED} opacity={0.1} />
-        <circle cx={32} cy={44} r={17.5} fill="none" stroke={GREEN} strokeWidth={2.4} strokeDasharray="3.8 2.2" />
-        <circle cx={32} cy={44} r={12.2} fill={RED} />
-        <circle cx={32} cy={44} r={7.6} fill="none" stroke="#fbf7ee" strokeWidth={1.7} />
-        <circle cx={32} cy={44} r={3.4} fill="#fbf7ee" />
+        <circle cx={32} cy={44} r={19.5} fill={RED} opacity={0.08} />
+        {[0, 45, 90, 135, 180, 225, 270, 315].map((deg, i) => {
+          const rad = (deg * Math.PI) / 180;
+          const px = 32 + Math.cos(rad) * 14.5;
+          const py = 44 + Math.sin(rad) * 14.5;
+          return (
+            <g key={deg}>
+              <circle cx={px} cy={py} r={3.4} fill={i % 2 === 0 ? GREEN : BLUE} />
+              <circle cx={px} cy={py} r={1.4} fill="#fbf7ee" />
+            </g>
+          );
+        })}
+        <circle cx={32} cy={44} r={12.8} fill="none" stroke={GREEN} strokeWidth={1.3} />
+        <circle cx={32} cy={44} r={10.8} fill={RED} />
+        <circle cx={32} cy={44} r={6.6} fill="none" stroke="#fbf7ee" strokeWidth={1.5} />
+        <circle cx={32} cy={44} r={2.8} fill="#fbf7ee" />
       </g>
     );
   }

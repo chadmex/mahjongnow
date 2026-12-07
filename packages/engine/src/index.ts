@@ -5,3 +5,4 @@ export * from './evaluator.js';
 export * from './game.js';
 export * from './bot.js';
 export * from './coach.js';
+export * from './ranking.js';

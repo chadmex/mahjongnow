@@ -140,7 +140,7 @@ export function LearnModal({ open, onClose, activeRuleset = 'hk-136-v1' }: Learn
           <div className="mj-modal-title">
             <BookOpen size={18} />
             <div>
-              <h2>How to Play — 7 Rulesets &amp; VR Fun Mode</h2>
+              <h2>Parlor House Rules — 7 Regional Rulesets</h2>
               <p>HK Classic · HK New 18 · Riichi · MCR · ORAMA 18 · SG/MY Animals · Taiwan 16</p>
             </div>
           </div>

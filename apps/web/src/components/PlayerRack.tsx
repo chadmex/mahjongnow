@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatTileName } from '@mahjongnow/engine';
 import type { TileInstance, TileKind } from '@mahjongnow/engine';
 import { soundEngine } from '../lib/sound';
@@ -13,6 +13,7 @@ interface DragState {
   startTime: number;
   dx: number;
   dy: number;
+  vx: number;
   dragging: boolean;
   readyToDiscard: boolean;
 }
@@ -21,22 +22,19 @@ export interface PlayerRackProps {
   tiles: TileInstance[];
   drawnTileId: number | null;
   selectedTileId: number | null;
+  preDiscardTileId?: number | null;
+  claimPreviewTileIds?: Set<number> | null;
   canDiscard: boolean;
-  /** When declaring Riichi, only tiles in this set can be chosen */
   riichiAllowedTileIds?: Set<number> | null;
-  /** When already locked in Riichi, only this tile (newly drawn) can be discarded */
   lockedTileId?: number | null;
-  /** Guaranteed-safe (Genbutsu) tiles when an opponent is in Riichi */
   safeTileKinds?: Set<TileKind> | null;
-  /** Recommended discard tile from the local AI Hand Coach */
   coachRecommendedTileId?: number | null;
   coachMode?: 'sensei' | 'devil' | null;
-  /** Visible counts of each tile kind on table + own hand for instant X/4 dead-tile awareness */
   visibleTileCounts?: Map<TileKind, number>;
-  /** Compact 16/17-tile spacing for Taiwanese 16-Tile mode */
   isSixteenTile?: boolean;
   onSelectTile: (tileId: number | null) => void;
   onHoverTile?: (tileId: number | null) => void;
+  onTogglePreDiscard?: (tileId: number) => void;
   onDiscardTile: (tileId: number) => void;
 }
 
@@ -49,6 +47,8 @@ export function PlayerRack({
   tiles,
   drawnTileId,
   selectedTileId,
+  preDiscardTileId = null,
+  claimPreviewTileIds = null,
   canDiscard,
   riichiAllowedTileIds = null,
   lockedTileId = null,
@@ -59,14 +59,16 @@ export function PlayerRack({
   isSixteenTile = false,
   onSelectTile,
   onHoverTile,
+  onTogglePreDiscard,
   onDiscardTile,
 }: PlayerRackProps) {
   const [drag, setDrag] = useState<DragState | null>(null);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [launchingTileId, setLaunchingTileId] = useState<number | null>(null);
   const buttonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const prevPositionsRef = useRef<Map<number, number>>(new Map());
   const suppressNextClickRef = useRef<number | null>(null);
   const suppressTimerRef = useRef<number | null>(null);
-  const flickTimerRef = useRef<number | null>(null);
   const lastTapRef = useRef<{ tileId: number; at: number } | null>(null);
 
   const orderedTiles = useMemo(() => {
@@ -86,28 +88,53 @@ export function PlayerRack({
     [orderedTiles],
   );
 
+  // Smooth FLIP horizontal slide whenever hand re-sorts after discard or draw insertion!
+  useLayoutEffect(() => {
+    const reduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const nextPositions = new Map<number, number>();
+    for (const [id, el] of buttonRefs.current.entries()) {
+      const rect = el.getBoundingClientRect();
+      nextPositions.set(id, rect.left);
+      if (!reduced) {
+        const prevLeft = prevPositionsRef.current.get(id);
+        if (prevLeft !== undefined) {
+          const deltaX = prevLeft - rect.left;
+          if (Math.abs(deltaX) > 3 && Math.abs(deltaX) < 620) {
+            el.animate(
+              [
+                { transform: `translate3d(${deltaX}px, 0, 0)` },
+                { transform: 'translate3d(0, 0, 0)' },
+              ],
+              { duration: 210, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+            );
+          }
+        }
+      }
+    }
+    prevPositionsRef.current = nextPositions;
+  }, [flatIds]);
+
   useEffect(() => {
     if (launchingTileId !== null && !tiles.some((t) => t.id === launchingTileId)) {
       setLaunchingTileId(null);
     }
   }, [tiles, launchingTileId]);
 
-  // Safety fallback: if server rejects a flick discard, never leave a tile permanently hidden!
   useEffect(() => {
     if (launchingTileId === null) return;
     const t = window.setTimeout(() => setLaunchingTileId(null), 480);
     return () => window.clearTimeout(t);
   }, [launchingTileId]);
 
-  // Clear any in-flight drag immediately if turn ends or discard becomes illegal
   useEffect(() => {
     if (!canDiscard) setDrag(null);
   }, [canDiscard]);
 
-  // Clear pending timers cleanly on unmount
   useEffect(() => {
     return () => {
-      if (flickTimerRef.current !== null) window.clearTimeout(flickTimerRef.current);
       if (suppressTimerRef.current !== null) window.clearTimeout(suppressTimerRef.current);
     };
   }, []);
@@ -121,16 +148,13 @@ export function PlayerRack({
     [riichiAllowedTileIds, lockedTileId, canDiscard],
   );
 
+  // Zero-latency frame-0 flick commit (no artificial 88ms delay!)
   const triggerFlickDiscard = useCallback(
     (tileId: number) => {
       if (isTileBlocked(tileId)) return;
       setLaunchingTileId(tileId);
       onSelectTile(null);
-      if (flickTimerRef.current !== null) window.clearTimeout(flickTimerRef.current);
-      flickTimerRef.current = window.setTimeout(() => {
-        flickTimerRef.current = null;
-        onDiscardTile(tileId);
-      }, 88);
+      onDiscardTile(tileId);
     },
     [isTileBlocked, onDiscardTile, onSelectTile],
   );
@@ -142,7 +166,7 @@ export function PlayerRack({
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      // ignore synthetic or unsupported pointer capture
+      // ignore
     }
     setDrag({
       tileId: tile.id,
@@ -153,15 +177,31 @@ export function PlayerRack({
       startTime: performance.now(),
       dx: 0,
       dy: 0,
+      vx: 0,
       dragging: false,
       readyToDiscard: false,
     });
   };
 
   const handlePointerMove = (tile: TileInstance, e: React.PointerEvent<HTMLButtonElement>) => {
+    // Balatro-style live 2-axis specular tilt when hovering with mouse (not dragging)
+    if (!drag && e.pointerType === 'mouse') {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const u = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        const v = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+        e.currentTarget.style.setProperty('--tile-tilt-y', `${(u * 7).toFixed(2)}deg`);
+        e.currentTarget.style.setProperty('--tile-tilt-x', `${(-v * 6).toFixed(2)}deg`);
+        e.currentTarget.style.setProperty('--sheen-x', `${Math.round((u * 0.5 + 0.5) * 100)}%`);
+        e.currentTarget.style.setProperty('--sheen-y', `${Math.round((v * 0.5 + 0.5) * 100)}%`);
+      }
+      return;
+    }
+
     if (!drag || drag.tileId !== tile.id || drag.pointerId !== e.pointerId) return;
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
+    const vx = dx - drag.dx;
     const upward = -dy;
     const dragging = drag.dragging || (upward > DRAG_ACTIVATION_PX && upward > Math.abs(dx) * 0.65);
     const elapsed = Math.max(1, performance.now() - drag.startTime);
@@ -171,12 +211,19 @@ export function PlayerRack({
       (upward >= FLICK_DISTANCE_PX ||
         (upward >= FLICK_MIN_DIST_FOR_VELOCITY_PX && velocityUp >= FLICK_VELOCITY_PX_PER_MS));
 
+    // Rising-edge magnetic detent tick when crossing commit threshold!
+    if (readyToDiscard && !drag.readyToDiscard) {
+      soundEngine.playDetentTick();
+      soundEngine.haptic(8);
+    }
+
     setDrag((prev) =>
       prev
         ? {
             ...prev,
             dx,
             dy: Math.min(18, dy),
+            vx: prev.vx * 0.55 + vx * 0.45,
             dragging,
             readyToDiscard,
           }
@@ -231,6 +278,12 @@ export function PlayerRack({
       return;
     }
     if (isTileBlocked(tile.id)) return;
+
+    // Off-turn click arms / disarms Lichess-style Pre-Discard (if enabled)
+    if (!canDiscard && onTogglePreDiscard && lockedTileId === null) {
+      onTogglePreDiscard(tile.id);
+      return;
+    }
 
     const isCoarsePointer =
       typeof window !== 'undefined' &&
@@ -288,8 +341,17 @@ export function PlayerRack({
     }
   };
 
-  const renderTileButton = (tile: TileInstance, isDrawn: boolean) => {
+  const activeFocusIdx =
+    hoveredIdx !== null
+      ? hoveredIdx
+      : selectedTileId !== null
+        ? flatIds.indexOf(selectedTileId)
+        : -1;
+
+  const renderTileButton = (tile: TileInstance, isDrawn: boolean, flatIndex: number) => {
     const isSelected = selectedTileId === tile.id;
+    const isPreDiscard = preDiscardTileId !== null && preDiscardTileId === tile.id;
+    const isClaimPreview = Boolean(claimPreviewTileIds?.has(tile.id));
     const isDraggingThis = drag?.tileId === tile.id && drag.dragging;
     const isLaunching = launchingTileId === tile.id;
     const blocked = isTileBlocked(tile.id);
@@ -298,15 +360,27 @@ export function PlayerRack({
     const isCoachPick = coachRecommendedTileId !== null && coachRecommendedTileId === tile.id;
     const seenCount = visibleTileCounts?.get(tile.kind) ?? 0;
 
-    let dragStyle: React.CSSProperties | undefined;
+    // Balatro Neighbor Parting: siblings shift subtly away from hovered/selected tile!
+    let neighborShiftPx = 0;
+    if (!isDraggingThis && activeFocusIdx >= 0 && activeFocusIdx !== flatIndex) {
+      const dist = flatIndex - activeFocusIdx;
+      if (Math.abs(dist) === 1) neighborShiftPx = dist > 0 ? 4.5 : -4.5;
+      else if (Math.abs(dist) === 2) neighborShiftPx = dist > 0 ? 1.5 : -1.5;
+    }
+
+    let tileStyle: React.CSSProperties | undefined;
     if (isDraggingThis && drag) {
-      const tilt = Math.max(-12, Math.min(12, drag.dx * 0.14));
-      const scale = drag.readyToDiscard ? 1.09 : 1.04;
-      dragStyle = {
-        transform: `translate3d(${drag.dx * 0.35}px, ${drag.dy}px, 0) rotate(${tilt}deg) scale(${scale})`,
+      const sway = Math.max(-16, Math.min(16, drag.dx * 0.08 + drag.vx * 0.85));
+      const scale = drag.readyToDiscard ? 1.1 : 1.04;
+      tileStyle = {
+        transform: `translate3d(${drag.dx * 0.35}px, ${drag.dy}px, 0) rotate(${sway.toFixed(1)}deg) scale(${scale})`,
         transition: 'none',
         zIndex: 40,
       };
+    } else if (neighborShiftPx !== 0) {
+      tileStyle = {
+        '--part-x': `${neighborShiftPx}px`,
+      } as React.CSSProperties;
     }
 
     return (
@@ -321,6 +395,8 @@ export function PlayerRack({
         className={[
           'mj-rack-tile-btn',
           isSelected ? 'is-selected' : '',
+          isPreDiscard ? 'is-pre-discard' : '',
+          isClaimPreview ? 'is-claim-preview' : '',
           isDrawn ? 'is-drawn-slot' : '',
           isDraggingThis ? 'is-dragging' : '',
           isDraggingThis && drag?.readyToDiscard ? 'is-ready-discard' : '',
@@ -331,10 +407,10 @@ export function PlayerRack({
         ]
           .filter(Boolean)
           .join(' ')}
-        style={dragStyle}
-        aria-pressed={isSelected}
-        aria-label={`${formatTileName(tile.kind)}${isDrawn ? ' (Newly drawn)' : ''}${isSafe ? ' (Safe)' : ''}${isSelected ? ' (Selected)' : ''}`}
-        title={`${formatTileName(tile.kind)} · ${seenCount}/4 seen`}
+        style={tileStyle}
+        aria-pressed={isSelected || isPreDiscard}
+        aria-label={`${formatTileName(tile.kind)}${isDrawn ? ' (Newly drawn)' : ''}${isSafe ? ' (Safe)' : ''}${isPreDiscard ? ' (Queued discard)' : ''}${isSelected ? ' (Selected)' : ''}`}
+        title={`${formatTileName(tile.kind)} · ${seenCount}/4 seen${!canDiscard && onTogglePreDiscard ? ' · Click to queue pre-discard' : ''}`}
         data-tile-id={tile.id}
         data-tile-kind={tile.kind}
         onPointerDown={(e) => handlePointerDown(tile, e)}
@@ -342,31 +418,46 @@ export function PlayerRack({
         onPointerUp={(e) => handlePointerEnd(tile, e, false)}
         onPointerCancel={(e) => handlePointerEnd(tile, e, true)}
         onLostPointerCapture={() => setDrag((cur) => (cur?.tileId === tile.id ? null : cur))}
-        onMouseEnter={() => onHoverTile?.(tile.id)}
-        onMouseLeave={() => onHoverTile?.(null)}
+        onMouseEnter={() => {
+          setHoveredIdx(flatIndex);
+          onHoverTile?.(tile.id);
+          if (!blocked) {
+            soundEngine.playRackHoverTick(flatIndex, flatIds.length);
+          }
+        }}
+        onMouseLeave={(e) => {
+          setHoveredIdx((prev) => (prev === flatIndex ? null : prev));
+          e.currentTarget.style.removeProperty('--tile-tilt-x');
+          e.currentTarget.style.removeProperty('--tile-tilt-y');
+          onHoverTile?.(null);
+        }}
         onClick={(e) => handleTileClick(tile, e)}
         onKeyDown={(e) => handleKeyDown(tile, e)}
       >
-        {isDrawn && isSafe ? (
+        {isPreDiscard ? (
+          <span className="mj-prediscard-badge" title="Queued for instant discard on your turn">
+            QUEUE
+          </span>
+        ) : isDrawn && isSafe ? (
           <span
             className="mj-drawn-badge is-safe-combo"
-            title="Newly drawn & guaranteed safe (Genbutsu) against Riichi"
+            title="Newly drawn and guaranteed safe against Riichi"
           >
             NEW·SAFE
           </span>
         ) : isDrawn ? (
           <span className="mj-drawn-badge">NEW</span>
         ) : isSafe ? (
-          <span className="mj-safe-badge" title="Guaranteed safe (Genbutsu) against Riichi">
+          <span className="mj-safe-badge" title="Guaranteed safe against Riichi">
             SAFE
           </span>
         ) : null}
         {isCoachPick && (
           <span
             className={`mj-coach-pip is-${coachMode ?? 'sensei'}`}
-            title={coachMode === 'devil' ? 'Shoulder Devil pick' : 'Pro Sensei pick'}
+            title={coachMode === 'devil' ? 'Gambler recommendation' : 'Scholar recommendation'}
           >
-            {coachMode === 'devil' ? '😈' : '🥋'}
+            {coachMode === 'devil' ? '賭' : '師'}
           </span>
         )}
         {isSelected && seenCount > 0 && (
@@ -377,7 +468,7 @@ export function PlayerRack({
         <MahjongTile
           kind={tile.kind}
           size="rack"
-          selected={isSelected}
+          selected={isSelected || isClaimPreview}
           drawn={isDrawn}
           interactive={!blocked}
         />
@@ -400,7 +491,7 @@ export function PlayerRack({
         <span>
           {drag?.readyToDiscard
             ? riichiAllowedTileIds
-              ? 'Release to Declare Riichi!'
+              ? 'Release to Declare Riichi'
               : 'Release to Discard'
             : riichiAllowedTileIds
               ? 'Flick Up to Declare Riichi'
@@ -414,13 +505,13 @@ export function PlayerRack({
         aria-label="Your concealed hand"
       >
         <div className="mj-rack-main">
-          {orderedTiles.main.map((tile) => renderTileButton(tile, false))}
+          {orderedTiles.main.map((tile, idx) => renderTileButton(tile, false, idx))}
         </div>
 
         {orderedTiles.drawn && (
           <div className="mj-rack-drawn-group" aria-label="Newly drawn tile">
             <span className="mj-rack-divider" aria-hidden="true" />
-            {renderTileButton(orderedTiles.drawn, true)}
+            {renderTileButton(orderedTiles.drawn, true, orderedTiles.main.length)}
           </div>
         )}
       </div>

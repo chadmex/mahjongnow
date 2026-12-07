@@ -6,29 +6,39 @@ import cookie from '@fastify/cookie';
 import websocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { isValidRulesetId } from '@mahjongnow/engine';
+import {
+  PARLOR_STAMPS,
+  SHOP_CHIP_PACKS,
+  STAKE_TIERS,
+  getShopPackById,
+  isValidRulesetId,
+  isValidStakeTierId,
+} from '@mahjongnow/engine';
 import type {
   AmbientPresetId,
   BotSpeedMode,
+  MatchIntegrityMode,
   PartyModifiers,
   PlayerAction,
   RoomMode,
   RulesetId,
   SeatActivityKind,
   SeatIndex,
+  StakeTierId,
   TileKind,
   VrAvatarStyle,
 } from '@mahjongnow/engine';
 import { RoomManager } from './rooms.js';
 import type { RoomManagerOptions, ServerChaosKind } from './rooms.js';
 import { SessionStore } from './sessions.js';
-import type { GuestSession } from './sessions.js';
+import type { GuestSession, SessionStoreOptions } from './sessions.js';
 
 export const SESSION_COOKIE_NAME = 'mahjongnow_sid';
 export const SESSION_HEADER_NAME = 'x-mahjongnow-session';
 
 export interface BuildServerOptions {
   roomManagerOptions?: RoomManagerOptions;
+  sessionStoreOptions?: SessionStoreOptions;
   serveStaticDir?: string;
   corsOrigins?: string[];
 }
@@ -80,15 +90,20 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
   rooms: RoomManager;
 }> {
   const app = Fastify({ logger: false, trustProxy: true });
-  const sessions = new SessionStore();
+  const sessions = new SessionStore(options.sessionStoreOptions);
   const rooms = new RoomManager({
     ...options.roomManagerOptions,
     lookupGuestName: (guestId) => sessions.getByGuestId(guestId)?.name ?? null,
+    lookupPlayerWallet: (guestId) => sessions.getWalletSummary(guestId),
+    lookupSeatWalletBadge: (targetGuestId, viewerGuestId) =>
+      sessions.getSeatWalletBadge(targetGuestId, viewerGuestId),
+    settlePlayerHand: (guestId, input) => sessions.settleHandForPlayer(guestId, input),
   });
   const allowedOrigins = parseAllowedOrigins(options.corsOrigins);
+  // 30-day session retention so persistent chips, Kowloon Seals & Nemesis ledgers survive across weeks!
   const sessionGcTimer = setInterval(() => {
-    sessions.pruneStale(24 * 60 * 60 * 1000);
-  }, 30 * 60 * 1000);
+    sessions.pruneStale(30 * 24 * 60 * 60 * 1000);
+  }, 60 * 60 * 1000);
   sessionGcTimer.unref?.();
 
   await app.register(cookie);
@@ -190,6 +205,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       name: session.name,
       avatarStyle: session.avatarStyle,
       wsToken: session.token,
+      wallet: sessions.getWalletSummary(session.guestId),
     };
   });
 
@@ -207,10 +223,195 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       name: session.name,
       avatarStyle: session.avatarStyle,
       wsToken: session.token,
+      wallet: sessions.getWalletSummary(session.guestId),
     };
   });
 
-  // Create room (solo, private, or zero-player AI Chaos Cage Match) with selectable ruleset & optional wall seed
+  // =========================================================================
+  // Parlor Bankroll, 24h Tea Break Ad Refill, Cashier Cage & Leaderboard APIs
+  // =========================================================================
+  app.get('/api/wallet', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    const hasStripe = Boolean(process.env.STRIPE_SECRET_KEY?.trim());
+    return {
+      wallet: sessions.getWalletSummary(session.guestId),
+      packs: SHOP_CHIP_PACKS,
+      stakeTiers: STAKE_TIERS,
+      stamps: PARLOR_STAMPS,
+      checkoutMode: hasStripe ? 'stripe' : 'demo',
+    };
+  });
+
+  app.post('/api/wallet/ad/start', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    const res = sessions.startAdReplenish(session.token);
+    if (!res.ok) {
+      return reply.code(res.nextAdReplenishAt ? 429 : 400).send(res);
+    }
+    return res;
+  });
+
+  app.post<{ Body: { adSessionId?: string } }>('/api/wallet/ad/claim', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    const adSessionId =
+      typeof request.body?.adSessionId === 'string' ? request.body.adSessionId.trim() : '';
+    if (!adSessionId) {
+      return reply.code(400).send({ error: 'Missing adSessionId.' });
+    }
+    const res = sessions.claimAdReplenish(session.token, adSessionId);
+    if (!res.ok) {
+      return reply.code(res.nextAdReplenishAt ? 429 : 400).send(res);
+    }
+    rooms.broadcastWalletRefresh(session.guestId);
+    return res;
+  });
+
+  app.post<{ Body: { packId?: string; returnUrl?: string } }>(
+    '/api/wallet/checkout',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      const packId = typeof request.body?.packId === 'string' ? request.body.packId.trim() : '';
+      const pack = getShopPackById(packId);
+      if (!pack) {
+        return reply.code(400).send({ error: 'Unknown chip rack selected.' });
+      }
+
+      const stripeKey = process.env.STRIPE_SECRET_KEY?.trim();
+      if (stripeKey) {
+        try {
+          const originHeader = request.headers.origin;
+          const baseReturn =
+            typeof request.body?.returnUrl === 'string' && /^https?:\/\//i.test(request.body.returnUrl)
+              ? request.body.returnUrl.replace(/\/+$/, '')
+              : originHeader && /^https?:\/\//i.test(originHeader)
+                ? originHeader.replace(/\/+$/, '')
+                : `${isHttpsRequest(request) ? 'https' : 'http'}://${request.headers.host ?? 'localhost:5173'}`;
+
+          const params = new URLSearchParams();
+          params.set('mode', 'payment');
+          params.set('payment_method_types[0]', 'card');
+          params.set('line_items[0][price_data][currency]', 'usd');
+          params.set('line_items[0][price_data][unit_amount]', String(pack.priceUsdCents));
+          params.set(
+            'line_items[0][price_data][product_data][name]',
+            `MahjongNOW ${pack.name} (${pack.chips.toLocaleString()} Parlor Chips)`,
+          );
+          params.set('line_items[0][quantity]', '1');
+          params.set('metadata[packId]', pack.id);
+          params.set('metadata[guestId]', session.guestId);
+          params.set('success_url', `${baseReturn}/?checkout_success=1&session_id={CHECKOUT_SESSION_ID}`);
+          params.set('cancel_url', `${baseReturn}/?checkout_cancel=1`);
+
+          const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${stripeKey}`,
+              'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body: params.toString(),
+          });
+          const data = (await stripeRes.json()) as { url?: string; id?: string; error?: { message?: string } };
+          if (!stripeRes.ok || !data.url) {
+            return reply.code(502).send({
+              error: data.error?.message ?? 'Unable to create Stripe checkout session.',
+            });
+          }
+          return { mode: 'stripe', checkoutUrl: data.url, checkoutId: data.id };
+        } catch {
+          return reply.code(502).send({ error: 'Payment gateway temporarily unreachable.' });
+        }
+      }
+
+      // Demo Cashier Mode (clearly labeled in UI when STRIPE_SECRET_KEY is not configured)
+      const granted = sessions.grantPurchasedPack(session.token, pack.id);
+      if (!granted.ok) {
+        return reply.code(400).send({ error: granted.error });
+      }
+      rooms.broadcastWalletRefresh(session.guestId);
+      return {
+        mode: 'demo',
+        wallet: granted.wallet,
+        pack: granted.pack,
+      };
+    },
+  );
+
+  app.post<{ Body: { sessionId?: string } }>('/api/wallet/stripe/verify', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    const stripeKey = process.env.STRIPE_SECRET_KEY?.trim();
+    const sessionId = typeof request.body?.sessionId === 'string' ? request.body.sessionId.trim() : '';
+    if (!stripeKey) {
+      return reply.code(400).send({ error: 'Stripe verification is not enabled on this server.' });
+    }
+    if (!sessionId || !/^cs_[a-zA-Z0-9_]+$/.test(sessionId)) {
+      return reply.code(400).send({ error: 'Invalid Stripe checkout session ID.' });
+    }
+    try {
+      const res = await fetch(
+        `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
+        {
+          headers: { Authorization: `Bearer ${stripeKey}` },
+        },
+      );
+      const data = (await res.json()) as {
+        payment_status?: string;
+        metadata?: { packId?: string; guestId?: string };
+      };
+      if (!res.ok || data.payment_status !== 'paid') {
+        return reply.code(402).send({ error: 'Checkout session is not marked paid yet.' });
+      }
+      const packId = data.metadata?.packId;
+      if (!packId) {
+        return reply.code(400).send({ error: 'Checkout metadata missing chip rack ID.' });
+      }
+      const granted = sessions.grantPurchasedPack(session.token, packId, sessionId);
+      if (!granted.ok) {
+        return reply.code(400).send({ error: granted.error });
+      }
+      rooms.broadcastWalletRefresh(session.guestId);
+      return granted;
+    } catch {
+      return reply.code(502).send({ error: 'Failed to verify payment with Stripe.' });
+    }
+  });
+
+  app.post<{ Body: { grade?: 'optimal' | 'runner_up' } }>(
+    '/api/wallet/daily-reward',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      const grade = request.body?.grade === 'runner_up' ? 'runner_up' : 'optimal';
+      const res = sessions.claimDailyPuzzleReward(session.token, grade);
+      if (!res.ok) {
+        return reply.code(400).send(res);
+      }
+      rooms.broadcastWalletRefresh(session.guestId);
+      return res;
+    },
+  );
+
+  app.patch<{ Body: { stampId?: string | null } }>('/api/wallet/stamp', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    const stampId =
+      request.body?.stampId === null
+        ? null
+        : typeof request.body?.stampId === 'string'
+          ? request.body.stampId
+          : null;
+    const wallet = sessions.setPinnedStamp(session.token, stampId);
+    if (!wallet) return reply.code(400).send({ error: 'Session not found.' });
+    rooms.broadcastWalletRefresh(session.guestId);
+    return { wallet };
+  });
+
+  app.get('/api/leaderboard', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    return {
+      entries: sessions.getLeaderboard(session.guestId),
+      viewerWallet: sessions.getWalletSummary(session.guestId),
+    };
+  });
+
+  // Create room (solo, private, or zero-player AI Cage Match) with ruleset, stake tier & integrity mode
   app.post<{
     Body: {
       mode?: RoomMode;
@@ -219,6 +420,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       seed?: string;
       botSpeed?: BotSpeedMode;
       partyModifiers?: PartyModifiers;
+      stakeTier?: StakeTierId;
+      integrityMode?: MatchIntegrityMode;
     };
   }>('/api/rooms', async (request, reply) => {
     const session = resolveSession(request, reply);
@@ -234,12 +437,55 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     const rulesetId: RulesetId = isValidRulesetId(request.body?.rulesetId)
       ? request.body.rulesetId
       : 'hk-136-v1';
+    const stakeTier: StakeTierId | undefined = isValidStakeTierId(request.body?.stakeTier)
+      ? request.body.stakeTier
+      : undefined;
+    const integrityMode: MatchIntegrityMode | undefined =
+      request.body?.integrityMode === 'backroom_chaos'
+        ? 'backroom_chaos'
+        : request.body?.integrityMode === 'parlor_stakes'
+          ? 'parlor_stakes'
+          : undefined;
     const state = rooms.createRoom(session, mode, rulesetId, {
       seed: typeof request.body?.seed === 'string' ? request.body.seed : undefined,
       botSpeed: request.body?.botSpeed,
       partyModifiers: request.body?.partyModifiers,
+      stakeTier,
+      integrityMode,
     });
     return reply.code(201).send(state);
+  });
+
+  // Update stake tier & integrity mode (Parlor Stakes vs Backroom Chaos) in private lobby
+  app.patch<{
+    Params: { code: string };
+    Body: { stakeTier?: StakeTierId; integrityMode?: MatchIntegrityMode };
+  }>('/api/rooms/:code/economy', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    const res = rooms.setRoomEconomyConfig(request.params.code, session, {
+      stakeTier: request.body?.stakeTier,
+      integrityMode: request.body?.integrityMode,
+    });
+    if (!res.ok) {
+      return reply.code(400).send({ error: res.error });
+    }
+    return res.state;
+  });
+
+  // Match-End 1-Click Rematch & Double Stakes (加底 ×2) vote
+  app.post<{
+    Params: { code: string };
+    Body: { ready?: boolean; doubleStakes?: boolean };
+  }>('/api/rooms/:code/rematch-vote', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    const res = rooms.toggleRematchVote(request.params.code, session, {
+      ready: Boolean(request.body?.ready ?? true),
+      doubleStakes: Boolean(request.body?.doubleStakes),
+    });
+    if (!res.ok) {
+      return reply.code(400).send({ error: res.error });
+    }
+    return res.state;
   });
 
   // 5th-Friend Spectator Bot Hot-Swap: take over any bot seat mid-match!
@@ -565,6 +811,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             roamZ?: number;
             roamRotY?: number;
             emote?: string | null;
+            hoverSlot?: number | null;
           };
 
           if (parsed.type === 'ping') {
@@ -789,6 +1036,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
               roamZ: parsed.roamZ,
               roamRotY: parsed.roamRotY,
               emote: parsed.emote,
+              hoverSlot: parsed.hoverSlot,
             });
             return;
           }
@@ -900,6 +1148,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
 
   app.addHook('onClose', async () => {
     clearInterval(sessionGcTimer);
+    sessions.dispose();
     rooms.dispose();
   });
 

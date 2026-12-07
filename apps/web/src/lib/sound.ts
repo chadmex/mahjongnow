@@ -6,7 +6,10 @@
 class MahjongSoundEngine {
   private ctx: AudioContext | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
+  private parlorReverb: ConvolverNode | null = null;
+  private reverbSend: GainNode | null = null;
   private recordDest: MediaStreamAudioDestinationNode | null = null;
+  private duckListener: ((depth: number, holdMs: number) => void) | null = null;
   private enabled = true;
   private voiceCalloutsEnabled = false;
   private gestureUnlocked = false;
@@ -101,6 +104,19 @@ class MahjongSoundEngine {
     return this.recordDest?.stream ?? null;
   }
 
+  /** Share single AudioContext + sidechain ducking hook with AmbientRadioEngine */
+  getSharedContext(): AudioContext | null {
+    return this.getContext(true);
+  }
+
+  registerBgmDuckHook(fn: ((depth: number, holdMs: number) => void) | null): void {
+    this.duckListener = fn;
+  }
+
+  duckBgm(depth = 0.25, holdMs = 850): void {
+    this.duckListener?.(depth, holdMs);
+  }
+
   private getOutputNode(ctx: AudioContext): AudioNode {
     if (!this.masterLimiter) {
       const comp = ctx.createDynamicsCompressor();
@@ -113,6 +129,52 @@ class MahjongSoundEngine {
       this.masterLimiter = comp;
     }
     return this.masterLimiter;
+  }
+
+  /** Procedural 190ms exponentially-decayed stereo Kowloon parlor room impulse response */
+  private getParlorReverbSend(ctx: AudioContext): AudioNode {
+    if (!this.reverbSend) {
+      const convolver = ctx.createConvolver();
+      const length = Math.floor(ctx.sampleRate * 0.19);
+      const ir = ctx.createBuffer(2, length, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch += 1) {
+        const data = ir.getChannelData(ch);
+        for (let i = 0; i < length; i += 1) {
+          const decay = Math.pow(1 - i / length, 3.2);
+          data[i] = (Math.random() * 2 - 1) * decay * 0.45;
+        }
+      }
+      convolver.buffer = ir;
+
+      const send = ctx.createGain();
+      send.gain.value = 0.16;
+      send.connect(convolver);
+      convolver.connect(this.getOutputNode(ctx));
+      this.parlorReverb = convolver;
+      this.reverbSend = send;
+    }
+    return this.reverbSend;
+  }
+
+  private routeSpatial(ctx: AudioContext, pan: number, withReverb = true): AudioNode {
+    const out = this.getOutputNode(ctx);
+    const dest: AudioNode =
+      typeof ctx.createStereoPanner === 'function' && Math.abs(pan) > 0.01
+        ? (() => {
+            const p = ctx.createStereoPanner();
+            p.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, pan)), ctx.currentTime);
+            p.connect(out);
+            if (withReverb) p.connect(this.getParlorReverbSend(ctx));
+            return p;
+          })()
+        : (() => {
+            const g = ctx.createGain();
+            g.gain.value = 1;
+            g.connect(out);
+            if (withReverb) g.connect(this.getParlorReverbSend(ctx));
+            return g;
+          })();
+    return dest;
   }
 
   private getContext(allowSuspended = false): AudioContext | null {
@@ -135,74 +197,166 @@ class MahjongSoundEngine {
     return this.ctx;
   }
 
-  /** Crisp acrylic/ivory tap when selecting a tile */
+  /** Crisp carved-ivory fingernail tap when selecting a tile */
   playSelect(): void {
     const ctx = this.getContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+    const out = this.routeSpatial(ctx, 0, true);
 
+    // 10ms fingernail transient
+    const bufLen = Math.floor(ctx.sampleRate * 0.012);
+    const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < bufLen; i += 1) {
+      d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufLen, 4.2);
+    }
+    const n = ctx.createBufferSource();
+    n.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(3150, now);
+    bp.Q.setValueAtTime(6.5, now);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.15, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.014);
+    n.connect(bp);
+    bp.connect(ng);
+    ng.connect(out);
+    n.start(now);
+
+    // Short resonant bone body ring
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(1650, now);
-    osc.frequency.exponentialRampToValueAtTime(620, now + 0.032);
-
-    gain.gain.setValueAtTime(0.08, now);
-    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.038);
-
+    osc.frequency.setValueAtTime(1920, now);
+    osc.frequency.exponentialRampToValueAtTime(840, now + 0.026);
+    gain.gain.setValueAtTime(0.065, now);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.03);
     osc.connect(gain);
-    gain.connect(this.getOutputNode(ctx));
+    gain.connect(out);
     osc.start(now);
-    osc.stop(now + 0.042);
+    osc.stop(now + 0.032);
+  }
+
+  /** Ultra-quiet pitch-stepped ivory brush tick as cursor glides across hand tiles */
+  playRackHoverTick(index: number, total: number): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const ratio = total > 1 ? index / (total - 1) : 0.5;
+    const pan = (ratio - 0.5) * 0.5;
+    const out = this.routeSpatial(ctx, pan, false);
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const baseFreq = 1650 + ratio * 520;
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.72, now + 0.012);
+    gain.gain.setValueAtTime(0.022, now);
+    gain.gain.exponentialRampToValueAtTime(0.0006, now + 0.014);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.016);
+  }
+
+  /** Crisp magnetic detent snap when upward flick crosses commit threshold */
+  playDetentTick(): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.getOutputNode(ctx);
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1180, now);
+    osc.frequency.exponentialRampToValueAtTime(2420, now + 0.018);
+    gain.gain.setValueAtTime(0.085, now);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.024);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.026);
+  }
+
+  /**
+   * Dual-mode ceramic modal synth + baize-on-wood punch + 14ms neighbor micro-clink
+   * with spatial stereo panning per table seat and subtle 190ms parlor room reverb.
+   */
+  playDiscardAtSeat(
+    side: 'bottom' | 'left' | 'top' | 'right',
+    opts?: { isRiichi?: boolean; hasNeighbor?: boolean; skipHaptic?: boolean },
+  ): void {
+    if (!opts?.skipHaptic && side === 'bottom') this.haptic(opts?.isRiichi ? 18 : 10);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const pan = side === 'left' ? -0.62 : side === 'right' ? 0.62 : 0;
+    const out = this.routeSpatial(ctx, pan, true);
+    const now = ctx.currentTime;
+    const pitchJitter = 0.94 + Math.random() * 0.12;
+    const power = opts?.isRiichi ? 1.32 : side === 'bottom' ? 1.05 : 0.88;
+
+    // 1. Sharp ceramic impact transient through 2 resonant modal filters (2.3kHz + 4.1kHz)
+    const bufferSize = Math.floor(ctx.sampleRate * 0.036);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i += 1) {
+      const env = Math.pow(1 - i / bufferSize, 4.0);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const freqs = [2320 * pitchJitter, 4120 * pitchJitter];
+    freqs.forEach((f, idx) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(f, now);
+      bp.Q.setValueAtTime(idx === 0 ? 11 : 14, now);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime((idx === 0 ? 0.34 : 0.22) * power, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.034);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      src.start(now);
+    });
+
+    // 2. Baize-on-rosewood table body thump (175 -> 68Hz)
+    const bodyOsc = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    bodyOsc.type = 'sine';
+    bodyOsc.frequency.setValueAtTime((opts?.isRiichi ? 195 : 175) * pitchJitter, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(68 * pitchJitter, now + 0.058);
+    bodyGain.gain.setValueAtTime(0.2 * power, now);
+    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.062);
+    bodyOsc.connect(bodyGain);
+    bodyGain.connect(out);
+    bodyOsc.start(now);
+    bodyOsc.stop(now + 0.066);
+
+    // 3. Optional 14ms delayed micro-clink against adjacent river tile
+    if (opts?.hasNeighbor) {
+      const clinkT = now + 0.014;
+      const cOsc = ctx.createOscillator();
+      const cGain = ctx.createGain();
+      cOsc.type = 'triangle';
+      cOsc.frequency.setValueAtTime(3620 * pitchJitter, clinkT);
+      cOsc.frequency.exponentialRampToValueAtTime(2480 * pitchJitter, clinkT + 0.015);
+      cGain.gain.setValueAtTime(0.045 * power, clinkT);
+      cGain.gain.exponentialRampToValueAtTime(0.0008, clinkT + 0.018);
+      cOsc.connect(cGain);
+      cGain.connect(out);
+      cOsc.start(clinkT);
+      cOsc.stop(clinkT + 0.02);
+    }
   }
 
   /** Authentic sharp pitch-shifted ceramic Mahjong tile clack landing on baize felt */
   playDiscard(skipHaptic = false): void {
-    if (!skipHaptic) this.haptic(10);
-    const ctx = this.getContext();
-    if (!ctx) return;
-    const out = this.getOutputNode(ctx);
-    const now = ctx.currentTime;
-    const pitchJitter = 0.93 + Math.random() * 0.14;
-
-    const bufferSize = Math.floor(ctx.sampleRate * 0.042);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i += 1) {
-      const env = Math.pow(1 - i / bufferSize, 3.6);
-      data[i] = (Math.random() * 2 - 1) * env;
-    }
-
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-
-    const bandpass = ctx.createBiquadFilter();
-    bandpass.type = 'bandpass';
-    bandpass.frequency.setValueAtTime(2550 * pitchJitter, now);
-    bandpass.Q.setValueAtTime(4.0, now);
-
-    const noiseGain = ctx.createGain();
-    noiseGain.gain.setValueAtTime(0.36, now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
-
-    noise.connect(bandpass);
-    bandpass.connect(noiseGain);
-    noiseGain.connect(out);
-    noise.start(now);
-
-    const bodyOsc = ctx.createOscillator();
-    const bodyGain = ctx.createGain();
-    bodyOsc.type = 'sine';
-    bodyOsc.frequency.setValueAtTime(255 * pitchJitter, now);
-    bodyOsc.frequency.exponentialRampToValueAtTime(92 * pitchJitter, now + 0.05);
-
-    bodyGain.gain.setValueAtTime(0.17, now);
-    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
-
-    bodyOsc.connect(bodyGain);
-    bodyGain.connect(out);
-    bodyOsc.start(now);
-    bodyOsc.stop(now + 0.06);
+    this.playDiscardAtSeat('bottom', { skipHaptic, hasNeighbor: true });
   }
 
   /** Subtle brushed draw sound */
@@ -240,15 +394,17 @@ class MahjongSoundEngine {
   /** Crisp triple tile clatter for Chow / Pong / Kong calls */
   playClaim(): void {
     this.haptic([12, 30, 12]);
+    this.duckBgm(0.42, 420);
     this.playDiscard(true);
     window.setTimeout(() => this.playDiscard(true), 65);
     window.setTimeout(() => this.playSelect(), 125);
   }
 
-  /** Dramatic Riichi Excalibur stick drop + bright tension chime */
+  /** Dramatic Riichi stick drop + bright tension chime with BGM sidechain duck */
   playRiichi(): void {
     this.haptic([18, 24, 18]);
-    this.playDiscard(true);
+    this.duckBgm(0.22, 950);
+    this.playDiscardAtSeat('bottom', { isRiichi: true, skipHaptic: true });
     const ctx = this.getContext();
     if (!ctx) return;
     const out = this.getOutputNode(ctx);

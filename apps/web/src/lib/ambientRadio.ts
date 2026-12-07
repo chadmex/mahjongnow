@@ -1,4 +1,5 @@
 import type { AmbientPresetId } from '@mahjongnow/engine';
+import { soundEngine } from './sound';
 
 export interface AmbientStationMeta {
   id: AmbientPresetId;
@@ -55,29 +56,62 @@ const CHORDS: Record<AmbientPresetId, number[][]> = {
 class AmbientRadioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private duckGain: GainNode | null = null;
+  private toneFilter: BiquadFilterNode | null = null;
   private rainNode: AudioBufferSourceNode | null = null;
   private stepTimer: ReturnType<typeof setInterval> | null = null;
   private currentPreset: AmbientPresetId | null = null;
   private stepIndex = 0;
   private volume = 0.45;
   private muted = false;
+  private tensionActive = false;
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+      const shared = soundEngine.getSharedContext();
+      if (!shared) return null;
+      this.ctx = shared;
+      this.toneFilter = this.ctx.createBiquadFilter();
+      this.toneFilter.type = 'lowpass';
+      this.toneFilter.frequency.value = this.tensionActive ? 2200 : 1150;
+
+      this.duckGain = this.ctx.createGain();
+      this.duckGain.gain.value = 1;
+
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : this.volume * 0.35;
-      this.masterGain.connect(this.ctx.destination);
+
+      this.masterGain.connect(this.toneFilter);
+      this.toneFilter.connect(this.duckGain);
+      this.duckGain.connect(this.ctx.destination);
+
+      soundEngine.registerBgmDuckHook((depth, holdMs) => this.duck(depth, holdMs));
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  /** Sidechain-ducks BGM smoothly during Riichi, claims, and victories */
+  duck(depth = 0.24, holdMs = 850): void {
+    if (!this.ctx || !this.duckGain) return;
+    const now = this.ctx.currentTime;
+    const g = this.duckGain.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(Math.max(0.1, Math.min(1, depth)), now + 0.035);
+    g.setValueAtTime(Math.max(0.1, Math.min(1, depth)), now + holdMs / 1000);
+    g.linearRampToValueAtTime(1, now + holdMs / 1000 + 0.6);
+  }
+
+  /** Shifts BGM harmonic brightness during Riichi or Sea-Bottom (Last 16 tiles) */
+  setTension(active: boolean): void {
+    this.tensionActive = active;
+    if (this.ctx && this.toneFilter) {
+      this.toneFilter.frequency.setTargetAtTime(active ? 2200 : 1150, this.ctx.currentTime, 0.35);
+    }
   }
 
   /** Synchronously unlock WebAudio inside a click/tap gesture (critical for Safari/Chrome autoplay) */

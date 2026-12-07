@@ -8,24 +8,25 @@ export interface SeatStanding {
   rank: RankOrdinal;
   score: number;
   prevRank: RankOrdinal;
-  rankDelta: number; // positive = climbed ranks
+  rankDelta: number;
   isLeader: boolean;
 }
 
 export interface TableStandings {
   bySeat: Record<SeatIndex, SeatStanding>;
   ordered: SeatStanding[];
-  /** Non-null only when there is a strict #1 score above at least one other player (clean Hand 1 start!) */
   strictLeaderSeat: SeatIndex | null;
-  /** True when the #1 leader changed compared to before `deltas` */
   crownTransferred: boolean;
-  /** True when the same strict #1 defended their crown across `deltas` */
   crownDefended: boolean;
   prevLeaderSeat: SeatIndex | null;
 }
 
 export function formatRankOrdinal(rank: RankOrdinal): string {
   return rank === 1 ? '1st' : rank === 2 ? '2nd' : rank === 3 ? '3rd' : '4th';
+}
+
+export function formatRankNumeral(rank: RankOrdinal): string {
+  return rank === 1 ? 'I' : rank === 2 ? 'II' : rank === 3 ? 'III' : 'IV';
 }
 
 function rankScores(scores: Record<SeatIndex, number>): {
@@ -91,10 +92,8 @@ export function computeSeatStandings(
     .map((s) => bySeat[s])
     .sort((a, b) => a.rank - b.rank || b.score - a.score || a.seat - b.seat);
 
-  const crownTransferred =
-    cur.leader !== null && prev.leader !== cur.leader;
-  const crownDefended =
-    cur.leader !== null && prev.leader === cur.leader && Boolean(handDeltas);
+  const crownTransferred = cur.leader !== null && prev.leader !== cur.leader;
+  const crownDefended = cur.leader !== null && prev.leader === cur.leader && Boolean(handDeltas);
 
   return {
     bySeat,
@@ -108,7 +107,7 @@ export function computeSeatStandings(
 
 export interface PartySuperlative {
   id: string;
-  emoji: string;
+  sealChar: string;
   title: string;
   winnerName: string;
   detail: string;
@@ -131,17 +130,17 @@ export function computeHandSuperlatives(
     if (winStanding.rankDelta >= 2) {
       awards.push({
         id: 'comeback',
-        emoji: '👑',
-        title: 'Comeback Kid',
+        sealChar: '逆',
+        title: 'Table Surge',
         winnerName: winName,
-        detail: `Rocketed up +${winStanding.rankDelta} places!`,
+        detail: `Climbed +${winStanding.rankDelta} places in one hand`,
         tone: 'gold',
       });
     } else if (result.winMethod === 'tsumo') {
       awards.push({
         id: 'tsumo_wizard',
-        emoji: '🍀',
-        title: 'Self-Draw Wizard',
+        sealChar: '摸',
+        title: 'Clean Self-Draw',
         winnerName: winName,
         detail: 'Pulled the winning tile straight off the wall',
         tone: 'emerald',
@@ -151,10 +150,10 @@ export function computeHandSuperlatives(
     if (result.fromSeat !== null) {
       awards.push({
         id: 'donor',
-        emoji: '🎯',
-        title: 'Deal-In Donor',
+        sealChar: '銃',
+        title: 'Tab Settler',
         winnerName: room.seats[result.fromSeat].name,
-        detail: 'Generously handed over the winning discard',
+        detail: 'Dealt the winning discard across the felt',
         tone: 'crimson',
       });
     }
@@ -166,10 +165,10 @@ export function computeHandSuperlatives(
       if (meldKing && meldKing.count >= 2) {
         awards.push({
           id: 'meld_gremlin',
-          emoji: '🦝',
-          title: 'Meld Gremlin',
+          sealChar: '副',
+          title: 'Open-Hand Driver',
           winnerName: room.seats[meldKing.seat].name,
-          detail: `Called ${meldKing.count} open sets this hand`,
+          detail: `Exposed ${meldKing.count} open sets this hand`,
           tone: 'chaos',
         });
       }
@@ -180,17 +179,17 @@ export function computeHandSuperlatives(
       if (riichiLoser !== undefined) {
         awards.push({
           id: 'riichi_sponsor',
-          emoji: '💸',
-          title: '1,000pt Sponsor',
+          sealChar: '立',
+          title: 'Stick Contributor',
           winnerName: room.seats[riichiLoser].name,
-          detail: 'Donated a fresh Riichi stick to the pot',
+          detail: 'Left a fresh 1,000-pt Riichi stick in the pot',
           tone: 'crimson',
         });
       }
     }
   }
 
-  return awards.slice(0, 3);
+  return awards.slice(0, 2);
 }
 
 export type ArcadeItemId =
@@ -204,23 +203,29 @@ export type ArcadeItemId =
 export interface ArcadeItemDef {
   id: ArcadeItemId;
   chaosKind: ChaosEventKind;
-  emoji: string;
+  sealChar: string;
+  chinese: string;
   name: string;
   shortDesc: string;
   rarity: 'common' | 'rare' | 'jackpot';
   autoLeaderTarget?: boolean;
   selfBuff?: boolean;
-  /** Mario Kart rubber-band weights by standing rank (1st -> 4th) */
+  /** Rubber-band fortune-stick weights by standing rank (1st -> 4th) */
   weightsByRank: Record<RankOrdinal, number>;
 }
 
+/**
+ * Kowloon Parlor Kau Cim Fortune Stick Pool (籤筒) — authentic Hong Kong cinema mischief,
+ * zero borrowed Nintendo/GTA names or raw OS emojis.
+ */
 export const ARCADE_ITEMS: readonly ArcadeItemDef[] = [
   {
     id: 'blue_shell',
     chaosKind: 'blue_shell',
-    emoji: '🔵',
-    name: 'Spiny Blue Shell',
-    shortDesc: 'Hunts down 1st place & steals chips!',
+    sealChar: '追',
+    chinese: '追數紅封',
+    name: 'Debt Collector Envelope',
+    shortDesc: 'Tracks down 1st place and collects a parlor surcharge.',
     rarity: 'jackpot',
     autoLeaderTarget: true,
     weightsByRank: { 1: 4, 2: 18, 3: 32, 4: 38 },
@@ -228,18 +233,20 @@ export const ARCADE_ITEMS: readonly ArcadeItemDef[] = [
   {
     id: 'lightning_shrink',
     chaosKind: 'lightning_shrink',
-    emoji: '⚡',
-    name: 'Lightning Chibi',
-    shortDesc: 'Zaps & shrinks everyone into squeaky chibis!',
+    sealChar: '雷',
+    chinese: '雷公符',
+    name: 'Thunder Talisman',
+    shortDesc: 'Jolts the room and shrinks rival regulars to pint-size.',
     rarity: 'jackpot',
     weightsByRank: { 1: 6, 2: 14, 3: 24, 4: 28 },
   },
   {
     id: 'rainbow_star',
     chaosKind: 'rainbow_star',
-    emoji: '⭐',
-    name: 'Rainbow Star Shield',
-    shortDesc: '10s auto-parry invincibility aura!',
+    sealChar: '護',
+    chinese: '護身玉牌',
+    name: 'Temple Jade Ward',
+    shortDesc: '10s golden incense barrier that deflects incoming props.',
     rarity: 'rare',
     selfBuff: true,
     weightsByRank: { 1: 14, 2: 18, 3: 20, 4: 18 },
@@ -247,27 +254,30 @@ export const ARCADE_ITEMS: readonly ArcadeItemDef[] = [
   {
     id: 'blooper_ink',
     chaosKind: 'blooper_ink',
-    emoji: '🐙',
-    name: 'Blooper Squid Ink',
-    shortDesc: 'Splats glossy ink across opponents’ screens!',
+    sealChar: '辣',
+    chinese: '特辣辣椒油',
+    name: 'Hot Chili Oil Splash',
+    shortDesc: 'Splatters dim sum chili oil across rivals’ view.',
     rarity: 'rare',
     weightsByRank: { 1: 22, 2: 20, 3: 12, 4: 8 },
   },
   {
     id: 'banana_slip',
     chaosKind: 'banana_slip',
-    emoji: '🍌',
-    name: 'Giant Banana Peel',
-    shortDesc: 'Spins target’s chair & tilts their view!',
+    sealChar: '茶',
+    chinese: '倒瀉絲襪奶茶',
+    name: 'Spilled Milk Tea',
+    shortDesc: 'Spins a rival’s lacquer chair and tilts their camera.',
     rarity: 'common',
     weightsByRank: { 1: 30, 2: 16, 3: 6, 4: 4 },
   },
   {
     id: 'golden_cat',
     chaosKind: 'golden_cat',
-    emoji: '🐱',
-    name: 'Golden Lucky Cat',
-    shortDesc: 'Boss Ah Fatt coin shower + bonus chips!',
+    sealChar: '財',
+    chinese: '銅鑄招財貓',
+    name: 'Brass Beckoning Cat',
+    shortDesc: 'Triggers a house brass-coin shower for your seat.',
     rarity: 'rare',
     selfBuff: true,
     weightsByRank: { 1: 24, 2: 14, 3: 6, 4: 4 },

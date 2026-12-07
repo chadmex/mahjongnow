@@ -50,8 +50,10 @@ import type {
   TileKind,
   VrAvatarStyle,
   VrEmoteKind,
+  WalletSummary,
   WhiteboardStroke,
 } from '@mahjongnow/engine';
+import { getStakeTier } from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
 import {
   MAX_TABLE_ZOOM,
@@ -74,11 +76,16 @@ import { RoundResultModal } from './RoundResultModal';
 import { MahjongTable3D } from './three/MahjongTable3D';
 import { ArcadeItemBox } from './ArcadeItemBox';
 import { AvatarVideoBubble } from './AvatarVideoBubble';
+import { ChipStackGlyph, HankoStamp, KowloonSealBadge, RankTabletBadge } from './icons/ParlorGlyphs';
+import type { ParlorLedgerTab } from './ParlorLedgerModal';
 import { computeSeatStandings, formatRankOrdinal } from '../lib/arcadeRank';
 import type { ArcadeItemDef, RankOrdinal } from '../lib/arcadeRank';
 
 interface GameTableProps {
   room: ClientRoomState;
+  wallet?: WalletSummary | null;
+  onOpenLedger?: (tab?: ParlorLedgerTab) => void;
+  onVoteRematch?: (ready: boolean, doubleStakes?: boolean) => void;
   connectionState: ConnectionState;
   actionError: string | null;
   onClearActionError: () => void;
@@ -120,6 +127,7 @@ interface GameTableProps {
     roamZ?: number;
     roamRotY?: number;
     emote?: VrEmoteKind | null;
+    hoverSlot?: number | null;
   }) => void;
   onSendWhiteboardStroke?: (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) => void;
   onSendWhiteboardClear?: () => void;
@@ -140,37 +148,37 @@ interface GameTableProps {
 }
 
 const QUICK_REACTIONS = [
-  { emoji: '🔥', label: 'Hu!' },
-  { emoji: '🧧', label: 'Huat!' },
-  { emoji: '👏', label: 'Nice!' },
-  { emoji: '😅', label: 'Sweating' },
-  { emoji: '💀', label: 'Nooo' },
-  { emoji: '🍵', label: 'Tea' },
+  { emoji: '糊', label: 'Hu' },
+  { emoji: '發', label: 'Huat' },
+  { emoji: '妙', label: 'Sharp' },
+  { emoji: '驚', label: 'Close' },
+  { emoji: '銃', label: 'Ouch' },
+  { emoji: '茶', label: 'Tea' },
 ] as const;
 
 const COMMENTATOR_QUIPS = {
   pong: [
-    '🎙️ “PONG!! Snatched it straight out of mid-air like Bruce Lee!”',
-    '🎙️ “OH! Bold PONG — somebody is cooking a monster hand!”',
+    'Sharp Pong — snatched straight across the baize.',
+    'Exposed Pong. Someone is accelerating the tempo.',
   ],
   chow: [
-    '🎙️ “CHOW! Smooth as Hong Kong silk milk tea!”',
-    '🎙️ “Greedy CHI! Let’s see if that opens the door to disaster!”',
+    'Clean Chow — smooth as Kowloon silk milk tea.',
+    'Opened the hand early. Watch the remaining walls.',
   ],
   kong: [
-    '🎙️ “FOUR OF A KIND — KONG!! The parlor walls are shaking!!”',
-    '🎙️ “KONG!! Extra tile, extra points, maximum drama!”',
+    'Four of a kind — Kong declared, replacement tile coming off the tail.',
+    'Kong on the felt. The house stakes just climbed.',
   ],
   riichi: [
-    '🎙️ “RIICHI DECLARED!! 1,000 points on the felt — NO RETREAT!!”',
-    '🎙️ “EXCALIBUR STICK SLAM! Somebody hold my dim sum!”',
+    'Riichi on the baize — 1,000 points committed, no retreat.',
+    'Ready hand declared. Every discard from here is live.',
   ],
   win: [
-    '🎙️ “MAHJONG!! CALL AN AMBULANCE FOR THE LOSER’S WALLET!! 🚑”',
-    '🎙️ “BOOM!! PURE KOWLOON GRANDMASTER ENERGY!! 🏆”',
+    'Clean finish. Settle the ledger across the felt.',
+    'That tile walked straight into the ambush.',
   ],
   flip: [
-    '🎙️ “TABLE FLIPPED!! TILES EVERYWHERE — SECURITY TO TABLE 4!!”',
+    'Table overturned — tiles across the backroom floor.',
   ],
 } as const;
 
@@ -213,6 +221,9 @@ function MeldStrip({ melds }: { melds: Meld[] }) {
 
 export function GameTable({
   room,
+  wallet,
+  onOpenLedger,
+  onVoteRematch,
   connectionState,
   actionError,
   onClearActionError,
@@ -255,6 +266,16 @@ export function GameTable({
 
   const [selectedTileId, setSelectedTileId] = useState<number | null>(null);
   const [hoveredTileId, setHoveredTileId] = useState<number | null>(null);
+  const [preDiscardTileId, setPreDiscardTileId] = useState<number | null>(null);
+  const [claimPreviewTileIds, setClaimPreviewTileIds] = useState<Set<number> | null>(null);
+  const [optimisticDiscard, setOptimisticDiscard] = useState<{
+    tileId: number;
+    kind: TileKind;
+    startedAt: number;
+  } | null>(null);
+  const [introRitualOpen, setIntroRitualOpen] = useState<boolean>(() =>
+    Boolean(room.hand && room.hand.handNumber === 1 && room.hand.turnNumber <= 2),
+  );
   const [highlightedWaitKind, setHighlightedWaitKind] = useState<TileKind | null>(null);
   const [riichiArmed, setRiichiArmed] = useState(false);
   const [autoPassClaims, setAutoPassClaims] = useState(false);
@@ -328,6 +349,9 @@ export function GameTable({
     setAutoRiichiDiscard(false);
     setHighlightedWaitKind(null);
     setRiichiArmed(false);
+    setPreDiscardTileId(null);
+    setClaimPreviewTileIds(null);
+    setOptimisticDiscard(null);
   }, [hand?.handNumber]);
 
   // Outside-click & Escape dismiss for mobile overflow menu & Auto popover
@@ -482,15 +506,40 @@ export function GameTable({
     const climbed = viewerRank < prev;
     soundEngine.playRankChange(climbed ? 'up' : 'down', viewerRank);
     if (viewerRank === 1 && standings.strictLeaderSeat === room.viewerSeat) {
-      pushFloatCallout('👑 TOOK 1ST PLACE!', 'gold');
+      pushFloatCallout('Took 1st Place', 'gold');
     } else if (climbed) {
-      pushFloatCallout(`▲ CLIMBED TO ${formatRankOrdinal(viewerRank).toUpperCase()}!`, 'emerald');
+      pushFloatCallout(`Climbed to ${formatRankOrdinal(viewerRank)}`, 'emerald');
     } else {
-      pushFloatCallout(`▼ DROPPED TO ${formatRankOrdinal(viewerRank).toUpperCase()}`, 'crimson');
+      pushFloatCallout(`Dropped to ${formatRankOrdinal(viewerRank)}`, 'crimson');
     }
   }, [viewerRank, room.viewerSeat, standings.strictLeaderSeat]);
 
-  // Non-blocking Round-Start Broadcast Ribbon announcing Hand # + active Balatro Table Joker!
+  // Pre-Match 執位 & 打骰 2.2s intro ritual auto-dismiss (tap anywhere to skip immediately!)
+  useEffect(() => {
+    if (!introRitualOpen) return;
+    const t = window.setTimeout(() => setIntroRitualOpen(false), 2200);
+    return () => window.clearTimeout(t);
+  }, [introRitualOpen]);
+
+  // Clear optimistic discard once server confirms turn moved past it
+  useEffect(() => {
+    if (!optimisticDiscard) return;
+    const stillInHand = (room.hand?.players[bottomSeat]?.concealed ?? []).some(
+      (t) => t.id === optimisticDiscard.tileId,
+    );
+    if (!stillInHand || Date.now() - optimisticDiscard.startedAt > 1800) {
+      setOptimisticDiscard(null);
+    }
+  }, [room.hand?.version, room.hand?.players, bottomSeat, optimisticDiscard]);
+
+  // Clear optimistic discard immediately if server rejects an action
+  useEffect(() => {
+    if (actionError) {
+      setOptimisticDiscard(null);
+    }
+  }, [actionError]);
+
+  // Non-blocking Round-Start Broadcast Ribbon announcing Hand # + active Table Bounty
   useEffect(() => {
     if (!hand || hand.phase === 'finished') return;
     if (roundRibbonHandRef.current === hand.handNumber) return;
@@ -504,7 +553,7 @@ export function GameTable({
       handNum: hand.handNumber,
       windZh: WIND_LABELS[hand.prevalentWind].zh,
       jokerLine: joker
-        ? `🃏 ${joker.emoji} ${joker.title}: ${joker.desc} (+${joker.bonusPoints})`
+        ? `Table Bounty · ${joker.title}: ${joker.desc} (+${joker.bonusPoints})`
         : null,
     });
     const t = window.setTimeout(() => setRoundRibbon(null), 2200);
@@ -547,7 +596,10 @@ export function GameTable({
     } else {
       onSendChaos?.(item.chaosKind, targetSeat);
     }
-    pushFloatCallout(`${item.emoji} ${item.name.toUpperCase()}!`, item.rarity === 'jackpot' ? 'gold' : 'chaos');
+    pushFloatCallout(
+      `${item.chinese} · ${item.name}`,
+      item.rarity === 'jackpot' ? 'gold' : 'chaos',
+    );
   };
 
   const myHandView = hand ? hand.players[bottomSeat] : null;
@@ -559,19 +611,23 @@ export function GameTable({
     }
   }, [myTiles, selectedTileId]);
 
-  // Broadcast live presence when selecting a tile on your turn — and clear to idle on deselect/discard!
+  // Broadcast live diegetic tile-hover slot index (0..13) — never reveals tile face!
+  const lastHoverSentAtRef = useRef<number>(0);
   useEffect(() => {
-    if (!onSendPresence || room.viewerSeat === null) return;
-    const isPicking =
-      hand?.phase === 'discard' && hand.activeSeat === room.viewerSeat && selectedTileId !== null;
-    if (isPicking) {
+    if (!onSendPresence || room.viewerSeat === null || !hand || hand.phase === 'finished') return;
+    const activeId = hoveredTileId ?? selectedTileId;
+    const slotIdx = activeId !== null ? myTiles.findIndex((t) => t.id === activeId) : -1;
+    const now = Date.now();
+    if (slotIdx >= 0) {
+      if (now - lastHoverSentAtRef.current < 90) return;
+      lastHoverSentAtRef.current = now;
       sentPickingPresenceRef.current = true;
-      onSendPresence({ activity: 'picking_tile', detail: 'Picking a tile…' });
+      onSendPresence({ activity: 'picking_tile', hoverSlot: slotIdx });
     } else if (sentPickingPresenceRef.current) {
       sentPickingPresenceRef.current = false;
-      onSendPresence({ activity: 'idle' });
+      onSendPresence({ activity: 'idle', hoverSlot: null });
     }
-  }, [selectedTileId, hand?.phase, hand?.activeSeat, room.viewerSeat, onSendPresence]);
+  }, [hoveredTileId, selectedTileId, myTiles, hand?.phase, room.viewerSeat, onSendPresence]);
 
   // Clean up typing-indicator presence timeout on unmount
   useEffect(() => {
@@ -602,7 +658,7 @@ export function GameTable({
     for (const entry of newEntries) {
       const actorName = entry.seat !== null ? room.seats[entry.seat].name : '';
       if (entry.kind === 'discard') {
-        if (entry.seat !== room.viewerSeat) {
+        if (entry.seat !== room.viewerSeat && theme.perspective !== 'webgl-3d') {
           soundEngine.playDiscard();
         }
       } else if (entry.kind === 'riichi') {
@@ -756,13 +812,20 @@ export function GameTable({
   const activeHighlightKind: TileKind | null =
     highlightedWaitKind ?? previewTile?.kind ?? null;
 
-  // Zero-cost local AI Hand Coach ("Pro Sensei" vs "Shoulder Devil")
+  // Zero-cost local Hand Advisor (locked off during Ranked Parlor Stakes to protect competitive integrity!)
+  const coachLockedByRanked = (room.integrityMode ?? 'parlor_stakes') === 'parlor_stakes';
   const coachSuggestion = useMemo(() => {
-    if (coachMode === 'off' || !hand || room.viewerSeat === null || hand.phase === 'finished') {
+    if (
+      coachLockedByRanked ||
+      coachMode === 'off' ||
+      !hand ||
+      room.viewerSeat === null ||
+      hand.phase === 'finished'
+    ) {
       return null;
     }
     return analyzeHandForCoach(hand, room.viewerSeat, coachMode);
-  }, [coachMode, hand, room.viewerSeat]);
+  }, [coachLockedByRanked, coachMode, hand, room.viewerSeat]);
 
   // Yaku & Min-Fan Aware Tenpai / Ready-hand waiting tiles helper (flags No-Yaku / <Min Fan waits in amber!)
   const tenpaiWaits = useMemo(() => {
@@ -1049,6 +1112,53 @@ export function GameTable({
     updatePrefs,
   ]);
 
+  // Lichess-style Pre-Discard execution: fires instantaneously on turn flip unless Win/Kong/Riichi interrupts!
+  useEffect(() => {
+    if (
+      !hand ||
+      preDiscardTileId === null ||
+      hand.phase !== 'discard' ||
+      hand.activeSeat !== room.viewerSeat
+    ) {
+      return;
+    }
+    const hasInterrupt =
+      Boolean(categorizedLegal.winOption) ||
+      categorizedLegal.kongOptions.length > 0 ||
+      categorizedLegal.riichiOptions.length > 0;
+    if (hasInterrupt) {
+      setPreDiscardTileId(null);
+      return;
+    }
+    const targetTile = myTiles.find((t) => t.id === preDiscardTileId);
+    setPreDiscardTileId(null);
+    if (!targetTile) return;
+    if (theme.perspective === 'webgl-3d') {
+      setOptimisticDiscard({ tileId: targetTile.id, kind: targetTile.kind, startedAt: Date.now() });
+      soundEngine.playSelect();
+    } else {
+      soundEngine.playDiscard();
+    }
+    void onAction({ type: 'discard', tileId: targetTile.id });
+  }, [
+    hand,
+    preDiscardTileId,
+    room.viewerSeat,
+    categorizedLegal.winOption,
+    categorizedLegal.kongOptions.length,
+    categorizedLegal.riichiOptions.length,
+    myTiles,
+    theme.perspective,
+    onAction,
+  ]);
+
+  // Clear pre-discard if the queued tile leaves hand (e.g. via claim)
+  useEffect(() => {
+    if (preDiscardTileId !== null && !myTiles.some((t) => t.id === preDiscardTileId)) {
+      setPreDiscardTileId(null);
+    }
+  }, [preDiscardTileId, myTiles]);
+
   if (!hand) return null;
 
   const isClaimWindowForMe = Boolean(hand.pendingClaim?.canViewerAct);
@@ -1069,13 +1179,24 @@ export function GameTable({
 
   const handleDiscardOrRiichi = (tileId: number) => {
     setSelectedTileId(null);
+    setPreDiscardTileId(null);
+    const tileObj = myTiles.find((t) => t.id === tileId);
     if (riichiArmed && riichiAllowedTileIds?.has(tileId)) {
       setRiichiArmed(false);
+      if (tileObj && theme.perspective === 'webgl-3d') {
+        setOptimisticDiscard({ tileId, kind: tileObj.kind, startedAt: Date.now() });
+      }
       soundEngine.playRiichi();
       void onAction({ type: 'riichi', tileId });
       return;
     }
-    soundEngine.playDiscard();
+    if (tileObj && theme.perspective === 'webgl-3d') {
+      // Frame-0 optimistic launch — 3D table plays spatial ceramic clack on exact impact frame (rawT=0.82)!
+      setOptimisticDiscard({ tileId, kind: tileObj.kind, startedAt: Date.now() });
+      soundEngine.playSelect();
+    } else {
+      soundEngine.playDiscard();
+    }
     void onAction({ type: 'discard', tileId });
   };
 
@@ -1264,12 +1385,45 @@ export function GameTable({
     );
   };
 
+  const computeClaimPreviewIds = (opt: LegalActionOption): Set<number> | null => {
+    if (opt.action.type === 'chow' && opt.action.tileIds) {
+      return new Set(opt.action.tileIds);
+    }
+    if (
+      (opt.action.type === 'pong' || opt.action.type === 'kong_exposed') &&
+      hand.pendingClaim
+    ) {
+      const need = opt.action.type === 'kong_exposed' ? 3 : 2;
+      const matches = myTiles
+        .filter((t) => t.kind === hand.pendingClaim!.tile.kind)
+        .slice(0, need)
+        .map((t) => t.id);
+      return matches.length > 0 ? new Set(matches) : null;
+    }
+    if (opt.action.type === 'kong_concealed') {
+      const targetKind = opt.action.kind;
+      const matches = myTiles.filter((t) => t.kind === targetKind).map((t) => t.id);
+      return matches.length > 0 ? new Set(matches) : null;
+    }
+    if (opt.action.type === 'kong_added' || opt.action.type === 'riichi') {
+      return new Set([opt.action.tileId]);
+    }
+    return null;
+  };
+
   const renderActionOptionBtn = (opt: LegalActionOption, variant: string, shortcut: string) => (
     <button
       key={`${opt.action.type}-${opt.label}`}
       type="button"
       className={`mj-btn mj-action-btn ${variant}`}
-      onClick={() => void onAction(opt.action)}
+      onMouseEnter={() => setClaimPreviewTileIds(computeClaimPreviewIds(opt))}
+      onMouseLeave={() => setClaimPreviewTileIds(null)}
+      onFocus={() => setClaimPreviewTileIds(computeClaimPreviewIds(opt))}
+      onBlur={() => setClaimPreviewTileIds(null)}
+      onClick={() => {
+        setClaimPreviewTileIds(null);
+        void onAction(opt.action);
+      }}
     >
       <span className="mj-action-btn__main">
         <strong>{opt.label}</strong>
@@ -1330,7 +1484,7 @@ export function GameTable({
               </span>
               <span className="mj-hud-capsule__sep" aria-hidden="true">·</span>
               <span className="mj-hud-capsule__seg" data-testid="wall-remaining">
-                {isFinalLap ? '🏁 ' : 'Wall '}
+                {isFinalLap ? 'Last ' : 'Wall '}
                 <strong>{hand.wallRemaining}</strong>
               </span>
             </div>
@@ -1373,29 +1527,51 @@ export function GameTable({
         </div>
 
         <div className="mj-topbar__actions">
-          {/* Always-visible 1-tap VR Chaos toggle on BOTH Mobile & Desktop! */}
+          {/* Single clean 2-state Parlor Atmosphere toggle (no duplicate ThemeSwitcher in topbar!) */}
           <button
             type="button"
             className={`mj-vr-toggle-pill ${themeId === 'vr-chaos' ? 'is-active' : ''}`}
             onClick={() => {
               const next = themeId === 'vr-chaos' ? 'table-3d' : 'vr-chaos';
               setThemeId(next);
-              if (next === 'vr-chaos') soundEngine.playSlap();
-              else soundEngine.playSelect();
+              soundEngine.playSelect();
             }}
             aria-pressed={themeId === 'vr-chaos'}
             title={
               themeId === 'vr-chaos'
-                ? 'VR Chaos Active — tap to return to calm Normal 3D'
-                : 'Switch to VR Chaos Slapstick Mode (slap & throw tiles!)'
+                ? 'Backroom Chaos Active — switch to Parlor Classic'
+                : 'Switch to Backroom Chaos 3D Parlor'
             }
           >
-            <Hand size={14} />
-            <span className="mj-vr-toggle-pill__full">{themeId === 'vr-chaos' ? 'VR ON' : 'VR Fun'}</span>
-            <span className="mj-vr-toggle-pill__short" aria-hidden="true">VR</span>
+            <Hand size={13} />
+            <span className="mj-vr-toggle-pill__full">
+              {themeId === 'vr-chaos' ? 'Backroom' : 'Classic'}
+            </span>
+            <span className="mj-vr-toggle-pill__short" aria-hidden="true">
+              {themeId === 'vr-chaos' ? '亂' : '雅'}
+            </span>
           </button>
 
           {mediaControls}
+
+          {/* Engraved Brass Bankroll Chip Counter */}
+          {wallet && onOpenLedger && (
+            <button
+              type="button"
+              className={`mj-topbar-wallet-chip ${
+                wallet.isLowChips && wallet.canClaimAdReplenish ? 'is-low-ready' : ''
+              }`}
+              onClick={() => {
+                soundEngine.playSelect();
+                onOpenLedger(wallet.isLowChips ? 'passbook' : 'passbook');
+              }}
+              title={`${wallet.tier.chinese} (${wallet.rankPoints} RP) · ${wallet.balance.toLocaleString()} Chips — Open Passbook & Cashier`}
+            >
+              <KowloonSealBadge tierId={wallet.tier.id} size={16} />
+              <ChipStackGlyph size={13} />
+              <span className="mj-tabular">{wallet.balance.toLocaleString()}</span>
+            </button>
+          )}
 
           <span
             className={`mj-conn-pill is-${connectionState} ${connectionState === 'connected' ? 'is-quiet' : ''}`}
@@ -1452,8 +1628,6 @@ export function GameTable({
                 <ZoomIn size={14} />
               </button>
             </div>
-
-            <ThemeSwitcher compact />
 
             <button
               type="button"
@@ -1702,10 +1876,7 @@ export function GameTable({
                             <span className={`mj-wind-medallion is-xs ${isMyTurn ? 'is-lit' : ''}`}>
                               {myWind.zh}
                             </span>
-                            <span className={`mj-viewer-rank-crest is-rank-${viewerRank}`}>
-                              {standings.strictLeaderSeat === bottomSeat ? '👑 ' : ''}
-                              {formatRankOrdinal(viewerRank)}
-                            </span>
+                            <RankTabletBadge rank={viewerRank} />
                             <span className="mj-viewer-inline-chip__name">{me.name}</span>
                             {hand.dealerSeat === bottomSeat && <span className="mj-dealer-badge">莊</span>}
                             {myHandView?.isRiichi && <span className="mj-riichi-tag">立直</span>}
@@ -1801,30 +1972,44 @@ export function GameTable({
                         </span>
                       )}
 
-                      {/* Compact Pro Table Automation, Bot Speed & AI Coach Controls */}
+                      {/* Compact Pro Table Automation, Bot Speed & Hand Advisor Controls */}
                       {room.viewerSeat !== null && hand.phase !== 'finished' && (
                         <span className="mj-auto-toggles" role="group" aria-label="Quick table tools">
-                          {/* Toggleable Zero-Cost AI Coach: Off -> Pro Sensei -> Shoulder Devil */}
+                          {/* Quick 1-Tap No-Call toggle right on the rail (Mahjong Soul ergonomics!) */}
                           <button
                             type="button"
-                            className={`mj-auto-pill ${coachMode !== 'off' ? 'is-on' : ''} ${coachMode === 'devil' ? 'is-devil' : ''}`}
+                            className={`mj-auto-pill ${autoPassClaims ? 'is-on' : ''}`}
                             onClick={() => {
-                              setCoachMode((prev) =>
-                                prev === 'off' ? 'sensei' : prev === 'sensei' ? 'devil' : 'off',
-                              );
+                              setAutoPassClaims((v) => !v);
                               soundEngine.playSelect();
                             }}
-                            title="Toggle Local AI Hand Coach: Pro Sensei (efficiency) vs Shoulder Devil (chaos)"
+                            title="No Call: automatically skip Pong/Chow prompts"
                           >
-                            <Sparkles size={11} />
-                            <span>
-                              {coachMode === 'off'
-                                ? 'Coach'
-                                : coachMode === 'sensei'
-                                  ? '🥋 Sensei'
-                                  : '😈 Devil'}
-                            </span>
+                            <span>No Call</span>
                           </button>
+
+                          {!coachLockedByRanked && (
+                            <button
+                              type="button"
+                              className={`mj-auto-pill ${coachMode !== 'off' ? 'is-on' : ''} ${coachMode === 'devil' ? 'is-devil' : ''}`}
+                              onClick={() => {
+                                setCoachMode((prev) =>
+                                  prev === 'off' ? 'sensei' : prev === 'sensei' ? 'devil' : 'off',
+                                );
+                                soundEngine.playSelect();
+                              }}
+                              title="Toggle Hand Advisor: Scholar (efficiency) vs Gambler (aggressive)"
+                            >
+                              <Sparkles size={11} />
+                              <span>
+                                {coachMode === 'off'
+                                  ? 'Advisor'
+                                  : coachMode === 'sensei'
+                                    ? '師 Scholar'
+                                    : '賭 Gambler'}
+                              </span>
+                            </button>
+                          )}
 
                           <div ref={autoMenuRef} className="mj-auto-menu-anchor">
                             <button
@@ -1899,7 +2084,7 @@ export function GameTable({
                                           className={`mj-speed-pill ${(room.botSpeed ?? 'snappy') === spd ? 'is-active' : ''}`}
                                           onClick={() => onChangeBotSpeed(spd)}
                                         >
-                                          {spd === 'chill' ? '🐢 Chill' : spd === 'snappy' ? '⚡ Snappy' : '🚀 Turbo'}
+                                          {spd === 'chill' ? '慢 Slow' : spd === 'snappy' ? '穩 Steady' : '疾 Blitz'}
                                         </button>
                                       ))}
                                     </div>
@@ -2008,7 +2193,7 @@ export function GameTable({
                       className="mj-coach-switch-btn"
                       onClick={() => setCoachMode((m) => (m === 'sensei' ? 'devil' : 'sensei'))}
                     >
-                      {coachSuggestion.mode === 'sensei' ? '😈 Switch Devil' : '🥋 Switch Sensei'}
+                      {coachSuggestion.mode === 'sensei' ? '賭 Gambler Line' : '師 Scholar Line'}
                     </button>
                     <button
                       type="button"
@@ -2028,6 +2213,8 @@ export function GameTable({
                   tiles={myTiles}
                   drawnTileId={myHandView?.drawnTileId ?? null}
                   selectedTileId={selectedTileId}
+                  preDiscardTileId={preDiscardTileId}
+                  claimPreviewTileIds={claimPreviewTileIds}
                   canDiscard={categorizedLegal.canDiscard}
                   riichiAllowedTileIds={riichiAllowedTileIds}
                   lockedTileId={lockedTileId}
@@ -2038,6 +2225,10 @@ export function GameTable({
                   isSixteenTile={room.rulesetId === 'tw-16'}
                   onSelectTile={setSelectedTileId}
                   onHoverTile={setHoveredTileId}
+                  onTogglePreDiscard={(tileId) => {
+                    soundEngine.playSelect();
+                    setPreDiscardTileId((prev) => (prev === tileId ? null : tileId));
+                  }}
                   onDiscardTile={handleDiscardOrRiichi}
                 />
               ) : (
@@ -2045,8 +2236,8 @@ export function GameTable({
                   <div className="mj-spectator-bar__info">
                     <strong>
                       {room.mode === 'cage'
-                        ? '🤖 AI Chaos Cage Match — Live!'
-                        : `👁️ Spectating Room ${room.roomCode}`}
+                        ? 'AI Cage Match — Live Parlor Table'
+                        : `Railbird View · Table #${room.roomCode}`}
                     </strong>
                     <span>
                       {room.spectatorCount && room.spectatorCount > 1
@@ -2060,10 +2251,10 @@ export function GameTable({
                       <button
                         type="button"
                         className="mj-btn mj-btn--secondary mj-btn--sm"
-                        onClick={() => onSendReaction('🍅', 'Heckle!')}
-                        title="Heckle the table from the rail!"
+                        onClick={() => onSendReaction('茶', 'Heckle')}
+                        title="Send a taunt from the spectator rail"
                       >
-                        🍅 Heckle
+                        Rail Taunt
                       </button>
                     )}
                     {onChangeBotSpeed && room.mode === 'cage' && (
@@ -2074,7 +2265,7 @@ export function GameTable({
                           onChangeBotSpeed(room.botSpeed === 'turbo' ? 'snappy' : 'turbo')
                         }
                       >
-                        {room.botSpeed === 'turbo' ? '⚡ Normal Pace' : '🚀 Turbo Cage'}
+                        {room.botSpeed === 'turbo' ? 'Steady Pace' : 'Blitz Pace'}
                       </button>
                     )}
                     {onTakeOverBotSeat &&
@@ -2134,6 +2325,7 @@ export function GameTable({
                     seatRanks={seatRanks}
                     leaderSeat={standings.strictLeaderSeat}
                     isFinalLap={isFinalLap}
+                    optimisticDiscard={optimisticDiscard}
                     externalChaosActionRef={externalChaosActionRef}
                     itemBoxNode={
                       themeId === 'vr-chaos' && room.viewerSeat !== null ? (
@@ -2159,22 +2351,22 @@ export function GameTable({
                         {room.tableJoker && hand.phase !== 'finished' && (
                           <div
                             className="mj-joker-mini-pill"
-                            title={`Hand #${hand.handNumber} Table Joker: ${room.tableJoker.title} — ${room.tableJoker.desc} (+${room.tableJoker.bonusPoints} bonus pts!)`}
+                            title={`Hand #${hand.handNumber} Table Bounty: ${room.tableJoker.title} — ${room.tableJoker.desc} (+${room.tableJoker.bonusPoints})`}
                           >
-                            <span className="mj-joker-mini-pill__emoji">{room.tableJoker.emoji}</span>
+                            <HankoStamp char="賞" tone="brass" size={20} />
                             <span className="mj-joker-mini-pill__text">
                               <strong>{room.tableJoker.title}</strong>
-                              <small>+{room.tableJoker.bonusPoints}</small>
+                              <small className="mj-tabular">+{room.tableJoker.bonusPoints}</small>
                             </span>
                           </div>
                         )}
                         {loanOfferActive && room.loanSharkOffer ? (
                           <div className="mj-loanshark-toast" role="alert">
                             <div className="mj-loanshark-toast__body">
-                              <strong>🍲 Boss Ah Fatt (Loan Shark)</strong>
+                              <strong>Boss Ah Fatt · House Credit</strong>
                               <span>
-                                Need bailout chips? Take <strong>+{room.loanSharkOffer.amount} pts</strong>{' '}
-                                (wear the Metal Pot!).
+                                Take <strong>+{room.loanSharkOffer.amount} pts</strong> credit
+                                (wears the Lucky Metal Pot).
                               </span>
                             </div>
                             <div className="mj-loanshark-toast__actions">
@@ -2215,10 +2407,36 @@ export function GameTable({
                     </div>
                   )}
 
-                  {/* Mario Kart FINAL LAP Skewed Warning Ribbon (1-shot at <= 16 tiles left!) */}
+                  {/* Pre-Match 執位 & 打骰 Opening Ceremony (2.2s, tap to skip immediately) */}
+                  {introRitualOpen && hand.handNumber === 1 && (
+                    <button
+                      type="button"
+                      className="mj-intro-ritual"
+                      onClick={() => setIntroRitualOpen(false)}
+                      aria-label="Skip opening ceremony"
+                    >
+                      <div className="mj-intro-ritual__winds" aria-hidden="true">
+                        <span>東</span>
+                        <span>南</span>
+                        <span>西</span>
+                        <span>北</span>
+                      </div>
+                      <div className="mj-intro-ritual__title">
+                        {getStakeTier(room.stakeTier).chinese} · {room.rulesetShortName}
+                      </div>
+                      <div className="mj-intro-ritual__sub">
+                        East Dealer: <strong>{room.seats[hand.dealerSeat].name}</strong> ·{' '}
+                        {room.integrityMode === 'backroom_chaos'
+                          ? 'Backroom Chaos'
+                          : 'Parlor Stakes'}
+                      </div>
+                    </button>
+                  )}
+
+                  {/* Sea-Bottom Warning Ribbon (海底撈月 · Last 16 Tiles) */}
                   {finalLapRibbon && (
                     <div key={finalLapRibbon.id} className="mj-final-lap-ribbon" role="status">
-                      <span>🏁 FINAL LAP · {finalLapRibbon.remaining} TILES LEFT!!</span>
+                      <span>海底撈月 · LAST {finalLapRibbon.remaining} TILES</span>
                     </div>
                   )}
 
@@ -2253,27 +2471,27 @@ export function GameTable({
                     </div>
                   )}
 
-                  {/* 1.6s Celebration Cut-In Beat before RoundResultModal opens (tap to skip!) */}
+                  {/* Non-obscuring Kowloon Cinema Win Banner floating cleanly while 3D Taopai reveals below! */}
                   {celebratingHandNum === hand.handNumber &&
                     hand.phase === 'finished' &&
                     hand.result?.type === 'win' && (
                       <button
                         type="button"
-                        className="mj-win-cutin"
+                        className="mj-win-cutin mj-win-cutin--cinema"
                         onClick={() => setCelebratingHandNum(null)}
-                        aria-label="Skip celebration"
+                        aria-label="Continue to settlement ledger"
                       >
                         <div className="mj-win-cutin__badge">
-                          {hand.result.winMethod === 'tsumo' ? '自摸 · TSUMO!' : '榮和 · RON!'}
+                          {hand.result.winMethod === 'tsumo' ? '自摸 · SELF-DRAW' : '榮和 · RON'}
                         </div>
                         <div className="mj-win-cutin__winner">
-                          {room.seats[hand.result.winner].name} WINS!
+                          {room.seats[hand.result.winner].name}
                         </div>
-                        <div className="mj-win-cutin__score">
+                        <div className="mj-win-cutin__score mj-tabular">
                           {hand.result.cappedFan} {hand.result.unitLabel} · {hand.result.basePoints} PTS
                           {hand.result.tierLabel ? ` · ${hand.result.tierLabel}` : ''}
                         </div>
-                        <span className="mj-win-cutin__skip">Tap or Space for breakdown</span>
+                        <span className="mj-win-cutin__skip">Tap or Space for full ledger</span>
                       </button>
                     )}
                 </div>
@@ -2585,6 +2803,9 @@ export function GameTable({
       {hand.phase === 'finished' && hand.result && celebratingHandNum !== hand.handNumber && (
         <RoundResultModal
           room={room}
+          wallet={wallet}
+          onOpenLedger={onOpenLedger}
+          onVoteRematch={onVoteRematch}
           chaosMode={themeId === 'vr-chaos'}
           onFlipTable={() => setExternalFlipNonce((n) => n + 1)}
           onReplaySeed={onReplaySeed}

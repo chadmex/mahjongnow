@@ -135,6 +135,8 @@ export interface DiscardEntry {
   claimedBy: SeatIndex | null;
   /** True when this tile was discarded to declare Riichi (shown sideways in Riichi) */
   isRiichiDeclaration?: boolean;
+  /** True when the player immediately discarded the exact tile just drawn (Tsumogiri / 摸切) */
+  isTsumogiri?: boolean;
 }
 
 export interface PlayerHandState {
@@ -294,6 +296,8 @@ export interface HandState {
   lastDiscard: { seat: SeatIndex; tile: TileInstance; turnNumber: number } | null;
   lastDrawWasReplacement: boolean;
   result: HandResult | null;
+  /** Next 3 undealt wall tiles revealed ONLY after phase === 'finished' for Wall Rabbit-Hunt (睇壁尾) */
+  rabbitHuntTiles?: TileKind[];
   history: HistoryEntry[];
   version: number;
 }
@@ -343,6 +347,8 @@ export interface ClientHandState {
   lastDiscard: { seat: SeatIndex; tile: TileInstance; turnNumber: number } | null;
   legalActions: LegalActionOption[];
   result: HandResult | null;
+  /** Next 3 undealt wall tiles revealed ONLY after phase === 'finished' for Wall Rabbit-Hunt (睇壁尾) */
+  rabbitHuntTiles?: TileKind[];
   history: HistoryEntry[];
   version: number;
 }
@@ -377,6 +383,20 @@ export interface HandLedgerEntry {
   deltas: { name: string; delta: number; total: number }[];
 }
 
+export interface SeatWalletBadge {
+  balance: number;
+  rankPoints: number;
+  tierId: RankTierId;
+  tierLabel: string;
+  tierChinese: string;
+  sealChar: string;
+  tierColorHex: string;
+  isPromotionMatch?: boolean;
+  rankShieldActive?: boolean;
+  pinnedStamp?: string | null;
+  rivalWhisper?: string | null;
+}
+
 export interface SeatParticipant {
   seat: SeatIndex;
   seatWind: WindCode;
@@ -390,6 +410,7 @@ export interface SeatParticipant {
   personaId?: BotPersonaId;
   grudgeLevel?: number;
   hasMetalPot?: boolean;
+  seatWallet?: SeatWalletBadge;
 }
 
 export type RoomMode = 'solo' | 'private' | 'cage';
@@ -494,6 +515,8 @@ export interface SeatPresence {
   roamZ?: number;
   roamRotY?: number;
   emote?: VrEmoteKind | null;
+  /** Index (0..13) of the tile the player is currently hovering in their rack (position only, never tile face) */
+  hoverSlot?: number | null;
   updatedAt: number;
 }
 
@@ -532,4 +555,150 @@ export interface ClientRoomState {
   bluffCalledSeats?: SeatIndex[];
   loanSharkOffer?: LoanSharkOffer | null;
   whiteboardStrokes?: WhiteboardStroke[];
+  stakeTier?: StakeTierId;
+  integrityMode?: MatchIntegrityMode;
+  stakeMultiplier?: 1 | 2;
+  rematchState?: RematchState | null;
+  viewerWallet?: WalletSummary | null;
+  lastHandSettlement?: WalletSettlement | null;
+}
+
+export type StakeTierId = 'street' | 'mong_kok' | 'tst_vip' | 'dragon';
+export type MatchIntegrityMode = 'parlor_stakes' | 'backroom_chaos';
+
+export interface StakeTierSpec {
+  id: StakeTierId;
+  name: string;
+  chinese: string;
+  subtitle: string;
+  baseStake: number;
+  minBankroll: number;
+  minSealId: RankTierId;
+  teaFeePct: number;
+  fourthPlaceRpPenalty: number;
+  accentHex: string;
+}
+
+export type RankTierId =
+  | 'tea_regular'
+  | 'parlor_hand'
+  | 'mong_kok_sharp'
+  | 'table_tactician'
+  | 'kowloon_boss'
+  | 'crimson_master'
+  | 'kowloon_saint';
+
+export interface RankTierInfo {
+  id: RankTierId;
+  label: string;
+  chinese: string;
+  sealChar: string;
+  minRp: number;
+  isFloor?: boolean;
+  colorHex: string;
+  accentHex: string;
+}
+
+export interface ShopChipPack {
+  id: string;
+  name: string;
+  chinese: string;
+  chips: number;
+  bonusPct: number;
+  bonusLabel?: string;
+  unlockCosmetic?: { id: string; label: string };
+  priceUsdCents: number;
+  priceDisplay: string;
+  popular?: boolean;
+}
+
+export interface ParlorStampSpec {
+  id: string;
+  chinese: string;
+  label: string;
+  desc: string;
+}
+
+export interface RivalRecord {
+  opponentId: string;
+  opponentName: string;
+  handsWonAgainst: number;
+  handsLostAgainst: number;
+  fedRonCount: number;
+  takenRonCount: number;
+  netChips: number;
+  lastPlayedAt: number;
+}
+
+export interface RematchState {
+  readyGuestIds: string[];
+  doubleStakesGuestIds: string[];
+  humanCount: number;
+  nextStakeMultiplier: 1 | 2;
+}
+
+export interface WalletSummary {
+  guestId: string;
+  name: string;
+  balance: number;
+  rankPoints: number;
+  tier: RankTierInfo;
+  nextTier: RankTierInfo | null;
+  progressPct: number;
+  isPromotionMatch: boolean;
+  rankShieldActive: boolean;
+  handsPlayed: number;
+  handsWon: number;
+  winStreak: number;
+  bestStreak: number;
+  lifetimeEarned: number;
+  canClaimAdReplenish: boolean;
+  nextAdReplenishAt: number | null;
+  adReplenishChips: number;
+  adReplenishCount: number;
+  dailyPuzzleClaimedToday: boolean;
+  dailyPuzzleStreak: number;
+  isLowChips: boolean;
+  isBroke: boolean;
+  earnedStamps: string[];
+  pinnedStamp: string | null;
+  unlockedCosmetics: string[];
+  rivals: RivalRecord[];
+}
+
+export interface WalletSettlement {
+  handNumber: number;
+  chipDelta: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  rpDelta: number;
+  rpBefore: number;
+  rpAfter: number;
+  tierBefore: RankTierInfo;
+  tierAfter: RankTierInfo;
+  promoted: boolean;
+  demoted: boolean;
+  shieldSaved?: boolean;
+  shieldBroken?: boolean;
+  winStreak: number;
+  multiplayerBoost: boolean;
+  isMatchEnd?: boolean;
+  stakeTier: StakeTierId;
+  integrityMode: MatchIntegrityMode;
+  newlyEarnedStamps?: string[];
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  guestId: string;
+  name: string;
+  balance: number;
+  rankPoints: number;
+  tier: RankTierInfo;
+  handsWon: number;
+  handsPlayed: number;
+  bestStreak: number;
+  pinnedStamp?: string | null;
+  isNpc?: boolean;
+  isViewer?: boolean;
 }

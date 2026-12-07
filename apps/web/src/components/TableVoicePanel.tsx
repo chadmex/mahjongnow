@@ -79,6 +79,7 @@ export function TableVoicePanel({
   onClearVoiceError,
 }: TableVoicePanelProps) {
   const [open, setOpen] = useState(false);
+  const [showTroubleshoot, setShowTroubleshoot] = useState(false);
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const count = voiceParticipants.length;
 
@@ -221,48 +222,29 @@ export function TableVoicePanel({
             <div className="mj-voice-mic-meter" aria-label="Your microphone input level">
               <div className="mj-voice-mic-meter__row">
                 <span>
-                  {isMuted ? 'Mic Muted' : 'Your Mic'}
-                  {voiceEffect === 'helium' ? ' · 🎈Helium!' : voiceEffect === 'demon' ? ' · 👹Demon!' : ''}
+                  {isMuted ? 'Mic Muted' : 'Your Mic Live'}
+                  {voiceEffect === 'helium'
+                    ? ' · High Pitch'
+                    : voiceEffect === 'demon'
+                      ? ' · Deep Pitch'
+                      : ''}
                 </span>
                 <div className="mj-voice-mic-meter__actions">
                   <button
                     type="button"
                     className="mj-voice-mini-btn"
-                    onClick={onTestSpeakers}
-                    title="Play test chime & unlock audio playback"
-                  >
-                    <Volume2 size={11} />
-                    <span>Chime</span>
-                  </button>
-                  {onTestMicLoopback && (
-                    <button
-                      type="button"
-                      className={`mj-voice-mini-btn ${loopbackTesting ? 'is-active' : ''}`}
-                      onClick={onTestMicLoopback}
-                      disabled={loopbackTesting}
-                      title="Record 1.4s of your mic and play it back to verify voice end-to-end"
-                    >
-                      <Mic size={11} />
-                      <span>{loopbackTesting ? 'Listening…' : 'Echo Test'}</span>
-                    </button>
-                  )}
-                  {onToggleForceRelay && (
-                    <button
-                      type="button"
-                      className={`mj-voice-mini-btn ${forceRelay ? 'is-active' : ''}`}
-                      onClick={onToggleForceRelay}
-                      title="Force 4G-safe server audio relay if P2P is quiet"
-                    >
-                      <span>{forceRelay ? '4G Relay ON' : '4G Relay'}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="mj-voice-mini-btn"
                     onClick={onReconnectVoice}
-                    title="Reconnect voice audio to all friends"
+                    title="Reconnect voice audio to seated players"
                   >
                     <RefreshCw size={11} />
+                    <span>Refresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`mj-voice-mini-btn ${showTroubleshoot ? 'is-active' : ''}`}
+                    onClick={() => setShowTroubleshoot((v) => !v)}
+                  >
+                    <span>Audio Help</span>
                   </button>
                 </div>
               </div>
@@ -272,17 +254,52 @@ export function TableVoicePanel({
                   style={{ width: `${Math.round(isMuted ? 0 : Math.max(4, localMicLevel * 100))}%` }}
                 />
               </div>
-              <div className="mj-voice-diag-row">
-                <span>TX: {txPackets > 0 ? `${txPackets} pkts ✓` : 'Ready'}</span>
-                <span>RX: {rxPackets > 0 ? `${rxPackets} pkts ✓` : 'Listening'}</span>
-                <span>{forceRelay ? '4G Server Relay' : 'Auto P2P + 4G Relay'}</span>
-              </div>
+              {showTroubleshoot && (
+                <div className="mj-voice-troubleshoot">
+                  <div className="mj-voice-mic-meter__actions">
+                    <button
+                      type="button"
+                      className="mj-voice-mini-btn"
+                      onClick={onTestSpeakers}
+                      title="Play test chime and unlock browser audio"
+                    >
+                      <Volume2 size={11} />
+                      <span>Speaker Test</span>
+                    </button>
+                    {onTestMicLoopback && (
+                      <button
+                        type="button"
+                        className={`mj-voice-mini-btn ${loopbackTesting ? 'is-active' : ''}`}
+                        onClick={onTestMicLoopback}
+                        disabled={loopbackTesting}
+                      >
+                        <Mic size={11} />
+                        <span>{loopbackTesting ? 'Listening…' : 'Mic Echo'}</span>
+                      </button>
+                    )}
+                    {onToggleForceRelay && (
+                      <button
+                        type="button"
+                        className={`mj-voice-mini-btn ${forceRelay ? 'is-active' : ''}`}
+                        onClick={onToggleForceRelay}
+                      >
+                        <span>{forceRelay ? 'Backup Relay On' : 'Backup Relay'}</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="mj-voice-diag-row mj-tabular">
+                    <span>Out: {txPackets > 0 ? 'Active' : 'Idle'}</span>
+                    <span>In: {rxPackets > 0 ? 'Active' : 'Listening'}</span>
+                    <span>{forceRelay ? 'Server Relay' : 'Direct + Relay'}</span>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
           {count === 0 ? (
             <p className="mj-popover-hint">
-              Talk directly with friends at this table — WebRTC voice with automatic 4G/NAT relay and zero sign-in needed.
+              Live parlor table audio — click Join to speak with seated players.
             </p>
           ) : (
             <ul className="mj-voice-list">

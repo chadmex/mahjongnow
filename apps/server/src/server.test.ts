@@ -1144,4 +1144,145 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
       ws.close();
     }
   });
+
+  it('persists Parlor Chips, enforces 24h Tea Break Ad anti-skip/cooldown, Cashier packs, Daily puzzle, Leaderboard & Stake gating', async () => {
+    const built = await buildServer({
+      roomManagerOptions: { botDelayMs: 5000 },
+      sessionStoreOptions: { minAdWatchMs: 40 },
+    });
+    app = built.app;
+
+    // 1. New session starts with 2,500 chips and 0 RP (Tier 1 Tea Regular)
+    const sessionRes = await app.inject({ method: 'GET', url: '/api/session' });
+    expect(sessionRes.statusCode).toBe(200);
+    const token = sessionRes.headers['x-mahjongnow-session'] as string;
+    const sessionData = sessionRes.json<{
+      guestId: string;
+      wallet: { balance: number; rankPoints: number; tier: { id: string } };
+    }>();
+    expect(sessionData.wallet.balance).toBe(2500);
+    expect(sessionData.wallet.rankPoints).toBe(0);
+    expect(sessionData.wallet.tier.id).toBe('tea_regular');
+
+    // 2. GET /api/wallet returns packs, stake tiers, stamps & demo mode
+    const walletRes = await app.inject({
+      method: 'GET',
+      url: '/api/wallet',
+      headers: { 'x-mahjongnow-session': token },
+    });
+    expect(walletRes.statusCode).toBe(200);
+    const walletJson = walletRes.json<{
+      checkoutMode: string;
+      packs: Array<{ id: string }>;
+      stakeTiers: Array<{ id: string }>;
+    }>();
+    expect(walletJson.checkoutMode).toBe('demo');
+    expect(walletJson.packs.length).toBe(4);
+    expect(walletJson.stakeTiers.length).toBe(4);
+
+    // 3. 24h Rewarded Tea Break Ad: start -> early claim rejected -> after watch claimed -> 2nd start returns 429!
+    const adStart = await app.inject({
+      method: 'POST',
+      url: '/api/wallet/ad/start',
+      headers: { 'x-mahjongnow-session': token },
+    });
+    expect(adStart.statusCode).toBe(200);
+    const { adSessionId } = adStart.json<{ adSessionId: string }>();
+
+    const earlyClaim = await app.inject({
+      method: 'POST',
+      url: '/api/wallet/ad/claim',
+      headers: { 'x-mahjongnow-session': token },
+      payload: { adSessionId },
+    });
+    expect(earlyClaim.statusCode).toBe(400);
+
+    await new Promise((r) => setTimeout(r, 60));
+    const validClaim = await app.inject({
+      method: 'POST',
+      url: '/api/wallet/ad/claim',
+      headers: { 'x-mahjongnow-session': token },
+      payload: { adSessionId },
+    });
+    expect(validClaim.statusCode).toBe(200);
+    expect(validClaim.json<{ wallet: { balance: number } }>().wallet.balance).toBe(4000);
+
+    const repeatStart = await app.inject({
+      method: 'POST',
+      url: '/api/wallet/ad/start',
+      headers: { 'x-mahjongnow-session': token },
+    });
+    expect(repeatStart.statusCode).toBe(429);
+
+    // 4. Cashier Cage demo checkout adds exact pack chips & unlocks cosmetics
+    const buyRes = await app.inject({
+      method: 'POST',
+      url: '/api/wallet/checkout',
+      headers: { 'x-mahjongnow-session': token },
+      payload: { packId: 'rosewood_box' },
+    });
+    expect(buyRes.statusCode).toBe(200);
+    const buyJson = buyRes.json<{
+      wallet: { balance: number; unlockedCosmetics: string[] };
+    }>();
+    expect(buyJson.wallet.balance).toBe(22000);
+    expect(buyJson.wallet.unlockedCosmetics).toContain('felt_rosewood');
+
+    // 5. Daily puzzle reward grants +200 chips once per UTC day and is idempotent on repeat
+    const daily1 = await app.inject({
+      method: 'POST',
+      url: '/api/wallet/daily-reward',
+      headers: { 'x-mahjongnow-session': token },
+      payload: { grade: 'optimal' },
+    });
+    expect(daily1.statusCode).toBe(200);
+    expect(daily1.json<{ chips: number; wallet: { balance: number } }>().chips).toBe(200);
+    expect(daily1.json<{ wallet: { balance: number } }>().wallet.balance).toBe(22200);
+
+    const daily2 = await app.inject({
+      method: 'POST',
+      url: '/api/wallet/daily-reward',
+      headers: { 'x-mahjongnow-session': token },
+      payload: { grade: 'optimal' },
+    });
+    expect(daily2.statusCode).toBe(200);
+    expect(daily2.json<{ alreadyClaimed?: boolean; chips: number }>().alreadyClaimed).toBe(true);
+    expect(daily2.json<{ chips: number }>().chips).toBe(0);
+
+    // 6. Leaderboard includes player alongside Kowloon Legends
+    const lbRes = await app.inject({
+      method: 'GET',
+      url: '/api/leaderboard',
+      headers: { 'x-mahjongnow-session': token },
+    });
+    expect(lbRes.statusCode).toBe(200);
+    const lbJson = lbRes.json<{ entries: Array<{ guestId: string; isViewer?: boolean }> }>();
+    expect(lbJson.entries.some((e) => e.guestId === sessionData.guestId && e.isViewer)).toBe(true);
+
+    // 7. Private room economy endpoint enforces Seal gating (Tea Regular cannot enter TST VIP even with 22,200 chips)
+    const roomCreate = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      headers: { 'x-mahjongnow-session': token },
+      payload: { mode: 'private', name: 'WalletTester' },
+    });
+    const room = roomCreate.json<ClientRoomState>();
+    const vipTry = await app.inject({
+      method: 'PATCH',
+      url: `/api/rooms/${room.roomCode}/economy`,
+      headers: { 'x-mahjongnow-session': token },
+      payload: { stakeTier: 'tst_vip' },
+    });
+    expect(vipTry.statusCode).toBe(400);
+
+    const chaosToggle = await app.inject({
+      method: 'PATCH',
+      url: `/api/rooms/${room.roomCode}/economy`,
+      headers: { 'x-mahjongnow-session': token },
+      payload: { integrityMode: 'backroom_chaos', stakeTier: 'street' },
+    });
+    expect(chaosToggle.statusCode).toBe(200);
+    expect(chaosToggle.json<ClientRoomState>().integrityMode).toBe('backroom_chaos');
+    expect(chaosToggle.json<ClientRoomState>().stakeTier).toBe('street');
+  });
 });

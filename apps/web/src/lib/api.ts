@@ -1,12 +1,19 @@
 import type {
   BotSpeedMode,
   ClientRoomState,
+  LeaderboardEntry,
+  MatchIntegrityMode,
+  ParlorStampSpec,
   PartyModifiers,
   PlayerAction,
   RoomMode,
   RulesetId,
   SeatIndex,
+  ShopChipPack,
+  StakeTierId,
+  StakeTierSpec,
   VrAvatarStyle,
+  WalletSummary,
 } from '@mahjongnow/engine';
 
 export interface GuestProfile {
@@ -14,6 +21,15 @@ export interface GuestProfile {
   name: string;
   avatarStyle?: VrAvatarStyle;
   wsToken?: string;
+  wallet?: WalletSummary | null;
+}
+
+export interface WalletOverviewResponse {
+  wallet: WalletSummary;
+  packs: ShopChipPack[];
+  stakeTiers: StakeTierSpec[];
+  stamps: ParlorStampSpec[];
+  checkoutMode: 'stripe' | 'demo';
 }
 
 const SESSION_HEADER = 'x-mahjongnow-session';
@@ -188,7 +204,13 @@ export function createRoom(
   mode: RoomMode,
   name?: string,
   rulesetId?: RulesetId,
-  extra?: { seed?: string; botSpeed?: BotSpeedMode; partyModifiers?: PartyModifiers },
+  extra?: {
+    seed?: string;
+    botSpeed?: BotSpeedMode;
+    partyModifiers?: PartyModifiers;
+    stakeTier?: StakeTierId;
+    integrityMode?: MatchIntegrityMode;
+  },
 ): Promise<ClientRoomState> {
   return ensureSession().then(() =>
     requestJson<ClientRoomState>('/api/rooms', {
@@ -200,9 +222,31 @@ export function createRoom(
         seed: extra?.seed,
         botSpeed: extra?.botSpeed,
         partyModifiers: extra?.partyModifiers,
+        stakeTier: extra?.stakeTier,
+        integrityMode: extra?.integrityMode,
       }),
     }),
   );
+}
+
+export function updateRoomEconomy(
+  code: string,
+  input: { stakeTier?: StakeTierId; integrityMode?: MatchIntegrityMode },
+): Promise<ClientRoomState> {
+  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/economy`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+}
+
+export function voteRoomRematch(
+  code: string,
+  input: { ready: boolean; doubleStakes?: boolean },
+): Promise<ClientRoomState> {
+  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/rematch-vote`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
 }
 
 export function takeOverBotSeat(
@@ -327,4 +371,81 @@ export function clearWhiteboardHttp(code: string): Promise<{ ok: boolean }> {
 export async function fetchIceServers(): Promise<RTCIceServer[]> {
   const data = await requestJson<{ iceServers?: RTCIceServer[] }>('/api/ice-servers');
   return Array.isArray(data.iceServers) ? data.iceServers : [];
+}
+
+export function fetchWalletOverview(): Promise<WalletOverviewResponse> {
+  return ensureSession().then(() => requestJson<WalletOverviewResponse>('/api/wallet'));
+}
+
+export function startAdReplenish(): Promise<{
+  ok: true;
+  adSessionId: string;
+  durationSec: number;
+  rewardChips: number;
+}> {
+  return requestJson('/api/wallet/ad/start', { method: 'POST', body: JSON.stringify({}) });
+}
+
+export function claimAdReplenish(adSessionId: string): Promise<{
+  ok: true;
+  wallet: WalletSummary;
+  addedChips: number;
+}> {
+  return requestJson('/api/wallet/ad/claim', {
+    method: 'POST',
+    body: JSON.stringify({ adSessionId }),
+  });
+}
+
+export function purchaseChipPack(packId: string): Promise<{
+  mode: 'stripe' | 'demo';
+  checkoutUrl?: string;
+  checkoutId?: string;
+  wallet?: WalletSummary;
+  pack?: ShopChipPack;
+}> {
+  const returnUrl = typeof window !== 'undefined' ? window.location.origin : undefined;
+  return requestJson('/api/wallet/checkout', {
+    method: 'POST',
+    body: JSON.stringify({ packId, returnUrl }),
+  });
+}
+
+export function verifyStripeCheckout(sessionId: string): Promise<{
+  ok: true;
+  wallet: WalletSummary;
+  pack: ShopChipPack;
+  alreadyFulfilled?: boolean;
+}> {
+  return requestJson('/api/wallet/stripe/verify', {
+    method: 'POST',
+    body: JSON.stringify({ sessionId }),
+  });
+}
+
+export function claimDailyPuzzleReward(grade: 'optimal' | 'runner_up' = 'optimal'): Promise<{
+  ok: true;
+  wallet: WalletSummary;
+  chips: number;
+  streak: number;
+  alreadyClaimed?: boolean;
+}> {
+  return requestJson('/api/wallet/daily-reward', {
+    method: 'POST',
+    body: JSON.stringify({ grade }),
+  });
+}
+
+export function pinParlorStamp(stampId: string | null): Promise<{ wallet: WalletSummary }> {
+  return requestJson('/api/wallet/stamp', {
+    method: 'PATCH',
+    body: JSON.stringify({ stampId }),
+  });
+}
+
+export function fetchLeaderboard(): Promise<{
+  entries: LeaderboardEntry[];
+  viewerWallet: WalletSummary;
+}> {
+  return ensureSession().then(() => requestJson('/api/leaderboard'));
 }

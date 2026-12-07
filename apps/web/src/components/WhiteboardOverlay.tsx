@@ -16,16 +16,15 @@ interface WhiteboardOverlayProps {
 }
 
 const COLORS = [
-  { hex: '#18181b', label: 'Black' },
-  { hex: '#e03a2d', label: 'Red' },
-  { hex: '#2563eb', label: 'Blue' },
-  { hex: '#16a34a', label: 'Green' },
-  { hex: '#d97706', label: 'Gold' },
-  { hex: '#9333ea', label: 'Purple' },
-  { hex: '#f8fafc', label: 'Eraser' },
+  { hex: '#f3ead8', label: 'Chalk Ivory' },
+  { hex: '#e05344', label: 'Vermilion Chalk' },
+  { hex: '#e5be67', label: 'Brass Gold' },
+  { hex: '#5ca987', label: 'Jade Chalk' },
+  { hex: '#7aa7d9', label: 'Porcelain Blue' },
+  { hex: '#18211d', label: 'Slate Eraser' },
 ] as const;
 
-const STAMPS = ['中', '發', '🤡', '💀', '🩴', '🔥'] as const;
+const STAMPS = ['中', '發', '糊', '輸', '莊', '聽'] as const;
 
 function drawStrokeToCtx(ctx: CanvasRenderingContext2D, s: WhiteboardStroke, w: number, h: number) {
   if (s.stamp && s.points[0]) {
@@ -73,7 +72,7 @@ export function WhiteboardOverlay({
   onClose,
 }: WhiteboardOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [color, setColor] = useState<string>('#e03a2d');
+  const [color, setColor] = useState<string>('#f3ead8');
   const [brushWidth, setBrushWidth] = useState<number>(6);
   const [activeStamp, setActiveStamp] = useState<string | null>(null);
   const drawingRef = useRef<WhiteboardStroke | null>(null);
@@ -89,15 +88,18 @@ export function WhiteboardOverlay({
     const H = canvas.height;
 
     const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, '#fcfdfb');
-    grad.addColorStop(1, '#f1f5f9');
+    grad.addColorStop(0, '#18211d');
+    grad.addColorStop(1, '#121916');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
-    ctx.fillStyle = 'rgba(100, 116, 139, 0.14)';
-    for (let y = 28; y < H - 16; y += 28) {
-      for (let x = 28; x < W - 16; x += 28) {
-        ctx.fillRect(x, y, 2, 2);
+    ctx.strokeStyle = 'rgba(212, 166, 83, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(12, 12, W - 24, H - 24);
+    ctx.fillStyle = 'rgba(243, 234, 216, 0.06)';
+    for (let y = 32; y < H - 16; y += 32) {
+      for (let x = 32; x < W - 16; x += 32) {
+        ctx.fillRect(x, y, 1.5, 1.5);
       }
     }
 
@@ -244,8 +246,8 @@ export function WhiteboardOverlay({
       <div className="mj-wb-card">
         <div className="mj-wb-head">
           <div className="mj-wb-title">
-            <strong>🎨 Parlor Wall Whiteboard</strong>
-            <span>Draws live on the back wall for everyone in the room</span>
+            <strong>Parlor Slate Chalkboard · 雀館黑板</strong>
+            <span>Chalk notes appear live on the back wall for everyone seated</span>
           </div>
           <button
             type="button"
@@ -273,7 +275,7 @@ export function WhiteboardOverlay({
         <div className="mj-wb-tools">
           <div className="mj-wb-colors" role="radiogroup" aria-label="Marker colors">
             {COLORS.map((c) => {
-              const isEraser = c.hex === '#f8fafc';
+              const isEraser = c.hex === '#18211d';
               const active = !activeStamp && color === c.hex;
               return (
                 <button
@@ -289,7 +291,7 @@ export function WhiteboardOverlay({
                     soundEngine.playSelect();
                   }}
                 >
-                  {isEraser && <Eraser size={13} color="#334155" />}
+                  {isEraser && <Eraser size={13} color="#f3ead8" />}
                 </button>
               );
             })}

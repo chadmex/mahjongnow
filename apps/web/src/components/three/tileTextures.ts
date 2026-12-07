@@ -11,12 +11,13 @@ import type { SeatIndex, TileKind, WindCode } from '@mahjongnow/engine';
 
 const CHINESE_NUMERALS = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
 
-const INK = '#07080a';
-const RED = '#c4120c';
-const GREEN = '#066640';
-const BLUE = '#0b3c7c';
+const INK = '#1a1816';
+const RED = '#a8231c';
+const GREEN = '#135c40';
+const BLUE = '#183d6b';
 
 const faceTextureCache = new Map<string, THREE.CanvasTexture>();
+const bumpTextureCache = new Map<string, THREE.CanvasTexture>();
 
 function drawDot(
   ctx: CanvasRenderingContext2D,
@@ -104,14 +105,14 @@ function drawTileFaceCanvas(kind: TileKind, showIndex: boolean): HTMLCanvasEleme
       cornerText = `${rank}${suit === 'm' ? 'W' : suit === 'p' ? 'D' : 'B'}`;
       cornerColor = suit === 'm' ? RED : suit === 'p' ? BLUE : GREEN;
     }
-    ctx.font = '900 46px "JetBrains Mono", monospace';
+    ctx.font = '700 32px "IBM Plex Mono", monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = 'rgba(255, 251, 240, 0.92)';
-    ctx.strokeText(cornerText, 16, 14);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(255, 251, 240, 0.94)';
+    ctx.strokeText(cornerText, 16, 15);
     ctx.fillStyle = cornerColor;
-    ctx.fillText(cornerText, 16, 14);
+    ctx.fillText(cornerText, 16, 15);
   }
 
   // Characters (萬)
@@ -130,20 +131,33 @@ function drawTileFaceCanvas(kind: TileKind, showIndex: boolean): HTMLCanvasEleme
   // Dots (筒)
   if (suit === 'p' && rank !== null) {
     if (rank === 1) {
+      // Ornate carved 8-petal flower rosette for 1-Dot (一筒)
       ctx.beginPath();
-      ctx.arc(w / 2, 178, 74, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(184, 45, 35, 0.12)';
+      ctx.arc(w / 2, 178, 76, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(168, 35, 28, 0.08)';
       ctx.fill();
 
-      ctx.beginPath();
-      ctx.arc(w / 2, 178, 66, 0, Math.PI * 2);
-      ctx.strokeStyle = GREEN;
-      ctx.lineWidth = 10;
-      ctx.setLineDash([14, 9]);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      for (let p = 0; p < 8; p += 1) {
+        const ang = (p * Math.PI) / 4;
+        const px = w / 2 + Math.cos(ang) * 58;
+        const py = 178 + Math.sin(ang) * 58;
+        ctx.beginPath();
+        ctx.arc(px, py, 14, 0, Math.PI * 2);
+        ctx.fillStyle = p % 2 === 0 ? GREEN : BLUE;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(px, py, 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#fbf6ea';
+        ctx.fill();
+      }
 
-      drawDot(ctx, w / 2, 178, 46, RED);
+      ctx.beginPath();
+      ctx.arc(w / 2, 178, 52, 0, Math.PI * 2);
+      ctx.strokeStyle = GREEN;
+      ctx.lineWidth = 5;
+      ctx.stroke();
+
+      drawDot(ctx, w / 2, 178, 44, RED);
     } else {
       const layouts: Record<number, [number, number, number, string][]> = {
         2: [
@@ -216,33 +230,76 @@ function drawTileFaceCanvas(kind: TileKind, showIndex: boolean): HTMLCanvasEleme
   // Bamboos (索)
   if (suit === 's' && rank !== null) {
     if (rank === 1) {
+      // Sculpted Cantonese 1-Bamboo Peacock / Sparrow with feathered crest & tail plumes
       ctx.beginPath();
-      ctx.arc(w / 2, 180, 68, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(22, 110, 77, 0.12)';
+      ctx.arc(w / 2, 182, 72, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(19, 92, 64, 0.08)';
       ctx.fill();
 
-      // Stylized 1-Bamboo sparrow
+      // Tail plumes (3 carved emerald/indigo fan feathers)
+      const tailAngles = [-0.45, -0.18, 0.12];
+      tailAngles.forEach((a, i) => {
+        ctx.save();
+        ctx.translate(92, 232);
+        ctx.rotate(a);
+        ctx.fillStyle = i === 1 ? BLUE : GREEN;
+        ctx.beginPath();
+        ctx.ellipse(-22, 6, 30, 10, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = RED;
+        ctx.beginPath();
+        ctx.arc(-36, 4, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
+
+      // Graceful arched body
       ctx.fillStyle = GREEN;
       ctx.beginPath();
-      ctx.moveTo(84, 224);
-      ctx.bezierCurveTo(88, 170, 116, 138, 160, 132);
-      ctx.bezierCurveTo(176, 128, 188, 136, 180, 152);
-      ctx.bezierCurveTo(172, 168, 156, 180, 156, 200);
-      ctx.bezierCurveTo(156, 224, 132, 244, 96, 244);
+      ctx.moveTo(82, 232);
+      ctx.bezierCurveTo(86, 172, 118, 134, 162, 126);
+      ctx.bezierCurveTo(182, 122, 194, 134, 184, 152);
+      ctx.bezierCurveTo(174, 170, 158, 182, 158, 204);
+      ctx.bezierCurveTo(158, 232, 132, 250, 94, 248);
       ctx.closePath();
       ctx.fill();
 
+      // Cinnabar breast wing plumage
       ctx.fillStyle = RED;
       ctx.beginPath();
-      ctx.moveTo(112, 212);
-      ctx.bezierCurveTo(128, 192, 148, 180, 172, 180);
-      ctx.bezierCurveTo(160, 208, 136, 228, 104, 232);
+      ctx.moveTo(108, 214);
+      ctx.bezierCurveTo(126, 190, 150, 176, 176, 178);
+      ctx.bezierCurveTo(164, 210, 138, 232, 102, 234);
       ctx.closePath();
       ctx.fill();
 
+      // Crest + Beak + Eye
+      ctx.fillStyle = RED;
       ctx.beginPath();
-      ctx.arc(146, 150, 7, 0, Math.PI * 2);
+      ctx.moveTo(180, 134);
+      ctx.lineTo(204, 126);
+      ctx.lineTo(185, 146);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = GREEN;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(154, 124);
+      ctx.quadraticCurveTo(142, 104, 126, 108);
+      ctx.stroke();
+      ctx.fillStyle = RED;
+      ctx.beginPath();
+      ctx.arc(124, 108, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(154, 146, 6.5, 0, Math.PI * 2);
       ctx.fillStyle = '#fbf7ee';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(155, 146, 2.8, 0, Math.PI * 2);
+      ctx.fillStyle = INK;
       ctx.fill();
     } else {
       const layouts: Record<number, [number, number, number, string, number?][]> = {
@@ -364,6 +421,51 @@ export function getTileFaceTexture(
   tex.anisotropy = maxAnisotropy;
   tex.needsUpdate = true;
   faceTextureCache.set(cacheKey, tex);
+  return tex;
+}
+
+/**
+ * Generates a paired carved-relief height/bump map from the tile face:
+ * smooth porcelain ivory = raised bright white, inked glyph strokes = recessed dark grooves.
+ */
+export function getTileEngraveBumpTexture(
+  kind: TileKind,
+  showIndex: boolean,
+): THREE.CanvasTexture {
+  const cacheKey = `${kind}:${showIndex ? '1' : '0'}`;
+  const existing = bumpTextureCache.get(cacheKey);
+  if (existing) return existing;
+
+  const albedoTex = getTileFaceTexture(kind, showIndex, 1);
+  const srcCanvas = albedoTex.image as HTMLCanvasElement;
+  const bw = 192;
+  const bh = 252;
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = bw;
+  bumpCanvas.height = bh;
+  const bCtx = bumpCanvas.getContext('2d')!;
+  bCtx.drawImage(srcCanvas, 0, 0, bw, bh);
+
+  try {
+    const imgData = bCtx.getImageData(0, 0, bw, bh);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = d[i]! * 0.299 + d[i + 1]! * 0.587 + d[i + 2]! * 0.114;
+      // Ivory face (~235+) stays raised (250); carved ink strokes (<195) recess cleanly (48..140)
+      const h = lum > 205 ? 248 : Math.max(36, Math.round(lum * 0.65));
+      d[i] = h;
+      d[i + 1] = h;
+      d[i + 2] = h;
+      d[i + 3] = 255;
+    }
+    bCtx.putImageData(imgData, 0, 0);
+  } catch {
+    // Fallback neutral bump if getImageData unavailable
+  }
+
+  const tex = new THREE.CanvasTexture(bumpCanvas);
+  tex.needsUpdate = true;
+  bumpTextureCache.set(cacheKey, tex);
   return tex;
 }
 
@@ -524,7 +626,10 @@ export function createDieFaceTexture(pips: number): THREE.CanvasTexture {
   return tex;
 }
 
-/** Crisp 3D Center Compass Block top texture showing wall count & active wind seat */
+/**
+ * Diegetic 3D Center Compass Scoreboard: renders live 4-seat point readouts along each edge,
+ * 1-click relative score diffs (+4200 / -1800 vs you), Honba counter, Riichi pot & wall count!
+ */
 export function drawCenterCompassCanvas(
   canvas: HTMLCanvasElement,
   options: {
@@ -533,32 +638,40 @@ export function drawCenterCompassCanvas(
     bottomSeat: SeatIndex;
     activeSeat: SeatIndex;
     phase: string;
+    seatScores?: Record<SeatIndex, number>;
+    showRelativeDiff?: boolean;
+    honbaCount?: number;
+    riichiSticks?: number;
   },
 ): void {
   const s = canvas.width;
   const ctx = canvas.getContext('2d')!;
 
-  // Matte ebony center hub
+  // Matte rosewood-ebony center hub
   const bg = ctx.createLinearGradient(0, 0, s, s);
-  bg.addColorStop(0, '#222220');
-  bg.addColorStop(1, '#141413');
+  bg.addColorStop(0, '#1e1915');
+  bg.addColorStop(1, '#120e0b');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, s, s);
 
-  // Fine brass border
-  ctx.strokeStyle = 'rgba(207, 165, 86, 0.48)';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(10, 10, s - 20, s - 20);
+  // Double inlaid brass rules
+  ctx.strokeStyle = 'rgba(212, 166, 83, 0.52)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(8, 8, s - 16, s - 16);
+  ctx.strokeStyle = 'rgba(212, 166, 83, 0.18)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(17, 17, s - 34, s - 34);
 
   const rightSeat = ((options.bottomSeat + 1) % 4) as SeatIndex;
   const topSeat = ((options.bottomSeat + 2) % 4) as SeatIndex;
   const leftSeat = ((options.bottomSeat + 3) % 4) as SeatIndex;
+  const viewerScore = options.seatScores?.[options.bottomSeat] ?? 0;
 
-  const dirs: { seat: SeatIndex; x: number; y: number }[] = [
-    { seat: topSeat, x: s / 2, y: 46 },
-    { seat: rightSeat, x: s - 44, y: s / 2 },
-    { seat: options.bottomSeat, x: s / 2, y: s - 46 },
-    { seat: leftSeat, x: 44, y: s / 2 },
+  const dirs: { seat: SeatIndex; x: number; y: number; sx: number; sy: number; rot: number }[] = [
+    { seat: topSeat, x: s / 2 - 42, y: 40, sx: s / 2 + 24, sy: 40, rot: 0 },
+    { seat: rightSeat, x: s - 40, y: s / 2 - 36, sx: s - 40, sy: s / 2 + 24, rot: -Math.PI / 2 },
+    { seat: options.bottomSeat, x: s / 2 - 42, y: s - 40, sx: s / 2 + 24, sy: s - 40, rot: 0 },
+    { seat: leftSeat, x: 40, y: s / 2 + 36, sx: 40, sy: s / 2 - 24, rot: Math.PI / 2 },
   ];
 
   ctx.textAlign = 'center';
@@ -567,26 +680,56 @@ export function drawCenterCompassCanvas(
   for (const d of dirs) {
     const isAct = d.seat === options.activeSeat && options.phase !== 'finished';
     if (isAct) {
-      // Illuminated active wind indicator pill
-      ctx.fillStyle = 'rgba(224, 122, 62, 0.25)';
+      ctx.fillStyle = 'rgba(196, 48, 37, 0.34)';
       ctx.beginPath();
-      ctx.arc(d.x, d.y, 26, 0, Math.PI * 2);
+      ctx.arc(d.x, d.y, 20, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#e58a4b';
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#d4a653';
+      ctx.lineWidth = 2.5;
       ctx.stroke();
     }
-    ctx.font = '800 32px "Noto Serif TC", Georgia, serif';
-    ctx.fillStyle = isAct ? '#f7c588' : 'rgba(235, 228, 214, 0.45)';
-    ctx.fillText(WIND_LABELS[SEAT_WINDS[d.seat]].zh, d.x, d.y + 2);
+    ctx.font = '800 24px "Noto Serif TC", Georgia, serif';
+    ctx.fillStyle = isAct ? '#f7d08a' : 'rgba(243, 234, 216, 0.56)';
+    ctx.fillText(WIND_LABELS[SEAT_WINDS[d.seat]].zh, d.x, d.y + 1);
+
+    if (options.seatScores) {
+      const rawScore = options.seatScores[d.seat] ?? 0;
+      const isDiff = Boolean(options.showRelativeDiff && d.seat !== options.bottomSeat);
+      const diff = rawScore - viewerScore;
+      const label = isDiff
+        ? `${diff >= 0 ? '+' : ''}${diff}`
+        : String(rawScore);
+
+      ctx.save();
+      ctx.translate(d.sx, d.sy);
+      if (d.rot !== 0) ctx.rotate(d.rot);
+      ctx.font = '700 20px "IBM Plex Mono", monospace';
+      ctx.fillStyle = isDiff
+        ? diff > 0
+          ? '#6ee7b7'
+          : diff < 0
+            ? '#f87171'
+            : '#d4c5ab'
+        : isAct
+          ? '#f3ead8'
+          : 'rgba(243, 234, 216, 0.78)';
+      ctx.fillText(label, 0, 0);
+      ctx.restore();
+    }
   }
 
   // Remaining wall count in crisp center display
-  ctx.fillStyle = '#f4efe4';
-  ctx.font = '700 66px "JetBrains Mono", monospace';
-  ctx.fillText(String(options.wallRemaining), s / 2, s / 2 - 6);
+  ctx.fillStyle = options.wallRemaining <= 16 ? '#f26a5b' : '#f4ece0';
+  ctx.font = '700 56px "IBM Plex Mono", monospace';
+  ctx.fillText(String(options.wallRemaining), s / 2, s / 2 - 8);
 
-  ctx.fillStyle = 'rgba(207, 165, 86, 0.8)';
-  ctx.font = '700 18px "DM Sans", sans-serif';
-  ctx.fillText(`${WIND_LABELS[options.prevalentWind].zh} · WALL`, s / 2, s / 2 + 38);
+  const subText =
+    options.showRelativeDiff
+      ? 'DIFF VS YOU'
+      : options.riichiSticks && options.riichiSticks > 0
+        ? `${WIND_LABELS[options.prevalentWind].zh} · POT ${options.riichiSticks * 1000}`
+        : `${WIND_LABELS[options.prevalentWind].zh} · WALL`;
+  ctx.fillStyle = 'rgba(212, 166, 83, 0.85)';
+  ctx.font = '700 15px "IBM Plex Mono", monospace';
+  ctx.fillText(subText, s / 2, s / 2 + 28);
 }

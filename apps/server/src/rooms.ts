@@ -6,13 +6,18 @@ import {
   CAGE_MATCH_PERSONAS,
   DEFAULT_BOT_PERSONA_ORDER,
   SEAT_WINDS,
+  STARTING_CHIP_BALANCE,
   WINDS,
   applyAction,
+  canEnterStakeTier,
   chooseBotAction,
+  computeHandChipSettlements,
   createInitialHand,
   expirePendingClaim,
   getRulesetMeta,
+  getStakeTier,
   getWaitingTiles,
+  isValidStakeTierId,
   projectClientHandState,
 } from '@mahjongnow/engine';
 import type {
@@ -25,11 +30,13 @@ import type {
   HandLedgerEntry,
   HandState,
   LoanSharkOffer,
+  MatchIntegrityMode,
   MusicSource,
   ParlorRaidState,
   ParlorRouletteState,
   PartyModifiers,
   PlayerAction,
+  RematchState,
   RoomMode,
   RoomMusicState,
   RoomStatus,
@@ -39,11 +46,15 @@ import type {
   SeatIndex,
   SeatParticipant,
   SeatPresence,
+  SeatWalletBadge,
+  StakeTierId,
   TableJokerId,
   TableJokerState,
   TileKind,
   VoiceParticipant,
   VrAvatarStyle,
+  WalletSettlement,
+  WalletSummary,
   WhiteboardStroke,
   WindCode,
 } from '@mahjongnow/engine';
@@ -304,6 +315,13 @@ interface RoomRecord {
   bluffCalledSeats: SeatIndex[];
   lastItemChipBonusAt: Map<string, number>;
   loanSharkOffer: LoanSharkOffer | null;
+  stakeTier: StakeTierId;
+  integrityMode: MatchIntegrityMode;
+  stakeMultiplier: 1 | 2;
+  matchDealInsByGuest: Map<string, number>;
+  lastHandSettlementByGuest: Map<string, WalletSettlement>;
+  rematchReadyGuests: Set<string>;
+  rematchDoubleGuests: Set<string>;
   initialSeed?: string;
   createdAt: number;
   updatedAt: number;
@@ -321,6 +339,36 @@ export interface RoomManagerOptions {
   claimTimeoutMs?: number;
   voiceGraceMs?: number;
   lookupGuestName?: (guestId: string) => string | null;
+  lookupPlayerWallet?: (guestId: string) => WalletSummary | null;
+  lookupSeatWalletBadge?: (targetGuestId: string, viewerGuestId?: string) => SeatWalletBadge | null;
+  settlePlayerHand?: (
+    guestId: string,
+    input: {
+      handNumber: number;
+      chipDelta: number;
+      stakeTier: StakeTierId;
+      integrityMode: MatchIntegrityMode;
+      humanCount: number;
+      outcome: 'win' | 'draw';
+      isWinner: boolean;
+      winMethod?: 'tsumo' | 'ron' | 'robbing_kong' | 'draw';
+      dealtIn: boolean;
+      isTenpaiOnDraw: boolean;
+      cappedFan?: number;
+      fanNames?: string[];
+      wallRemaining?: number;
+      isMatchEnd?: boolean;
+      matchPlacement?: 1 | 2 | 3 | 4;
+      cleanDefenseMatch?: boolean;
+      opponents?: Array<{
+        id: string;
+        name: string;
+        wasWinner: boolean;
+        fedViewerRon: boolean;
+        viewerFedTheirRon: boolean;
+      }>;
+    },
+  ) => WalletSettlement | null;
 }
 
 export type ServerChaosKind =
@@ -412,6 +460,11 @@ export class RoomManager {
   private readonly claimTimeoutMs: number | undefined;
   private readonly voiceGraceMs: number;
   private readonly lookupGuestName: ((guestId: string) => string | null) | undefined;
+  private readonly lookupPlayerWallet: ((guestId: string) => WalletSummary | null) | undefined;
+  private readonly lookupSeatWalletBadge:
+    | ((targetGuestId: string, viewerGuestId?: string) => SeatWalletBadge | null)
+    | undefined;
+  private readonly settlePlayerHand: RoomManagerOptions['settlePlayerHand'];
   private readonly gcTimer: ReturnType<typeof setInterval>;
 
   constructor(options: RoomManagerOptions = {}) {
@@ -419,6 +472,9 @@ export class RoomManager {
     this.claimTimeoutMs = options.claimTimeoutMs;
     this.voiceGraceMs = options.voiceGraceMs ?? 5000;
     this.lookupGuestName = options.lookupGuestName;
+    this.lookupPlayerWallet = options.lookupPlayerWallet;
+    this.lookupSeatWalletBadge = options.lookupSeatWalletBadge;
+    this.settlePlayerHand = options.settlePlayerHand;
     // Periodically evict idle rooms (2h TTL) so Render memory stays bounded!
     this.gcTimer = setInterval(() => {
       this.pruneIdleRooms(2 * 60 * 60 * 1000);
@@ -513,7 +569,13 @@ export class RoomManager {
     host: GuestSession,
     mode: RoomMode,
     rulesetId: RulesetId = 'hk-136-v1',
-    options?: { seed?: string; botSpeed?: BotSpeedMode; partyModifiers?: PartyModifiers },
+    options?: {
+      seed?: string;
+      botSpeed?: BotSpeedMode;
+      partyModifiers?: PartyModifiers;
+      stakeTier?: StakeTierId;
+      integrityMode?: MatchIntegrityMode;
+    },
   ): ClientRoomState {
     let code = generateRoomCode();
     while (this.rooms.has(code)) {
@@ -566,6 +628,28 @@ export class RoomManager {
     }
 
     const cleanSeed = options?.seed?.trim().toUpperCase().slice(0, 16) || undefined;
+    const hostWallet = this.lookupPlayerWallet?.(host.guestId);
+    const hostBalance = hostWallet?.balance ?? host.balance ?? STARTING_CHIP_BALANCE;
+    const hostRp = hostWallet?.rankPoints ?? host.rankPoints ?? 0;
+
+    let chosenStake: StakeTierId =
+      mode === 'cage'
+        ? 'street'
+        : isValidStakeTierId(options?.stakeTier)
+          ? options.stakeTier
+          : hostBalance >= 400
+            ? 'mong_kok'
+            : 'street';
+    if (!canEnterStakeTier(chosenStake, hostBalance, hostRp).allowed) {
+      chosenStake = hostBalance >= 400 ? 'mong_kok' : 'street';
+    }
+    const chosenIntegrity: MatchIntegrityMode =
+      mode === 'cage'
+        ? 'backroom_chaos'
+        : options?.integrityMode === 'backroom_chaos'
+          ? 'backroom_chaos'
+          : 'parlor_stakes';
+
     const room: RoomRecord = {
       code,
       mode,
@@ -599,7 +683,7 @@ export class RoomManager {
       raidBombBotTimer: null,
       rouletteTimer: null,
       disconnectGraceTimers: new Map(),
-      botSpeed: options?.botSpeed ?? (mode === 'cage' ? 'snappy' : 'snappy'),
+      botSpeed: options?.botSpeed ?? 'snappy',
       partyModifiers: options?.partyModifiers ?? {},
       activeRaid: null,
       roulette: null,
@@ -609,6 +693,13 @@ export class RoomManager {
       bluffCalledSeats: [],
       lastItemChipBonusAt: new Map(),
       loanSharkOffer: null,
+      stakeTier: chosenStake,
+      integrityMode: chosenIntegrity,
+      stakeMultiplier: 1,
+      matchDealInsByGuest: new Map(),
+      lastHandSettlementByGuest: new Map(),
+      rematchReadyGuests: new Set(),
+      rematchDoubleGuests: new Set(),
       initialSeed: cleanSeed,
       createdAt: now,
       updatedAt: now,
@@ -622,13 +713,100 @@ export class RoomManager {
         this.pushSystemOrBotChat(
           room,
           null,
-          '🎙️ Parlor Boss',
-          'AI CHAOS CAGE MATCH LIVE! Chuck props, trigger Police Raids, or click any seat to jump in!',
+          'Parlor Boss',
+          'AI Cage Match is live. Watch the four regulars settle scores, or click any seat to tag in.',
         );
       }
     }
 
     return this.projectRoomForGuest(room, host);
+  }
+
+  broadcastWalletRefresh(guestId: string): void {
+    for (const room of this.rooms.values()) {
+      const seated = this.findSeatForGuest(room, guestId) !== null;
+      const connected = Array.from(room.sockets.values()).includes(guestId);
+      if (seated || connected) {
+        this.broadcastRoom(room);
+      }
+    }
+  }
+
+  setRoomEconomyConfig(
+    code: string,
+    requester: GuestSession,
+    input: { stakeTier?: StakeTierId; integrityMode?: MatchIntegrityMode },
+  ): RoomActionResult {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return { ok: false, error: 'Table not found.' };
+    if (room.hostGuestId !== requester.guestId) {
+      return { ok: false, error: 'Only the table host can change stakes or table rules.' };
+    }
+    if (room.status !== 'lobby') {
+      return { ok: false, error: 'Stakes can only be changed before the first hand begins.' };
+    }
+    if (input.stakeTier !== undefined) {
+      if (!isValidStakeTierId(input.stakeTier)) {
+        return { ok: false, error: 'Invalid stake tier.' };
+      }
+      const w = this.lookupPlayerWallet?.(requester.guestId);
+      const check = canEnterStakeTier(
+        input.stakeTier,
+        w?.balance ?? requester.balance,
+        w?.rankPoints ?? requester.rankPoints,
+      );
+      if (!check.allowed) {
+        return { ok: false, error: check.reason ?? 'Insufficient Seal or chips for this parlor room.' };
+      }
+      room.stakeTier = input.stakeTier;
+    }
+    if (input.integrityMode === 'parlor_stakes' || input.integrityMode === 'backroom_chaos') {
+      room.integrityMode = input.integrityMode;
+    }
+    room.updatedAt = Date.now();
+    this.broadcastRoom(room);
+    return { ok: true, state: this.projectRoomForGuest(room, requester) };
+  }
+
+  toggleRematchVote(
+    code: string,
+    requester: GuestSession,
+    input: { ready: boolean; doubleStakes?: boolean },
+  ): RoomActionResult {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return { ok: false, error: 'Table not found.' };
+    const seat = this.findSeatForGuest(room, requester.guestId);
+    if (seat === null) return { ok: false, error: 'Only seated players can vote for a rematch.' };
+    if (!room.matchComplete || room.hand?.phase !== 'finished') {
+      return { ok: false, error: 'Match is still in progress.' };
+    }
+
+    if (input.ready) {
+      room.rematchReadyGuests.add(requester.guestId);
+      if (input.doubleStakes) {
+        room.rematchDoubleGuests.add(requester.guestId);
+      } else {
+        room.rematchDoubleGuests.delete(requester.guestId);
+      }
+    } else {
+      room.rematchReadyGuests.delete(requester.guestId);
+      room.rematchDoubleGuests.delete(requester.guestId);
+    }
+
+    const humanIds = ([0, 1, 2, 3] as SeatIndex[])
+      .map((s) => room.seats[s])
+      .filter((s) => s.kind === 'human' && s.guestId)
+      .map((s) => s.guestId!);
+
+    if (humanIds.length > 0 && humanIds.every((id) => room.rematchReadyGuests.has(id))) {
+      const allDouble = humanIds.every((id) => room.rematchDoubleGuests.has(id));
+      room.stakeMultiplier = allDouble ? 2 : 1;
+      return this.startNextHand(code, requester);
+    }
+
+    room.updatedAt = Date.now();
+    this.broadcastRoom(room);
+    return { ok: true, state: this.projectRoomForGuest(room, requester) };
   }
 
   setRoomRuleset(code: string, requester: GuestSession, rulesetId: RulesetId): RoomActionResult {
@@ -1012,6 +1190,9 @@ export class RoomManager {
       room.handLedger = [];
       room.loanSharkOffer = null;
       room.chaosStatsByKey.clear();
+      room.matchDealInsByGuest.clear();
+      room.rematchReadyGuests.clear();
+      room.rematchDoubleGuests.clear();
       this.dealNewHand(room);
       this.broadcastRoom(room);
       return { ok: true, state: this.projectRoomForGuest(room, requester) };
@@ -1070,6 +1251,7 @@ export class RoomManager {
     room.status = 'playing';
     room.appliedActionIds.clear();
     room.bluffCalledSeats = [];
+    room.lastHandSettlementByGuest.clear();
     room.tableJoker = pickHandTableJoker(room.rulesetId, room.handCount);
     room.updatedAt = Date.now();
     this.scheduleAutomation(room);
@@ -1188,7 +1370,9 @@ export class RoomManager {
               break;
           }
           if (hitJoker) {
-            winnerSlot.score += room.tableJoker.bonusPoints;
+            if (room.integrityMode === 'backroom_chaos') {
+              winnerSlot.score += room.tableJoker.bonusPoints;
+            }
             room.tableJoker = {
               ...room.tableJoker,
               awardedToSeat: wSeat,
@@ -1197,8 +1381,10 @@ export class RoomManager {
             this.pushSystemOrBotChat(
               room,
               wSeat,
-              `🃏 ${room.tableJoker.title}`,
-              `${winnerSlot.name} triggered the Table Joker (${room.tableJoker.emoji} ${room.tableJoker.title}) for +${room.tableJoker.bonusPoints} bonus pts!!`,
+              `Table Bounty · ${room.tableJoker.title}`,
+              room.integrityMode === 'backroom_chaos'
+                ? `${winnerSlot.name} claimed ${room.tableJoker.title} for +${room.tableJoker.bonusPoints} pts.`
+                : `${winnerSlot.name} fulfilled the ${room.tableJoker.title} parlor feat.`,
             );
           }
         }
@@ -1228,10 +1414,108 @@ export class RoomManager {
             ? [...room.handLedger.slice(room.handLedger.length - 39), ledgerEntry]
             : [...room.handLedger, ledgerEntry];
 
-        // Enforce target match length (e.g. Indonesia ORAMA 18 = 8 hands!)
-        const targetHands = getRulesetMeta(room.rulesetId).roundTargetHands;
-        if (targetHands !== null && room.handCount >= targetHands) {
+        // Enforce target match length: East-Wind Sprint (4 hands) in Parlor Stakes, or ORAMA-18 (8 hands)
+        const rulesetTarget = getRulesetMeta(room.rulesetId).roundTargetHands;
+        const effectiveTargetHands =
+          rulesetTarget !== null
+            ? rulesetTarget
+            : room.integrityMode === 'parlor_stakes'
+              ? 4
+              : null;
+        if (effectiveTargetHands !== null && room.handCount >= effectiveTargetHands) {
           room.matchComplete = true;
+          room.rematchReadyGuests.clear();
+          room.rematchDoubleGuests.clear();
+        }
+
+        // Track deal-ins across the match for Iron Wall clean defense bonus & settle persistent Bankroll + Seal RP!
+        if (res.type === 'win' && res.fromSeat !== null) {
+          const loserSlot = room.seats[res.fromSeat];
+          if (loserSlot.kind === 'human' && loserSlot.guestId) {
+            room.matchDealInsByGuest.set(
+              loserSlot.guestId,
+              (room.matchDealInsByGuest.get(loserSlot.guestId) ?? 0) + 1,
+            );
+          }
+        }
+
+        const seatBalances = { 0: STARTING_CHIP_BALANCE, 1: STARTING_CHIP_BALANCE, 2: STARTING_CHIP_BALANCE, 3: STARTING_CHIP_BALANCE } as Record<SeatIndex, number>;
+        const humanSeatsList: SeatIndex[] = [];
+        for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+          const slot = room.seats[s];
+          if (slot.kind === 'human' && slot.guestId) {
+            humanSeatsList.push(s);
+            seatBalances[s] = this.lookupPlayerWallet?.(slot.guestId)?.balance ?? STARTING_CHIP_BALANCE;
+          } else {
+            seatBalances[s] = Math.max(STARTING_CHIP_BALANCE, getStakeTier(room.stakeTier).minBankroll * 2);
+          }
+        }
+
+        const chipDeltas = computeHandChipSettlements({
+          rulesetId: room.rulesetId,
+          stakeTier: room.stakeTier,
+          integrityMode: room.integrityMode,
+          stakeMultiplier: room.stakeMultiplier,
+          rawDeltas: res.scoreDeltas,
+          seatBalances,
+          winnerSeat: res.type === 'win' ? res.winner : null,
+        });
+
+        // Compute match placement (1..4) if match just ended
+        const placementBySeat = {} as Record<SeatIndex, 1 | 2 | 3 | 4>;
+        const rankedSeats = ([0, 1, 2, 3] as SeatIndex[]).sort(
+          (a, b) => room.seats[b].score - room.seats[a].score,
+        );
+        rankedSeats.forEach((s, i) => {
+          placementBySeat[s] = (i + 1) as 1 | 2 | 3 | 4;
+        });
+
+        if (this.settlePlayerHand) {
+          for (const s of humanSeatsList) {
+            const slot = room.seats[s];
+            if (!slot.guestId) continue;
+            const isWinner = res.type === 'win' && res.winner === s;
+            const dealtIn = res.type === 'win' && res.fromSeat === s;
+            const isTenpaiOnDraw =
+              res.type === 'draw' && Boolean(res.tenpaiSeats?.includes(s));
+            const opponents = ([0, 1, 2, 3] as SeatIndex[])
+              .filter((o) => o !== s)
+              .map((o) => {
+                const oSlot = room.seats[o];
+                const oId = oSlot.guestId ?? (oSlot.personaId ? `bot:${oSlot.personaId}` : `seat:${o}`);
+                return {
+                  id: oId,
+                  name: oSlot.name,
+                  wasWinner: res.type === 'win' && res.winner === o,
+                  fedViewerRon: res.type === 'win' && res.winner === s && res.fromSeat === o,
+                  viewerFedTheirRon: res.type === 'win' && res.winner === o && res.fromSeat === s,
+                };
+              });
+
+            const settlement = this.settlePlayerHand(slot.guestId, {
+              handNumber: nextHand.handNumber,
+              chipDelta: chipDeltas[s],
+              stakeTier: room.stakeTier,
+              integrityMode: room.integrityMode,
+              humanCount: humanSeatsList.length,
+              outcome: res.type,
+              isWinner,
+              winMethod: res.type === 'win' ? res.winMethod : 'draw',
+              dealtIn,
+              isTenpaiOnDraw,
+              cappedFan: res.type === 'win' ? res.cappedFan : undefined,
+              fanNames: res.type === 'win' ? res.fans.map((f) => f.name) : undefined,
+              wallRemaining: nextHand.wall.length,
+              isMatchEnd: room.matchComplete,
+              matchPlacement: room.matchComplete ? placementBySeat[s] : undefined,
+              cleanDefenseMatch:
+                room.matchComplete && (room.matchDealInsByGuest.get(slot.guestId) ?? 0) === 0,
+              opponents,
+            });
+            if (settlement) {
+              room.lastHandSettlementByGuest.set(slot.guestId, settlement);
+            }
+          }
         }
 
         // Persona Bot Banter & Uncle Seng 180° Chair Spin on Ron!
@@ -1259,9 +1543,9 @@ export class RoomManager {
           }
         }
 
-        // Roaming 5th NPC Parlor Boss Loan Shark Offer for trailing/broke human player!
+        // Roaming 5th NPC Parlor Boss Loan Shark Offer (Backroom Chaos mode only — preserves Ranked Integrity!)
         const humanSeats = ([0, 1, 2, 3] as SeatIndex[]).filter((s) => room.seats[s].kind === 'human');
-        if (humanSeats.length > 0 && !room.matchComplete) {
+        if (room.integrityMode === 'backroom_chaos' && humanSeats.length > 0 && !room.matchComplete) {
           const sortedAll = ([0, 1, 2, 3] as SeatIndex[]).sort(
             (a, b) => room.seats[a].score - room.seats[b].score,
           );
@@ -2049,49 +2333,60 @@ export class RoomManager {
           const slot = cur.seats[s];
           if (slot.kind === 'human' && !cur.activeRaid.hiddenSeats.includes(s)) {
             const fine = cur.rulesetId === 'riichi' ? 500 : 50;
-            slot.score = cur.rulesetId === 'orama-18' ? Math.max(0, slot.score - fine) : slot.score - fine;
+            if (cur.integrityMode === 'backroom_chaos') {
+              slot.score = cur.rulesetId === 'orama-18' ? Math.max(0, slot.score - fine) : slot.score - fine;
+            }
             caughtNames.push(slot.name);
           }
         }
         this.pushSystemOrBotChat(
           cur,
           null,
-          '🚔 Officer Lam',
+          'Inspector Lam',
           caughtNames.length > 0
-            ? `Busted ${caughtNames.join(', ')} holding tiles! Fine: -${cur.rulesetId === 'riichi' ? '500' : '50'} pts!`
-            : 'Just drinking tea? Carry on, citizens! 🍵',
+            ? cur.integrityMode === 'backroom_chaos'
+              ? `Caught ${caughtNames.join(', ')} holding tiles during the sweep (-${cur.rulesetId === 'riichi' ? '500' : '50'} pts).`
+              : `Caught ${caughtNames.join(', ')} holding tiles during the parlor sweep.`
+            : 'Nothing but oolong tea here. Carry on.',
         );
       } else if (raid.kind === 'hot_bomb' && cur.activeRaid.bombHolderSeat !== undefined) {
         const boomSeat = cur.activeRaid.bombHolderSeat;
         const victim = cur.seats[boomSeat];
         const penalty = cur.rulesetId === 'riichi' ? 600 : 90;
         const share = cur.rulesetId === 'riichi' ? 200 : 30;
-        victim.score =
-          cur.rulesetId === 'orama-18'
-            ? Math.max(0, victim.score - penalty)
-            : victim.score - penalty;
-        for (const s of [0, 1, 2, 3] as SeatIndex[]) {
-          if (s !== boomSeat) {
-            cur.seats[s].score += share;
+        if (cur.integrityMode === 'backroom_chaos') {
+          victim.score =
+            cur.rulesetId === 'orama-18'
+              ? Math.max(0, victim.score - penalty)
+              : victim.score - penalty;
+          for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+            if (s !== boomSeat) {
+              cur.seats[s].score += share;
+            }
           }
         }
         this.broadcastJson(cur, {
           type: 'chaos_event',
           id: Date.now() + Math.random(),
           fromGuestId: 'parlor:bomb',
-          fromName: '💣 Hot Potato Bomb',
+          fromName: 'Firecracker Parcel',
           fromSeat: boomSeat,
           targetSeat: boomSeat,
           kind: 'hot_bomb_boom',
           tileKind: null,
-          rantText: `💥 BOOM!! ${victim.name} blew up (-${penalty} pts)!`,
+          rantText:
+            cur.integrityMode === 'backroom_chaos'
+              ? `${victim.name} held the fuse too long (-${penalty} pts).`
+              : `${victim.name} held the firecracker parcel when the fuse ran out.`,
           timestamp: Date.now(),
         });
         this.pushSystemOrBotChat(
           cur,
           boomSeat,
-          '💥 KABOOM!',
-          `${victim.name} was still holding the Hot Potato Bomb! -${penalty} pts split among survivors!`,
+          'Firecracker',
+          cur.integrityMode === 'backroom_chaos'
+            ? `${victim.name} held the fuse to zero (-${penalty} pts split among survivors).`
+            : `${victim.name} got singed by the firecracker parcel.`,
         );
       }
       cur.activeRaid = null;
@@ -2241,21 +2536,24 @@ export class RoomManager {
     const riichiMult = room.rulesetId === 'riichi' ? 10 : 1;
     let delta = 0;
 
+    const allowChaosScore = room.integrityMode === 'backroom_chaos';
     if (wasLive) {
       const hitLoss = 150 * riichiMult;
       const gain = isSelf ? 50 * riichiMult : r.pot + hitLoss;
-      targetSlot.score =
-        room.rulesetId === 'orama-18'
-          ? Math.max(0, targetSlot.score - hitLoss)
-          : targetSlot.score - hitLoss;
-      if (isSelf) {
-        for (const s of [0, 1, 2, 3] as SeatIndex[]) {
-          if (s !== actorSeat) room.seats[s].score += gain;
+      if (allowChaosScore) {
+        targetSlot.score =
+          room.rulesetId === 'orama-18'
+            ? Math.max(0, targetSlot.score - hitLoss)
+            : targetSlot.score - hitLoss;
+        if (isSelf) {
+          for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+            if (s !== actorSeat) room.seats[s].score += gain;
+          }
+          delta = -hitLoss;
+        } else {
+          actorSlot.score += gain;
+          delta = gain;
         }
-        delta = -hitLoss;
-      } else {
-        actorSlot.score += gain;
-        delta = gain;
       }
 
       room.rouletteSeq += 1;
@@ -2303,17 +2601,19 @@ export class RoomManager {
     }
 
     // BLANK chamber!
-    if (isSelf) {
-      const courage = 50 * riichiMult;
-      actorSlot.score += courage;
-      delta = courage;
-    } else {
-      const backfire = 100 * riichiMult;
-      actorSlot.score =
-        room.rulesetId === 'orama-18'
-          ? Math.max(0, actorSlot.score - backfire)
-          : actorSlot.score - backfire;
-      delta = -backfire;
+    if (allowChaosScore) {
+      if (isSelf) {
+        const courage = 50 * riichiMult;
+        actorSlot.score += courage;
+        delta = courage;
+      } else {
+        const backfire = 100 * riichiMult;
+        actorSlot.score =
+          room.rulesetId === 'orama-18'
+            ? Math.max(0, actorSlot.score - backfire)
+            : actorSlot.score - backfire;
+        delta = -backfire;
+      }
     }
 
     const nextIndex = r.currentIndex + 1;
@@ -2585,18 +2885,22 @@ export class RoomManager {
           ]
         : null;
 
-    // Peek-Cheating penalty: sneaking behind an opponent's chair & getting caught costs pts (non-negative in ORAMA-18!)
+    // Peek-Cheating penalty (score penalty applies in Backroom Chaos; Parlor Stakes stays cosmetic slap!)
     if (input.kind === 'peek_caught' && fromSeat !== null) {
       const penalty = room.rulesetId === 'riichi' ? 1000 : 300;
-      room.seats[fromSeat].score =
-        room.rulesetId === 'orama-18'
-          ? Math.max(0, room.seats[fromSeat].score - penalty)
-          : room.seats[fromSeat].score - penalty;
+      if (room.integrityMode === 'backroom_chaos') {
+        room.seats[fromSeat].score =
+          room.rulesetId === 'orama-18'
+            ? Math.max(0, room.seats[fromSeat].score - penalty)
+            : room.seats[fromSeat].score - penalty;
+      }
       this.pushSystemOrBotChat(
         room,
         fromSeat,
-        '🚨 CHEATER CAUGHT!',
-        `${sender.name} tried to peek at ${targetSeat !== null ? room.seats[targetSeat].name : 'an opponent'}'s tiles and got SLAPPED for -${penalty} pts!`,
+        'Caught Peeking',
+        room.integrityMode === 'backroom_chaos'
+          ? `${sender.name} tried to peek behind ${targetSeat !== null ? room.seats[targetSeat].name : 'an opponent'}'s rack (-${penalty} pts).`
+          : `${sender.name} got caught peeking behind ${targetSeat !== null ? room.seats[targetSeat].name : 'an opponent'}'s rack.`,
       );
     }
 
@@ -2657,9 +2961,13 @@ export class RoomManager {
       timestamp: Date.now(),
     });
 
-    // Mario Kart Item Box playful parlor chip bounty (rate-limited to 1 per 12s per player!)
+    // Kau Cim Fortune Tube playful parlor score bounty (Backroom Chaos mode only!)
     let arcadeScoreChanged = false;
-    if ((input.kind === 'blue_shell' || input.kind === 'golden_cat') && fromSeat !== null) {
+    if (
+      room.integrityMode === 'backroom_chaos' &&
+      (input.kind === 'blue_shell' || input.kind === 'golden_cat') &&
+      fromSeat !== null
+    ) {
       const nowBonus = Date.now();
       const prevBonus = room.lastItemChipBonusAt.get(sender.guestId) ?? 0;
       if (nowBonus - prevBonus >= 12_000) {
@@ -2803,6 +3111,7 @@ export class RoomManager {
       roamZ?: number;
       roamRotY?: number;
       emote?: string | null;
+      hoverSlot?: number | null;
     },
   ): boolean {
     const room = this.rooms.get(code.toUpperCase());
@@ -2867,6 +3176,13 @@ export class RoomManager {
         typeof input.emote === 'string' && VALID_EMOTES.has(input.emote)
           ? (input.emote as SeatPresence['emote'])
           : null,
+      hoverSlot:
+        typeof input.hoverSlot === 'number' &&
+        Number.isInteger(input.hoverSlot) &&
+        input.hoverSlot >= 0 &&
+        input.hoverSlot <= 15
+          ? input.hoverSlot
+          : null,
       updatedAt: Date.now(),
     };
 
@@ -2894,11 +3210,8 @@ export class RoomManager {
       const payload = {
         type: 'room_state',
         state: this.projectRoomForGuest(room, {
-          token: '',
           guestId,
           name: guestName,
-          createdAt: 0,
-          lastSeenAt: 0,
         }),
       };
       try {
@@ -2909,7 +3222,10 @@ export class RoomManager {
     }
   }
 
-  projectRoomForGuest(room: RoomRecord, viewer: GuestSession): ClientRoomState {
+  projectRoomForGuest(
+    room: RoomRecord,
+    viewer: Pick<GuestSession, 'guestId' | 'name'>,
+  ): ClientRoomState {
     const viewerSeat = this.findSeatForGuest(room, viewer.guestId);
     const seats = {} as Record<SeatIndex, SeatParticipant>;
     let emptySeatCount = 0;
@@ -2917,6 +3233,10 @@ export class RoomManager {
     for (const s of [0, 1, 2, 3] as SeatIndex[]) {
       const slot = room.seats[s];
       if (slot.kind === 'empty') emptySeatCount += 1;
+      const seatWallet =
+        slot.kind === 'human' && slot.guestId
+          ? (this.lookupSeatWalletBadge?.(slot.guestId, viewer.guestId) ?? undefined)
+          : undefined;
       seats[s] = {
         seat: s,
         seatWind: SEAT_WINDS[s],
@@ -2935,6 +3255,7 @@ export class RoomManager {
         personaId: slot.personaId,
         grudgeLevel: slot.grudgeLevel,
         hasMetalPot: slot.hasMetalPot,
+        seatWallet,
       };
     }
 
@@ -2986,6 +3307,25 @@ export class RoomManager {
         : [];
 
     const meta = getRulesetMeta(room.rulesetId);
+    const effectiveRoundTargetHands =
+      meta.roundTargetHands !== null
+        ? meta.roundTargetHands
+        : room.integrityMode === 'parlor_stakes'
+          ? 4
+          : null;
+    const humanCount = ([0, 1, 2, 3] as SeatIndex[]).filter(
+      (s) => room.seats[s].kind === 'human',
+    ).length;
+    const rematchState: RematchState | null = room.matchComplete
+      ? {
+          readyGuestIds: Array.from(room.rematchReadyGuests),
+          doubleStakesGuestIds: Array.from(room.rematchDoubleGuests),
+          humanCount,
+          nextStakeMultiplier:
+            humanCount > 0 && room.rematchDoubleGuests.size >= humanCount ? 2 : 1,
+        }
+      : null;
+
     return {
       roomCode: room.code,
       mode: room.mode,
@@ -2993,7 +3333,7 @@ export class RoomManager {
       rulesetId: room.rulesetId,
       rulesetShortName: meta.shortName,
       rulesetName: meta.name,
-      roundTargetHands: meta.roundTargetHands,
+      roundTargetHands: effectiveRoundTargetHands,
       matchComplete: room.matchComplete,
       honbaCount: room.honbaCount,
       handLedger: room.handLedger,
@@ -3021,6 +3361,12 @@ export class RoomManager {
       bluffCalledSeats: room.bluffCalledSeats,
       loanSharkOffer: room.loanSharkOffer,
       whiteboardStrokes: room.whiteboardStrokes,
+      stakeTier: room.stakeTier,
+      integrityMode: room.integrityMode,
+      stakeMultiplier: room.stakeMultiplier,
+      rematchState,
+      viewerWallet: this.lookupPlayerWallet?.(viewer.guestId) ?? null,
+      lastHandSettlement: room.lastHandSettlementByGuest.get(viewer.guestId) ?? null,
     };
   }
 }

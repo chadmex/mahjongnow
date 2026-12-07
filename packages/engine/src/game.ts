@@ -1411,6 +1411,7 @@ export function applyAction(
     // 4. Discard OR Riichi Declaration Discard
     if (action.type === 'discard' || action.type === 'riichi') {
       const isRiichiDecl = action.type === 'riichi';
+      const isTsumogiri = player.drawnTileId !== null && player.drawnTileId === action.tileId;
       const tile = player.concealed.find((t) => t.id === action.tileId)!;
       player.concealed = sortTiles(player.concealed.filter((t) => t.id !== action.tileId));
       player.drawnTileId = null;
@@ -1425,6 +1426,7 @@ export function applyAction(
         turnNumber: state.turnNumber,
         claimedBy: null,
         isRiichiDeclaration: isRiichiDecl || undefined,
+        isTsumogiri: isTsumogiri || undefined,
       });
 
       const history = addHistory(
@@ -1581,6 +1583,8 @@ export function projectClientHandState(
     lastDiscard: state.lastDiscard,
     legalActions,
     result: state.result,
+    rabbitHuntTiles:
+      state.phase === 'finished' ? state.wall.slice(0, 3).map((t) => t.kind) : undefined,
     history: state.history,
     version: state.version,
   };

@@ -1,15 +1,34 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, Pencil, RotateCcw, X } from 'lucide-react';
-import { RULESET_LIST, getRulesetMeta } from '@mahjongnow/engine';
-import type { RulesetId, TileKind } from '@mahjongnow/engine';
+import { ArrowRight, Check, Pencil, Plus, RotateCcw, X } from 'lucide-react';
+import {
+  RULESET_LIST,
+  STAKE_TIERS,
+  canEnterStakeTier,
+  getRulesetMeta,
+  getStakeTier,
+} from '@mahjongnow/engine';
+import type {
+  MatchIntegrityMode,
+  RulesetId,
+  StakeTierId,
+  TileKind,
+  WalletSummary,
+} from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
 import { soundEngine } from '../lib/sound';
 import { MahjongTile } from './MahjongTile';
+import { ChipStackGlyph, KowloonSealBadge } from './icons/ParlorGlyphs';
+import type { ParlorLedgerTab } from './ParlorLedgerModal';
 
 interface LandingViewProps {
   guestName: string;
+  wallet: WalletSummary | null;
   selectedRuleset: RulesetId;
+  selectedStakeTier: StakeTierId;
+  selectedIntegrityMode: MatchIntegrityMode;
   onSelectRuleset: (id: RulesetId) => void;
+  onSelectStakeTier: (id: StakeTierId) => void;
+  onSelectIntegrityMode: (mode: MatchIntegrityMode) => void;
   onUpdateGuestName: (name: string) => Promise<void>;
   onPlaySolo: () => Promise<void>;
   onCreatePrivate: () => Promise<void>;
@@ -19,6 +38,7 @@ interface LandingViewProps {
   onClearInitialSeed?: () => void;
   onJoinRoomCode: (code: string) => void;
   onOpenDailyPuzzle?: () => void;
+  onOpenLedger: (tab?: ParlorLedgerTab) => void;
   onOpenLearn: () => void;
   onOpenSettings: () => void;
   busyMode: 'solo' | 'private' | 'cage' | null;
@@ -53,8 +73,13 @@ function extractRoomCode(raw: string): string | null {
 
 export function LandingView({
   guestName,
+  wallet,
   selectedRuleset,
+  selectedStakeTier,
+  selectedIntegrityMode,
   onSelectRuleset,
+  onSelectStakeTier,
+  onSelectIntegrityMode,
   onUpdateGuestName,
   onPlaySolo,
   onCreatePrivate,
@@ -64,6 +89,7 @@ export function LandingView({
   onClearInitialSeed,
   onJoinRoomCode,
   onOpenDailyPuzzle,
+  onOpenLedger,
   onOpenLearn,
   onOpenSettings,
   busyMode,
@@ -78,6 +104,7 @@ export function LandingView({
   const clackTimerRef = useRef<number | null>(null);
 
   const activeRulesetMeta = getRulesetMeta(selectedRuleset);
+  const activeStakeMeta = getStakeTier(selectedStakeTier);
   const isChaos = themeId === 'vr-chaos';
 
   const orderedRulesets = useMemo(() => {
@@ -108,7 +135,7 @@ export function LandingView({
     e.preventDefault();
     const code = extractRoomCode(roomInput);
     if (!code) {
-      setRoomInputErr('Enter a valid room code or invite link.');
+      setRoomInputErr('Enter a valid table code or invite link.');
       return;
     }
     setRoomInputErr(null);
@@ -125,7 +152,7 @@ export function LandingView({
 
   return (
     <div className={`mj-landing ${isChaos ? 'is-chaos' : ''}`}>
-      {/* Ultra-Simple Top Navigation */}
+      {/* Refined Kowloon Parlor Top Navigation */}
       <header className="mj-landing-nav">
         <div className="mj-landing-nav__inner">
           <div className="mj-landing-brand">
@@ -134,7 +161,7 @@ export function LandingView({
           </div>
 
           <nav className="mj-landing-nav__links" aria-label="Primary links">
-            <div className="mj-mode-pill" role="radiogroup" aria-label="Table style">
+            <div className="mj-mode-pill" role="radiogroup" aria-label="Table atmosphere">
               <button
                 type="button"
                 role="radio"
@@ -142,10 +169,11 @@ export function LandingView({
                 className={`mj-mode-pill__btn ${!isChaos ? 'is-active' : ''}`}
                 onClick={() => {
                   setThemeId('table-3d');
+                  onSelectIntegrityMode('parlor_stakes');
                   soundEngine.playSelect();
                 }}
               >
-                3D
+                Classic
               </button>
               <button
                 type="button"
@@ -154,10 +182,10 @@ export function LandingView({
                 className={`mj-mode-pill__btn is-chaos ${isChaos ? 'is-active' : ''}`}
                 onClick={() => {
                   setThemeId('vr-chaos');
-                  soundEngine.playSlap();
+                  soundEngine.playSelect();
                 }}
               >
-                VR Chaos
+                Backroom
               </button>
             </div>
 
@@ -180,24 +208,58 @@ export function LandingView({
                 disabled={busyMode !== null}
                 onClick={() => {
                   setThemeId('vr-chaos');
-                  soundEngine.playSlap();
+                  soundEngine.playSelect();
                   void onStartCageMatch();
                 }}
               >
-                {busyMode === 'cage' ? 'Launching…' : 'AI Cage'}
+                {busyMode === 'cage' ? 'Opening…' : 'AI Cage'}
               </button>
             )}
             <button type="button" className="mj-nav-link" onClick={onOpenLearn}>
               Rules
             </button>
             <button type="button" className="mj-nav-link" onClick={onOpenSettings}>
-              Tiles
+              Craft
             </button>
+
+            {/* Engraved Brass Bankroll & Kowloon Seal Tally Counter */}
+            {wallet && (
+              <div className="mj-brass-wallet-counter">
+                <button
+                  type="button"
+                  className={`mj-brass-wallet-counter__main ${
+                    wallet.isLowChips && wallet.canClaimAdReplenish ? 'is-low-ready' : ''
+                  }`}
+                  onClick={() => {
+                    soundEngine.playSelect();
+                    onOpenLedger('passbook');
+                  }}
+                  title={`${wallet.tier.chinese} (${wallet.tier.label}) · ${wallet.rankPoints.toLocaleString()} RP · Open Passbook & 24h Tea Break`}
+                >
+                  <KowloonSealBadge tierId={wallet.tier.id} size={20} />
+                  <span className="mj-brass-wallet-counter__sep" aria-hidden="true" />
+                  <ChipStackGlyph size={15} />
+                  <strong className="mj-tabular">{wallet.balance.toLocaleString()}</strong>
+                </button>
+                <button
+                  type="button"
+                  className="mj-brass-wallet-counter__add"
+                  onClick={() => {
+                    soundEngine.playSelect();
+                    onOpenLedger('cashier');
+                  }}
+                  aria-label="Open Cashier Cage to top up chips"
+                  title="Cashier Cage · Top Up Chips"
+                >
+                  <Plus size={13} />
+                </button>
+              </div>
+            )}
           </nav>
         </div>
       </header>
 
-      {/* Single-Screen Centered Hero */}
+      {/* Editorial Criterion Kowloon Center Stage */}
       <main className="mj-landing-stage">
         {initialSeed && onReplaySeed && (
           <div className="mj-seed-strip">
@@ -229,7 +291,13 @@ export function LandingView({
         )}
 
         <section className="mj-poster-hero" aria-label="Play MahjongNOW">
-          {/* Iconic Fanned 3-Tile Centerpiece — click to clack */}
+          <div className="mj-poster-eyebrow">
+            <span>九龍雀館 · KOWLOON PARLOR</span>
+            <span aria-hidden="true">·</span>
+            <span>EST. 1994</span>
+          </div>
+
+          {/* Interactive 3-Tile Porcelain Centerpiece */}
           <div className="mj-poster-fan" role="group" aria-label="Interactive Mahjong tiles">
             {FAN_TILES.map((t, idx) => (
               <button
@@ -247,15 +315,16 @@ export function LandingView({
             ))}
           </div>
 
-          {/* Crisp Poster Headline */}
+          {/* Criterion Editorial Display Title */}
           <h1 className="mj-poster-title">
-            DEAL IN <span>SECONDS.</span>
+            FOUR WINDS. <em>ZERO WAIT.</em>
           </h1>
           <p className="mj-poster-sub">
-            Instant browser Mahjong with voice chat, shared music &amp; VR Chaos. No login.
+            Seven authentic regional rulesets in sculpted 3D. Voice seats, shared music, and real
+            Kowloon stakes.
           </p>
 
-          {/* All 7 Rulesets Listed Cleanly (Zero hidden "+3 more", zero boxy cards!) */}
+          {/* All 7 Rulesets */}
           <div className="mj-poster-rules" role="radiogroup" aria-label="Choose Mahjong Ruleset">
             {orderedRulesets.map((r) => {
               const active = selectedRuleset === r.id;
@@ -284,7 +353,61 @@ export function LandingView({
             <span>{activeRulesetMeta.tagline}</span>
           </div>
 
-          {/* Centered Creative Mahjong-Tile Play Buttons */}
+          {/* Authentic Kowloon Parlor Stake Room Selector */}
+          <div className="mj-landing-stakes" role="radiogroup" aria-label="Choose Parlor Stakes">
+            {STAKE_TIERS.map((tier) => {
+              const eligible = wallet
+                ? canEnterStakeTier(tier.id, wallet.balance, wallet.rankPoints)
+                : { allowed: tier.id === 'street' || tier.id === 'mong_kok' };
+              const active = selectedStakeTier === tier.id;
+              return (
+                <button
+                  key={tier.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  className={`mj-landing-stake ${active ? 'is-active' : ''} ${
+                    !eligible.allowed ? 'is-locked' : ''
+                  }`}
+                  title={eligible.allowed ? tier.subtitle : eligible.reason}
+                  onClick={() => {
+                    soundEngine.playSelect();
+                    if (!eligible.allowed) {
+                      onOpenLedger(wallet && wallet.balance < tier.minBankroll ? 'passbook' : 'seals');
+                      return;
+                    }
+                    onSelectStakeTier(tier.id);
+                  }}
+                >
+                  <span className="mj-landing-stake__zh">{tier.chinese}</span>
+                  <span className="mj-landing-stake__meta mj-tabular">
+                    {tier.id === 'street' ? 'Free' : `Base ${tier.baseStake}`}
+                  </span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className={`mj-landing-integrity ${
+                selectedIntegrityMode === 'backroom_chaos' ? 'is-chaos' : ''
+              }`}
+              onClick={() => {
+                soundEngine.playSelect();
+                onSelectIntegrityMode(
+                  selectedIntegrityMode === 'parlor_stakes' ? 'backroom_chaos' : 'parlor_stakes',
+                );
+              }}
+              title={
+                selectedIntegrityMode === 'parlor_stakes'
+                  ? 'Parlor Stakes: Official scoring, Ranked Seal RP active'
+                  : 'Backroom Chaos: Slapstick score props & Roulette active (0 Ranked RP)'
+              }
+            >
+              {selectedIntegrityMode === 'parlor_stakes' ? 'Ranked Stakes' : 'Chaos Rules'}
+            </button>
+          </div>
+
+          {/* Sculpted Porcelain Mahjong-Tile Play CTAs */}
           <div className="mj-tile-actions">
             <button
               type="button"
@@ -300,14 +423,10 @@ export function LandingView({
                 <strong>中</strong>
               </span>
               <span className="mj-tile-cta__copy">
-                <strong>
-                  {busyMode === 'solo'
-                    ? 'Dealing…'
-                    : isChaos
-                      ? 'Play VR Chaos'
-                      : 'Play Solo'}
-                </strong>
-                <span>{activeRulesetMeta.shortName} · vs 3 bots</span>
+                <strong>{busyMode === 'solo' ? 'Dealing…' : 'Sit & Deal'}</strong>
+                <span>
+                  {activeStakeMeta.chinese} · {activeRulesetMeta.shortName}
+                </span>
               </span>
             </button>
 
@@ -325,15 +444,15 @@ export function LandingView({
                 <strong>發</strong>
               </span>
               <span className="mj-tile-cta__copy">
-                <strong>{busyMode === 'private' ? 'Opening…' : 'Private Table'}</strong>
-                <span>Invite friends · voice &amp; DJ</span>
+                <strong>{busyMode === 'private' ? 'Opening…' : 'Open Private Room'}</strong>
+                <span>Invite friends · voice, video &amp; DJ</span>
               </span>
             </button>
           </div>
 
-          {/* Mobile Quick Links for Daily Puzzle & AI Cage (cleanly accessible on small screens too) */}
+          {/* Mobile-only quick bar (hidden on desktop so links never duplicate top nav!) */}
           {(onOpenDailyPuzzle || onStartCageMatch) && (
-            <div className="mj-poster-quick-links">
+            <div className="mj-poster-quick-links mj-poster-quick-links--mobile-only">
               {onOpenDailyPuzzle && (
                 <button
                   type="button"
@@ -343,7 +462,7 @@ export function LandingView({
                     onOpenDailyPuzzle();
                   }}
                 >
-                  Daily 何切る (60s)
+                  Daily 何切る
                 </button>
               )}
               {onOpenDailyPuzzle && onStartCageMatch && (
@@ -356,13 +475,21 @@ export function LandingView({
                   disabled={busyMode !== null}
                   onClick={() => {
                     setThemeId('vr-chaos');
-                    soundEngine.playSlap();
+                    soundEngine.playSelect();
                     void onStartCageMatch();
                   }}
                 >
-                  {busyMode === 'cage' ? 'Launching Cage…' : 'Watch AI Chaos Cage'}
+                  {busyMode === 'cage' ? 'Opening…' : 'AI Cage'}
                 </button>
               )}
+              <span className="mj-poster-quick-sep" aria-hidden="true">·</span>
+              <button
+                type="button"
+                className="mj-poster-quick-link"
+                onClick={() => onOpenLedger('seals')}
+              >
+                Standing
+              </button>
             </div>
           )}
 
@@ -374,11 +501,11 @@ export function LandingView({
         </section>
       </main>
 
-      {/* Quiet Single-Line Bottom Dock: Join Room Code + Seat Name */}
+      {/* Quiet Single-Line Bottom Dock: Join Room Code + Seat Name + Standing Link */}
       <footer className="mj-landing-dock">
         <div className="mj-landing-dock__inner">
           <form className="mj-dock-join" onSubmit={handleJoinCodeSubmit}>
-            <span className="mj-dock-label">Room code</span>
+            <span className="mj-dock-label">Table code</span>
             <input
               type="text"
               className="mj-dock-input"
@@ -387,7 +514,7 @@ export function LandingView({
                 setRoomInput(e.target.value);
                 if (roomInputErr) setRoomInputErr(null);
               }}
-              placeholder="Enter code or link…"
+              placeholder="Enter code or invite link…"
               aria-label="Join by room code or invite link"
               maxLength={64}
             />
@@ -403,7 +530,7 @@ export function LandingView({
           </form>
 
           <div className="mj-dock-seat">
-            <span className="mj-dock-label">Seat</span>
+            <span className="mj-dock-label">Regular</span>
             {editingName ? (
               <form className="mj-dock-seat-form" onSubmit={commitName}>
                 <input
@@ -432,7 +559,7 @@ export function LandingView({
                 type="button"
                 className="mj-dock-seat-btn"
                 onClick={startEdit}
-                title="Click to edit your guest name"
+                title="Click to edit your parlor name"
               >
                 <strong>{guestName || 'Guest'}</strong>
                 <Pencil size={11} />

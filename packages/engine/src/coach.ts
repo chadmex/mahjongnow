@@ -41,185 +41,185 @@ export const BOT_PERSONAS: Record<BotPersonaId, BotPersonaProfile> = {
   auntie_mei: {
     id: 'auntie_mei',
     name: 'Auntie Mei',
-    title: 'Kowloon Speed Demon',
+    title: 'Kowloon Speed Regular',
     avatar: { hat: 'crown', face: 'shades', shirtHex: '#b8324c' },
-    playstyle: 'Fast Dragons & merciless slipper throws',
+    playstyle: 'Fast Dragons and ruthless early pressure',
     quips: {
       win: [
-        'AIYA! Pay up lah, Auntie never misses! 💅',
-        'Eat that! Been waiting since turn 3, lah!',
-        'Dim sum is on YOU tonight! 🥟',
+        'Pay up lah — Auntie read that wait three turns ago.',
+        'Tea and dim sum are on your tab tonight.',
+        'Never leave a middle tile hanging in Kowloon.',
       ],
       fedRon: [
-        'WAH LAO EH!! Who threw that cursed tile?! 🩴',
-        'Remember this face. Auntie is coming for your tiles next hand!',
-        'Chey! Lucky draw only, next hand I cook you!',
+        'Aiyo, that tile had a curse on it. Remember this face.',
+        'Lucky draw only. Next hand Auntie collects double.',
+        'One slip and you act like you own the street.',
       ],
       hitByProp: [
-        'OI! You dare throw that at Auntie Mei?! Watch your back! 🩴',
-        'Disrespecting your elders?! Slipper incoming!',
-        'Hold my milk tea — you just made the grudge list! ☕',
+        'You dare throw that across Auntie Mei’s table? Watch your slippers.',
+        'Respect your elders, or the whole rack flies next.',
+        'Hold my milk tea — you just made the ledger.',
       ],
       revenge: [
-        'TAKE THAT BACK! Auntie Mei remembers EVERYTHING! 🩴💥',
-        'Kowloon express delivery right to your forehead!',
-        'Touch my hair again and I flip the whole parlor!',
+        'Kowloon express delivery, straight across the felt.',
+        'Auntie forgets nothing. Consider the ledger balanced.',
+        'Touch my lacquer chair again and see what happens.',
       ],
       pongOrChi: [
-        'PONG! Thank you very much, sweetie! 💨',
-        'Mine now! Keep feeding Auntie!',
+        'Pong. Thank you kindly for the service.',
+        'Mine now. Keep feeding this side of the table.',
       ],
       grudge: [
-        'Still staring at you for last round… 👀',
-        'Auntie holds a grudge longer than a 10-hour mahjong marathon.',
+        'Still keeping score from last round.',
+        'Auntie holds a grudge longer than a midnight marathon.',
       ],
     },
   },
   uncle_seng: {
     id: 'uncle_seng',
     name: 'Uncle Ah Seng',
-    title: 'Superstitious Kopitiam Legend',
+    title: 'Kopitiam Feng Shui Veteran',
     avatar: { hat: 'straw', face: 'stache', shirtHex: '#2e7d52' },
-    playstyle: 'Aggressive Pongs, 180° bad-luck chair spins',
+    playstyle: 'Heavy Pongs and superstitious chair spins',
     quips: {
       win: [
-        'HUAT AH!! My incense blessed this whole table! 🪔🔥',
-        'Told you sitting North brings pure feng shui, boy!',
-        'Kopi-O kosong tastes sweeter when I collect your chips! ☕',
+        'Huat ah. The incense blessed this seat from turn one.',
+        'Told you sitting North turns the wind in my favor.',
+        'Kopi-O kosong tastes sweeter off your stack.',
       ],
       fedRon: [
-        'SIAO LIAO! Need to spin my chair 180° to reset the feng shui! 🪑',
-        'Who touched my shoulder?! Bad juju!!',
-        'Aiyo my wallet crying louder than a rooster! 🐓',
+        'Siao liao — time to spin the chair 180 degrees and reset the luck.',
+        'Who tapped my shoulder? Ruined the whole wind.',
+        'Bad feng shui. Next hand I tighten the wall.',
       ],
       hitByProp: [
-        'EH BOY! My lucky straw hat!! Now my luck ruined!!',
-        'You throw one more time, I call the Parlor Boss! 😤',
-        'Wah, disrespectful young punk — eat my chicken! 🐔',
+        'Careful with the straw hat — that is forty years of luck.',
+        'One more stunt and I summon the parlor boss.',
+        'No manners at the table, young punk.',
       ],
       revenge: [
-        'OLD MAN STILL GOT AIM!! BOOM!! 💥',
-        'Kopitiam justice served PIPING HOT! ☕',
-        'Respect Uncle Seng’s feng shui!!',
+        'Old hands still have sharp aim.',
+        'Kopitiam justice, served piping hot.',
+        'Respect Uncle Seng’s wind next time.',
       ],
       pongOrChi: [
-        'PONG LAH! Full flush coming, tremble!!',
-        'HO SEH! Exactly the tile Uncle prayed for!',
+        'Pong lah. Half flush coming down the rail.',
+        'Ho seh — the exact tile Uncle prayed for.',
       ],
       grudge: [
-        'Don’t think Uncle forgot your little stunt earlier… 🤨',
-        'My chair is spinning and my anger is rising!',
+        'Uncle remembers every tile and every stunt.',
+        'Chair is spun. Luck is coming back with interest.',
       ],
     },
   },
   crypto_kenji: {
     id: 'crypto_kenji',
-    name: 'Crypto-Bro Kenji',
-    title: '100× Leverage Riichi Yoloer',
+    name: 'Kenji Mak',
+    title: 'Causeway Bay High-Roller',
     avatar: { hat: 'propeller', face: 'shades', shirtHex: '#2563eb' },
-    playstyle: 'All-in Riichi, chases Yakuman & throws cash',
+    playstyle: 'Fearless Riichi pushes and big-hand gambles',
     quips: {
       win: [
-        'TO THE MOON!! Diamond hands NEVER fold! 🚀💎',
-        'Get liquidated!! +1000% APY on that Tsumo!',
-        'WAGMI — except whoever just fed me! 💸',
+        'All-in pressure always cracks a timid table.',
+        'Read the river, pushed the edge, collected the pot.',
+        'No fear on a live tile — that is how you climb.',
       ],
       fedRon: [
-        'BRO I JUST GOT RUGPULLED!! 💀📉',
-        'Stop-loss didn’t trigger!! Rigged wall!!',
-        'Sending a bearish tomato straight to your portfolio! 🍅',
+        'Walked right into the ambush. Fair play.',
+        'Aggressive line, expensive receipt. Deal the next one.',
+        'You caught me pushing. Won’t happen twice.',
       ],
       hitByProp: [
-        'Yo chill!! Not the designer shades!! 🕶️',
-        'Shorting your entire bloodline right now!',
-        'That’s FUD! Counter-slap deploying on-chain!',
+        'Easy on the sunglasses — custom frame from Central.',
+        'If we are settling this outside the tiles, I oblige.',
+        'Bold move. Return parcel incoming.',
       ],
       revenge: [
-        'LIQUIDATED!! Margin call to your face! 💸💥',
-        'Ratio + L + Slipper diff!! 🩴',
-        'Never fade Kenji, bro!!',
+        'Settled in full, with interest.',
+        'Never fade a Causeway Bay regular.',
+        'Clean counter. Back to business.',
       ],
       pongOrChi: [
-        'Sniped that tile like a floor-price NFT! ⚡',
-        'Buying the dip — CHI!',
+        'Snatched on tempo. Chi.',
+        'Good tile — I will take the initiative.',
       ],
       grudge: [
-        'You’re on my liquidation watchlist, bro. 📉',
-        'Revenge pump loading…',
+        'You are at the top of my target list this round.',
+        'Next push is aimed straight at your seat.',
       ],
     },
   },
   zen_siu: {
     id: 'zen_siu',
     name: 'Zen Siu',
-    title: 'Calm Tea-House Tactician',
+    title: 'Quiet Tea-House Tactician',
     avatar: { hat: 'frog', face: 'googly', shirtHex: '#5b4b8a' },
-    playstyle: 'Ice-cold Genbutsu defense & silent Ron traps',
+    playstyle: 'Ice-cold Genbutsu defense and silent Ron traps',
     quips: {
       win: [
-        'Like still water… your discard flowed straight into my Ron. 🍵',
-        'Breathe in. Breathe out. Hand over your points.',
-        'Inner peace achieved (by emptying your stack). 🐸',
+        'Like still water, your discard flowed straight into the trap.',
+        'Breathe in. Breathe out. Slide the chips across.',
+        'Patience always outlasts a noisy table.',
       ],
       fedRon: [
-        'Fascinating. My third eye temporarily blinked. 👁️',
-        'Even a calm pond ripples when someone plays THAT recklessly.',
-        'I release my attachment to those points… mostly.',
+        'A rare lapse in focus. Well read.',
+        'Even a calm pond ripples when a hand moves that fast.',
+        'I release my attachment to those chips — mostly.',
       ],
       hitByProp: [
-        'My zen aura is cracked. Expect a serene plunger soon. 🪠',
-        'Peace was an option. You declined it.',
-        'Namaste — now catch this flying tile. 🀄',
+        'Peace was offered. You declined.',
+        'Disturb the tea, accept the consequences.',
+        'Calm mind, swift return.',
       ],
       revenge: [
-        'Karma travels at 80 mph. 🪷💥',
-        'Balanced the universe right across your cheek.',
-        'Serenity restored.',
+        'Balance restored across the table.',
+        'Quiet karma travels fast.',
+        'Serenity returns.',
       ],
       pongOrChi: [
-        'Mindfully claiming that tile. 🍵',
-        'The tiles align in quiet harmony.',
+        'Taking that tile with quiet intent.',
+        'The hand aligns on schedule.',
       ],
       grudge: [
-        'Quietly plotting your downfall over oolong tea… 🍵',
-        'Karma has a long memory.',
+        'Observing every discard over oolong tea.',
+        'Still water keeps a long ledger.',
       ],
     },
   },
   chef_gordon: {
     id: 'chef_gordon',
-    name: 'Chef Gordon',
-    title: 'Furious Michelin Trash-Talker',
+    name: 'Master Leung',
+    title: 'Midnight Wok-Hei Boss',
     avatar: { hat: 'cone', face: 'clown', shirtHex: '#c0392b' },
-    playstyle: 'Maximum loudness, merciless roasts & cream pies',
+    playstyle: 'Thunderous calls, big flushes, zero patience',
     quips: {
       win: [
-        'FINALLY!! Some delicious bloody Mahjong!! 👨‍🍳🔥',
-        'THAT HAND WAS MICHELIN THREE-STAR PERFECTION!',
-        'Pack your knives and hand over your points!!',
+        'Clean wok-hei finish — crisp, hot, and expensive.',
+        'Three-star hand. Settle the bill before the tea cools.',
+        'That is how a parlor master closes a round.',
       ],
       fedRon: [
-        'IT’S BLOODY RAW!! HOW DID YOU DEAL INTO THAT?! 🤬',
-        'WHAT ARE YOU?! AN IDIOT SANDWICH!! 🥪',
-        'Shut the parlor down! Disgraceful tile!!',
+        'Raw discard. Terrible discipline on my part.',
+        'Served that tile on a silver platter. Unacceptable.',
+        'Kitchen is furious. Deal the next hand.',
       ],
       hitByProp: [
-        'OH COME ON!! RIGHT IN THE FACE?! YOU DONKEY!!',
-        'WHO THREW THAT PIE?! GET OUT OF MY KITCHEN!! 🥧',
-        'That’s it — rubber chicken incoming!! 🐔',
+        'Right across the apron? Watch the return serve.',
+        'Who threw that in my dining room?',
+        'Bold stunt. Hope you can dodge.',
       ],
       revenge: [
-        'SEASONED TO PERFECTION!! RIGHT ON YOUR FOREHEAD!! 🥧💥',
-        'THERE’S YOUR LAMB SAUCE!!',
-        'DON’T MESS WITH THE HEAD CHEF!!',
+        'Seasoned to perfection, straight across the felt.',
+        'Order up — right on target.',
+        'Never test the midnight kitchen boss.',
       ],
       pongOrChi: [
-        'YES CHEF!! PONG!! 🔥',
-        'SERVICE!! Taking that tile NOW!',
+        'Pong. Service on the rail.',
+        'Taking that tile while it is hot.',
       ],
       grudge: [
-        'I’m watching every single discard you make, donkey… 👀',
-        'You’re one bad tile away from a cream pie!',
+        'Watching every discard from your side of the felt.',
+        'One careless tile and you pay the house bill.',
       ],
     },
   },
@@ -498,11 +498,134 @@ export function analyzeHandForCoach(
       spicyPick.waits.length > 0
         ? `Cut ${tileLabel} to lock in Tenpai! Cowards fold — legends slam tiles and throw a slipper right after!`
         : riichiOpps.length > 0
-          ? `Ignore that Riichi! Slam ${tileLabel} dead-center like you fear NOTHING! (Also slap them in VR Fun.)`
-          : `Throw ${tileLabel} with maximum disrespect — assert alpha parlor energy!`,
+          ? `Ignore that Riichi warning — slam ${tileLabel} center-river and dare them to call it.`
+          : `Push ${tileLabel} straight down the felt and force the table to blink first.`,
     waits: spicyPick.waits,
     liveOuts: spicyPick.liveOuts,
     safetyTag: spicyPick.safetyTag,
+  };
+}
+
+export interface HandTurningPoint {
+  grade: 'brilliant' | 'solid' | 'blunder' | 'variance';
+  stampChinese: string;
+  stampMark: string;
+  headline: string;
+  detail: string;
+  safeAlternatives?: TileKind[];
+  viewerWaitsAtEnd?: TileKind[];
+}
+
+/**
+ * 0ms Post-Hand "Turning Point" Analyzer (Chess.com Game Review for Mahjong).
+ * Reads the finished ClientHandState and stamps one concrete takeaway so every loss turns into mastery.
+ */
+export function analyzeHandTurningPoint(
+  hand: ClientHandState,
+  viewerSeat: SeatIndex | null,
+): HandTurningPoint | null {
+  if (!hand.result || viewerSeat === null) return null;
+  const viewer = hand.players[viewerSeat];
+  const res = hand.result;
+
+  const viewerWaits =
+    viewer.concealed && viewer.concealed.length > 0
+      ? getWaitingTiles(viewer.concealed, viewer.melds.length, hand.rulesetId, viewer.melds)
+      : [];
+
+  if (res.type === 'win') {
+    if (res.winner === viewerSeat) {
+      const isTsumo = res.winMethod === 'tsumo';
+      const isHighFan = res.cappedFan >= 5;
+      return {
+        grade: 'brilliant',
+        stampChinese: isHighFan ? '神手' : '妙手',
+        stampMark: isHighFan ? '!!' : '!',
+        headline: isTsumo
+          ? `Self-Draw Finish (${res.cappedFan} ${res.unitLabel})`
+          : `Precision Ambush on ${formatTileName(res.winningTile.kind)}`,
+        detail:
+          hand.wallRemaining <= 16
+            ? `Closed the hand under late-wall pressure with only ${hand.wallRemaining} tiles remaining.`
+            : isTsumo
+              ? `Drew your own winning ${formatTileName(res.winningTile.kind)} without relying on opponent discards.`
+              : `Read the river tempo and punished an open discard cleanly.`,
+      };
+    }
+
+    if (res.fromSeat === viewerSeat) {
+      // Check if the player had 100% Genbutsu safe tiles against the winner!
+      const winnerDiscards = new Set(hand.players[res.winner].discards.map((d) => d.tile.kind));
+      const safeInHand = (viewer.concealed ?? [])
+        .map((t) => t.kind)
+        .filter((k) => winnerDiscards.has(k));
+      const uniqueSafe = Array.from(new Set(safeInHand)).slice(0, 3);
+      const winnerWasRiichi = hand.players[res.winner].isRiichi;
+      const viewerWasTenpai = viewerWaits.length > 0;
+
+      if (uniqueSafe.length > 0) {
+        return {
+          grade: 'blunder',
+          stampChinese: '失著',
+          stampMark: '??',
+          headline: `Dealt ${formatTileName(res.winningTile.kind)} into ${res.cappedFan} ${res.unitLabel}`,
+          detail: winnerWasRiichi
+            ? `Winner was in Riichi and you held ${uniqueSafe.map(formatTileName).join(', ')} — 100% Genbutsu safe against their river.`
+            : viewerWasTenpai
+              ? `Aggressive push while in Tenpai (${viewerWaits.map(formatTileName).join(', ')}), though ${uniqueSafe.map(formatTileName).join(', ')} was already safe in their river.`
+              : `Holding ${uniqueSafe.map(formatTileName).join(', ')} offered a safe fold line instead of cutting a live ${formatTileName(res.winningTile.kind)}.`,
+          safeAlternatives: uniqueSafe,
+          viewerWaitsAtEnd: viewerWaits,
+        };
+      }
+
+      return {
+        grade: 'variance',
+        stampChinese: '放銃',
+        stampMark: '?!',
+        headline: `Caught on ${formatTileName(res.winningTile.kind)}`,
+        detail: viewerWasTenpai
+          ? `You were already Tenpai waiting on ${viewerWaits.map(formatTileName).join(', ')} with no river-safe fold — a fair race.`
+          : `Zero guaranteed safe discards were left in your rack against that seat's river.`,
+        viewerWaitsAtEnd: viewerWaits,
+      };
+    }
+
+    // Bystander to someone else's Ron or Tsumo
+    if (viewerWaits.length > 0) {
+      return {
+        grade: 'solid',
+        stampChinese: '惜敗',
+        stampMark: '!',
+        headline: `Reached Tenpai — Outraced on the Wall`,
+        detail: `Your hand was live and ready on ${viewerWaits.map(formatTileName).join(', ')} without dealing in.`,
+        viewerWaitsAtEnd: viewerWaits,
+      };
+    }
+
+    return {
+      grade: 'solid',
+      stampChinese: '穩守',
+      stampMark: '✓',
+      headline: `Avoided the Deal-In`,
+      detail:
+        res.winMethod === 'tsumo'
+          ? `Opponent self-drew ${formatTileName(res.winningTile.kind)} — unavoidable table variance.`
+          : `Kept your stack clear of a ${res.cappedFan}-${res.unitLabel} ambush.`,
+    };
+  }
+
+  // Draw hand
+  const wasTenpai = viewerWaits.length > 0 || Boolean(res.tenpaiSeats?.includes(viewerSeat));
+  return {
+    grade: wasTenpai ? 'solid' : 'variance',
+    stampChinese: wasTenpai ? '聽牌' : '流局',
+    stampMark: wasTenpai ? '!' : '—',
+    headline: wasTenpai ? 'Finished in Tenpai at Exhaustion' : 'Exhaustive Wall Draw',
+    detail: wasTenpai
+      ? `Waiting on ${viewerWaits.map(formatTileName).join(', ')} when the wall ran dry — peek the next 3 tiles below.`
+      : 'Wall emptied cleanly. Check the Wall Rabbit-Hunt to see how close the draw order ran.',
+    viewerWaitsAtEnd: viewerWaits,
   };
 }
 
@@ -659,12 +782,10 @@ export function buildNanikiruShareText(
 ): string {
   const exact = picked === puzzle.bestDiscard;
   const close = !exact && puzzle.runnerUp === picked;
-  const grade = exact ? '🟩 OPTIMAL!' : close ? '🟨 PLAYABLE' : '🟥 CHONBO!';
-  const bar = exact ? '🀄🟩🟩🟩🏆' : close ? '🀄🟩🟨⬜✨' : '🀄🟥🟥⬜🩴';
+  const grade = exact ? 'OPTIMAL' : close ? 'PLAYABLE' : 'MISS';
+  const bar = exact ? '[+++]' : close ? '[++-]' : '[---]';
   return [
     `MahjongNOW Daily 何切る #${dayNumber} (${elapsedSec}s)`,
-    `${bar} ${grade}`,
-    `My Cut: ${formatTileName(picked)}`,
-    `Play free: https://mahjongnow.vercel.app`,
+    `${bar} ${grade} · Cut: ${formatTileName(picked)}`,
   ].join('\n');
 }

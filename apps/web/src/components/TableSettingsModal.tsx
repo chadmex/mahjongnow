@@ -177,7 +177,7 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
           <div className="mj-setting-row">
             <div className="mj-setting-label">
               <strong>Table View Mode</strong>
-              <span>Real 3D traditional table (default) or optional Club / Zen boards</span>
+              <span>Parlor Classic, Backroom Chaos 3D, or optional 2D Club / Zen boards</span>
             </div>
             <div className="mj-seg-control" role="radiogroup" aria-label="Table View Mode">
               {THEME_LIST.map((t) => (

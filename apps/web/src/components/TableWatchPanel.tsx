@@ -588,7 +588,7 @@ export function TableWatchPanel({
                 <div className="mj-watch-connecting">
                   <span>
                     {screenShare.viewerStatus === 'connecting'
-                      ? `Handshaking video with ${watch.updatedBy}…`
+                      ? `Tuning in to ${watch.updatedBy}’s screen…`
                       : `Connecting to ${watch.updatedBy}’s live screen…`}
                   </span>
                   <button

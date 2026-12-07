@@ -862,6 +862,7 @@ export function useRoomConnection(roomCode: string | null) {
       roamZ?: number;
       roamRotY?: number;
       emote?: VrEmoteKind | null;
+      hoverSlot?: number | null;
     }) => sendRaw({ type: 'seat_presence', ...payload }),
     [sendRaw],
   );

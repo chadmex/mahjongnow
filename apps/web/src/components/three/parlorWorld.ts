@@ -61,37 +61,37 @@ function createNeonSignTexture(): THREE.CanvasTexture {
   canvas.height = 192;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#120b10';
+  ctx.fillStyle = '#120b09';
   ctx.fillRect(0, 0, 512, 192);
 
-  // Outer Kowloon neon magenta frame
-  ctx.strokeStyle = '#ff3b7f';
-  ctx.lineWidth = 8;
-  ctx.shadowColor = '#ff2a6d';
-  ctx.shadowBlur = 22;
+  // Authentic 1990s Mong Kok / Kowloon vermilion glass neon frame
+  ctx.strokeStyle = '#e83929';
+  ctx.lineWidth = 7;
+  ctx.shadowColor = '#d62c1c';
+  ctx.shadowBlur = 20;
   ctx.strokeRect(14, 14, 484, 164);
 
-  // Inner cyan hairline
-  ctx.strokeStyle = '#38f6ff';
-  ctx.lineWidth = 3;
-  ctx.shadowColor = '#00e5ff';
-  ctx.shadowBlur = 14;
+  // Inner warm tungsten brass hairline
+  ctx.strokeStyle = '#f4be5e';
+  ctx.lineWidth = 2.5;
+  ctx.shadowColor = '#d99a32';
+  ctx.shadowBlur = 12;
   ctx.strokeRect(26, 26, 460, 140);
 
   // Cantonese parlor title
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fff5d6';
-  ctx.shadowColor = '#ff9f1c';
-  ctx.shadowBlur = 24;
+  ctx.fillStyle = '#fff3d6';
+  ctx.shadowColor = '#f4be5e';
+  ctx.shadowBlur = 22;
   ctx.font = '900 66px "Noto Serif TC", Georgia, serif';
   ctx.fillText('九龍雀館', 256, 78);
 
-  ctx.fillStyle = '#5cf6ff';
-  ctx.shadowColor = '#00e5ff';
-  ctx.shadowBlur = 14;
-  ctx.font = '800 28px "JetBrains Mono", sans-serif';
-  ctx.fillText('MAHJONG NOW · 24H', 256, 138);
+  ctx.fillStyle = '#38d399';
+  ctx.shadowColor = '#1aa36f';
+  ctx.shadowBlur = 12;
+  ctx.font = '700 24px "IBM Plex Mono", monospace';
+  ctx.fillText('KOWLOON PARLOR · 24H', 256, 138);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -156,16 +156,16 @@ function createBrokeSignTexture(): THREE.CanvasTexture {
   canvas.width = 256;
   canvas.height = 96;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#e7c697';
+  ctx.fillStyle = '#e7d7b9';
   ctx.fillRect(0, 0, 256, 96);
   ctx.strokeStyle = '#6b4226';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(4, 4, 248, 88);
-  ctx.fillStyle = '#b91c1c';
-  ctx.font = '900 44px sans-serif';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(5, 5, 246, 86);
+  ctx.fillStyle = '#a8231c';
+  ctx.font = '900 36px "Noto Serif TC", Georgia, serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('BROKE 💸', 128, 50);
+  ctx.fillText('欠單 · I.O.U.', 128, 50);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
@@ -420,45 +420,41 @@ export function createParlorWorld(): ParlorWorld {
     strokes: readonly WhiteboardStroke[],
     liveStroke?: WhiteboardStroke | null,
   ) => {
-    // Crisp glossy dry-erase whiteboard surface
+    // Authentic dark slate Hong Kong parlor chalkboard (黑板)
     const grad = wbCtx.createLinearGradient(0, 0, 0, 512);
-    grad.addColorStop(0, '#fcfdfb');
-    grad.addColorStop(1, '#f1f5f9');
+    grad.addColorStop(0, '#18221e');
+    grad.addColorStop(1, '#111815');
     wbCtx.fillStyle = grad;
     wbCtx.fillRect(0, 0, 1024, 512);
 
-    // Subtle faint dot grid like a real studio whiteboard
-    wbCtx.fillStyle = 'rgba(100, 116, 139, 0.14)';
-    for (let y = 36; y < 490; y += 36) {
-      for (let x = 36; x < 1000; x += 36) {
-        wbCtx.fillRect(x, y, 2, 2);
-      }
-    }
+    // Hairline inlaid brass chalk border
+    wbCtx.strokeStyle = 'rgba(212, 166, 83, 0.24)';
+    wbCtx.lineWidth = 2;
+    wbCtx.strokeRect(18, 18, 988, 476);
 
-    // Top-left header scribble
-    wbCtx.fillStyle = 'rgba(51, 65, 85, 0.56)';
-    wbCtx.font = '800 22px system-ui, sans-serif';
+    // Subtle chalk ledger header
+    wbCtx.fillStyle = 'rgba(243, 234, 216, 0.52)';
+    wbCtx.font = '700 20px "Noto Serif TC", Georgia, serif';
     wbCtx.textAlign = 'left';
     wbCtx.textBaseline = 'top';
-    wbCtx.fillText('PARLOR WHITEBOARD', 26, 18);
+    wbCtx.fillText('雀館黑板 · PARLOR CHALKBOARD', 34, 28);
 
     if (strokes.length === 0 && !liveStroke) {
-      wbCtx.fillStyle = 'rgba(51, 65, 85, 0.62)';
-      wbCtx.font = '800 42px system-ui, sans-serif';
+      wbCtx.fillStyle = 'rgba(243, 234, 216, 0.45)';
+      wbCtx.font = '700 38px "Cormorant Garamond", Georgia, serif';
       wbCtx.textAlign = 'center';
       wbCtx.textBaseline = 'middle';
-      wbCtx.fillText('🎨 Click to Draw / Doodle Together!', 512, 256);
+      wbCtx.fillText('Click Chalkboard to Write House Notes', 512, 258);
     } else {
       for (const st of strokes) drawSingleStroke(st);
       if (liveStroke) drawSingleStroke(liveStroke);
-      // Subtle persistent corner cue so friends always know they can click & add to the board
-      wbCtx.fillStyle = 'rgba(15, 23, 42, 0.09)';
-      wbCtx.fillRect(764, 456, 236, 38);
-      wbCtx.fillStyle = 'rgba(51, 65, 85, 0.72)';
-      wbCtx.font = '700 20px system-ui, sans-serif';
+      wbCtx.fillStyle = 'rgba(212, 166, 83, 0.14)';
+      wbCtx.fillRect(764, 452, 224, 34);
+      wbCtx.fillStyle = 'rgba(243, 234, 216, 0.78)';
+      wbCtx.font = '600 17px "IBM Plex Mono", monospace';
       wbCtx.textAlign = 'right';
       wbCtx.textBaseline = 'middle';
-      wbCtx.fillText('✏️ Click to Draw', 984, 475);
+      wbCtx.fillText('WRITE ON CHALKBOARD', 972, 470);
     }
     wbTex.needsUpdate = true;
   };
@@ -467,37 +463,38 @@ export function createParlorWorld(): ParlorWorld {
   const wbGroup = new THREE.Group();
   wbGroup.position.set(0, 4.68, -14.82);
 
+  // Aged teak wood frame instead of corporate aluminum
   const wbFrameMat = new THREE.MeshStandardMaterial({
-    color: 0xd4dae2,
-    roughness: 0.32,
-    metalness: 0.72,
+    color: 0x3f2515,
+    roughness: 0.48,
+    metalness: 0.15,
   });
-  const wbBackFrame = new THREE.Mesh(new THREE.BoxGeometry(10.9, 4.8, 0.22), wbFrameMat);
+  const wbBackFrame = new THREE.Mesh(new THREE.BoxGeometry(10.9, 4.8, 0.24), wbFrameMat);
   wbBackFrame.position.z = -0.06;
   const wbSurfaceMat = new THREE.MeshStandardMaterial({
     map: wbTex,
-    roughness: 0.24,
-    metalness: 0.04,
-    emissive: 0xffffff,
+    roughness: 0.78,
+    metalness: 0.02,
+    emissive: 0x16201c,
     emissiveMap: wbTex,
-    emissiveIntensity: 0.26,
+    emissiveIntensity: 0.22,
   });
   const whiteboardMesh = new THREE.Mesh(new THREE.PlaneGeometry(10.4, 4.35), wbSurfaceMat);
   whiteboardMesh.position.z = 0.07;
   whiteboardMesh.userData.parlorAction = 'whiteboard';
   wbBackFrame.userData.parlorAction = 'whiteboard';
 
-  // Aluminum marker tray + 4 colorful markers & felt eraser
+  // Oiled teak chalk tray + pastel chalk sticks & felt duster
   const wbTray = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.16, 0.45), wbFrameMat);
   wbTray.position.set(0, -2.36, 0.22);
   wbTray.userData.parlorAction = 'whiteboard';
   wbGroup.add(wbBackFrame, whiteboardMesh, wbTray);
 
-  const markerColors = [0x18181b, 0xe03a2d, 0x2563eb, 0x16a34a];
+  const markerColors = [0xf3ead8, 0xe05344, 0xe5be67, 0x5ca987];
   markerColors.forEach((hex, idx) => {
     const mk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.06, 0.06, 0.75, 8),
-      new THREE.MeshStandardMaterial({ color: hex, roughness: 0.35 }),
+      new THREE.CylinderGeometry(0.055, 0.055, 0.72, 8),
+      new THREE.MeshStandardMaterial({ color: hex, roughness: 0.85 }),
     );
     mk.rotation.z = Math.PI / 2;
     mk.position.set(-2.2 + idx * 1.05, -2.23, 0.28);
@@ -506,7 +503,7 @@ export function createParlorWorld(): ParlorWorld {
   });
   const eraser = new THREE.Mesh(
     new THREE.BoxGeometry(0.7, 0.18, 0.26),
-    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.75 }),
+    new THREE.MeshStandardMaterial({ color: 0x4b2e1b, roughness: 0.82 }),
   );
   eraser.position.set(2.4, -2.22, 0.26);
   eraser.userData.parlorAction = 'whiteboard';
