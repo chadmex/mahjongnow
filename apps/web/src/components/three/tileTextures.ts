@@ -11,10 +11,10 @@ import type { DiceMaterialId, SeatIndex, TileKind, WindCode } from '@mahjongnow/
 
 const CHINESE_NUMERALS = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
 
-const INK = '#1a1816';
-const RED = '#a8231c';
-const GREEN = '#135c40';
-const BLUE = '#183d6b';
+const INK = '#151311';
+const RED = '#b81d13';
+const GREEN = '#0e6b46';
+const BLUE = '#12407a';
 
 const faceTextureCache = new Map<string, THREE.CanvasTexture>();
 const bumpTextureCache = new Map<string, THREE.CanvasTexture>();
@@ -73,8 +73,8 @@ function drawStalk(
 }
 
 function drawTileFaceCanvas(kind: TileKind, showIndex: boolean): HTMLCanvasElement {
-  // Higher-resolution 384x504 crisp canvas (scaled 1.5x) so 3D discards stay razor-sharp on mobile!
-  const scale = 1.5;
+  // Ultra-sharp 448x588 canvas (1.75x) so 3D discards & VR views stay razor-crisp on desktop & phones!
+  const scale = 1.75;
   const w = 256;
   const h = 336;
   const canvas = document.createElement('canvas');
@@ -109,14 +109,14 @@ function drawTileFaceCanvas(kind: TileKind, showIndex: boolean): HTMLCanvasEleme
       cornerText = `${rank}${suit === 'm' ? 'W' : suit === 'p' ? 'D' : 'B'}`;
       cornerColor = suit === 'm' ? RED : suit === 'p' ? BLUE : GREEN;
     }
-    ctx.font = '700 32px "IBM Plex Mono", monospace';
+    ctx.font = '800 38px "IBM Plex Mono", monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = 'rgba(255, 251, 240, 0.94)';
-    ctx.strokeText(cornerText, 16, 15);
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(255, 252, 244, 0.98)';
+    ctx.strokeText(cornerText, 14, 13);
     ctx.fillStyle = cornerColor;
-    ctx.fillText(cornerText, 16, 15);
+    ctx.fillText(cornerText, 14, 13);
   }
 
   // Characters (萬)
@@ -510,12 +510,13 @@ export function getCachedTileFaceMaterial(options: {
       polygonOffsetFactor: -1,
     });
   } else {
+    // Matte flat face material kills grazing Fresnel glare in VR mode so thrown tiles stay crisp & readable!
     mat = new THREE.MeshStandardMaterial({
       map: faceTex,
-      color: options.dimmed ? 0x9b958a : options.tsumogiriTint ? 0xebe3d3 : 0xffffff,
-      roughness: 0.46,
-      metalness: 0.02,
-      envMapIntensity: 0.2,
+      color: options.dimmed ? 0x9b958a : options.tsumogiriTint ? 0xf2ece0 : 0xffffff,
+      roughness: 0.72,
+      metalness: 0.0,
+      envMapIntensity: 0.06,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     });
@@ -750,8 +751,12 @@ export function drawCenterCompassCanvas(
     riichiSticks?: number;
   },
 ): void {
-  const s = canvas.width;
+  const rawSize = canvas.width;
+  const s = 256;
+  const scaleFactor = rawSize / s;
   const ctx = canvas.getContext('2d')!;
+  ctx.save();
+  ctx.scale(scaleFactor, scaleFactor);
 
   // Matte rosewood-ebony center hub
   const bg = ctx.createLinearGradient(0, 0, s, s);
@@ -761,10 +766,10 @@ export function drawCenterCompassCanvas(
   ctx.fillRect(0, 0, s, s);
 
   // Double inlaid brass rules
-  ctx.strokeStyle = 'rgba(212, 166, 83, 0.52)';
+  ctx.strokeStyle = 'rgba(212, 166, 83, 0.56)';
   ctx.lineWidth = 5;
   ctx.strokeRect(8, 8, s - 16, s - 16);
-  ctx.strokeStyle = 'rgba(212, 166, 83, 0.18)';
+  ctx.strokeStyle = 'rgba(212, 166, 83, 0.2)';
   ctx.lineWidth = 2;
   ctx.strokeRect(17, 17, s - 34, s - 34);
 
@@ -773,11 +778,12 @@ export function drawCenterCompassCanvas(
   const leftSeat = ((options.bottomSeat + 3) % 4) as SeatIndex;
   const viewerScore = options.seatScores?.[options.bottomSeat] ?? 0;
 
+  // Ordered wind-then-score in each edge's natural reading direction (with wind glyphs rotated cleanly on sides!)
   const dirs: { seat: SeatIndex; x: number; y: number; sx: number; sy: number; rot: number }[] = [
     { seat: topSeat, x: s / 2 - 42, y: 40, sx: s / 2 + 24, sy: 40, rot: 0 },
-    { seat: rightSeat, x: s - 40, y: s / 2 - 36, sx: s - 40, sy: s / 2 + 24, rot: -Math.PI / 2 },
+    { seat: rightSeat, x: s - 40, y: s / 2 + 38, sx: s - 40, sy: s / 2 - 22, rot: -Math.PI / 2 },
     { seat: options.bottomSeat, x: s / 2 - 42, y: s - 40, sx: s / 2 + 24, sy: s - 40, rot: 0 },
-    { seat: leftSeat, x: 40, y: s / 2 + 36, sx: 40, sy: s / 2 - 24, rot: Math.PI / 2 },
+    { seat: leftSeat, x: 40, y: s / 2 - 38, sx: 40, sy: s / 2 + 22, rot: Math.PI / 2 },
   ];
 
   ctx.textAlign = 'center';
@@ -786,17 +792,21 @@ export function drawCenterCompassCanvas(
   for (const d of dirs) {
     const isAct = d.seat === options.activeSeat && options.phase !== 'finished';
     if (isAct) {
-      ctx.fillStyle = 'rgba(196, 48, 37, 0.34)';
+      ctx.fillStyle = 'rgba(196, 48, 37, 0.36)';
       ctx.beginPath();
-      ctx.arc(d.x, d.y, 20, 0, Math.PI * 2);
+      ctx.arc(d.x, d.y, 19, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#d4a653';
       ctx.lineWidth = 2.5;
       ctx.stroke();
     }
-    ctx.font = '800 24px "Noto Serif TC", Georgia, serif';
-    ctx.fillStyle = isAct ? '#f7d08a' : 'rgba(243, 234, 216, 0.56)';
-    ctx.fillText(WIND_LABELS[SEAT_WINDS[d.seat]].zh, d.x, d.y + 1);
+    ctx.save();
+    ctx.translate(d.x, d.y);
+    if (d.rot !== 0) ctx.rotate(d.rot);
+    ctx.font = '800 23px "Noto Serif TC", Georgia, serif';
+    ctx.fillStyle = isAct ? '#f7d08a' : 'rgba(243, 234, 216, 0.6)';
+    ctx.fillText(WIND_LABELS[SEAT_WINDS[d.seat]].zh, 0, 1);
+    ctx.restore();
 
     if (options.seatScores) {
       const rawScore = options.seatScores[d.seat] ?? 0;
@@ -818,7 +828,7 @@ export function drawCenterCompassCanvas(
             : '#d4c5ab'
         : isAct
           ? '#f3ead8'
-          : 'rgba(243, 234, 216, 0.78)';
+          : 'rgba(243, 234, 216, 0.82)';
       ctx.fillText(label, 0, 0);
       ctx.restore();
     }
@@ -827,15 +837,17 @@ export function drawCenterCompassCanvas(
   // Remaining wall count in crisp center display
   ctx.fillStyle = options.wallRemaining <= 16 ? '#f26a5b' : '#f4ece0';
   ctx.font = '700 56px "IBM Plex Mono", monospace';
-  ctx.fillText(String(options.wallRemaining), s / 2, s / 2 - 8);
+  ctx.fillText(String(options.wallRemaining), s / 2, s / 2 - 10);
 
+  const honbaPart = options.honbaCount && options.honbaCount > 0 ? ` · ${options.honbaCount}本` : '';
   const subText =
     options.showRelativeDiff
       ? 'DIFF VS YOU'
       : options.riichiSticks && options.riichiSticks > 0
-        ? `${WIND_LABELS[options.prevalentWind].zh} · POT ${options.riichiSticks * 1000}`
-        : `${WIND_LABELS[options.prevalentWind].zh} · WALL`;
-  ctx.fillStyle = 'rgba(212, 166, 83, 0.85)';
-  ctx.font = '700 15px "IBM Plex Mono", monospace';
-  ctx.fillText(subText, s / 2, s / 2 + 28);
+        ? `${WIND_LABELS[options.prevalentWind].zh} · POT ${options.riichiSticks * 1000}${honbaPart}`
+        : `${WIND_LABELS[options.prevalentWind].zh} · WALL${honbaPart}`;
+  ctx.fillStyle = 'rgba(212, 166, 83, 0.88)';
+  ctx.font = '700 14.5px "IBM Plex Mono", monospace';
+  ctx.fillText(subText, s / 2, s / 2 + 26);
+  ctx.restore();
 }

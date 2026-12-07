@@ -1461,21 +1461,21 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     }
   > = {
     top: {
-      pos: new THREE.Vector3(0, 0.22, -6.1),
+      pos: new THREE.Vector3(0, 0.22, -6.9),
       rotY: 0,
       skin: 0xffcfa8,
       defaultStyle: { hat: 'propeller', face: 'shades', shirtHex: '#e04538' },
       phase: 0.2,
     },
     left: {
-      pos: new THREE.Vector3(-6.05, 0.22, -0.35),
+      pos: new THREE.Vector3(-6.85, 0.22, -0.35),
       rotY: Math.PI / 2 - 0.14,
       skin: 0xf0ba8d,
       defaultStyle: { hat: 'straw', face: 'stache', shirtHex: '#1a996e' },
       phase: 2.1,
     },
     right: {
-      pos: new THREE.Vector3(6.05, 0.22, -0.35),
+      pos: new THREE.Vector3(6.85, 0.22, -0.35),
       rotY: -Math.PI / 2 + 0.14,
       skin: 0xffe0c4,
       defaultStyle: { hat: 'cone', face: 'googly', shirtHex: '#7a4be0' },

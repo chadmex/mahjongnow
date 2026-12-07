@@ -11,6 +11,7 @@ import type {
   ParlorStampSpec,
   PartyModifiers,
   PlayerAction,
+  PublicRoomSummary,
   RoomMode,
   RulesetId,
   SeatIndex,
@@ -208,6 +209,15 @@ export function updateSessionAvatar(avatarStyle: VrAvatarStyle): Promise<GuestPr
   });
 }
 
+export function fetchLiveRooms(): Promise<{
+  rooms: PublicRoomSummary[];
+  serverNow: number;
+}> {
+  return ensureSession().then(() =>
+    requestJson<{ rooms: PublicRoomSummary[]; serverNow: number }>('/api/rooms'),
+  );
+}
+
 export function createRoom(
   mode: RoomMode,
   name?: string,
@@ -220,6 +230,7 @@ export function createRoom(
     integrityMode?: MatchIntegrityMode;
     turnTimerPreset?: TurnTimerPreset;
     oramaLevel?: OramaSkillLevel;
+    isPublic?: boolean;
   },
 ): Promise<ClientRoomState> {
   return ensureSession().then(() =>
@@ -236,6 +247,7 @@ export function createRoom(
         integrityMode: extra?.integrityMode,
         turnTimerPreset: extra?.turnTimerPreset,
         oramaLevel: extra?.oramaLevel,
+        isPublic: extra?.isPublic,
       }),
     }),
   );
@@ -278,6 +290,7 @@ export function updateRoomSettings(
     partyModifiers?: PartyModifiers;
     turnTimerPreset?: TurnTimerPreset;
     oramaLevel?: OramaSkillLevel;
+    isPublic?: boolean;
   },
 ): Promise<ClientRoomState> {
   return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/settings`, {

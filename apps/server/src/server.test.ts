@@ -1373,4 +1373,133 @@ describe('MahjongNOW Server API & Privacy Guarantees', () => {
     expect(fairDiceRes.statusCode).toBe(200);
     expect(fairDiceRes.json<{ roll: { isControlled?: boolean } }>().roll.isControlled).toBe(false);
   });
+
+  it('lists active public rooms via GET /api/rooms for live Join/Spectate, respects isPublic toggle, and leaks no hidden hands', async () => {
+    const built = await buildServer({ roomManagerOptions: { botDelayMs: 5000 } });
+    app = built.app;
+
+    // Host A opens a public private-mode room (waiting in lobby)
+    const hostA = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'private', name: 'TonHost', rulesetId: 'hk-136-v1', stakeTier: 'street' },
+    });
+    expect(hostA.statusCode).toBe(201);
+    const hostAToken = hostA.headers['x-mahjongnow-session'] as string;
+    const lobbyRoom = hostA.json<ClientRoomState>();
+    expect(lobbyRoom.isPublic).toBe(true);
+
+    // Host B starts a public solo match (spectatable, NOT hijackable)
+    const hostB = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'solo', name: 'SoloPlayer', rulesetId: 'orama-18', stakeTier: 'street' },
+    });
+    const soloRoom = hostB.json<ClientRoomState>();
+
+    // Host C opens a hidden invite-only room
+    const hostC = await app.inject({
+      method: 'POST',
+      url: '/api/rooms',
+      payload: { mode: 'private', name: 'SecretHost', isPublic: false },
+    });
+    const hiddenRoom = hostC.json<ClientRoomState>();
+    expect(hiddenRoom.isPublic).toBe(false);
+
+    // Outsider browser lists GET /api/rooms
+    const viewerSession = await app.inject({ method: 'GET', url: '/api/session' });
+    const viewerToken = viewerSession.headers['x-mahjongnow-session'] as string;
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/rooms',
+      headers: { 'x-mahjongnow-session': viewerToken },
+    });
+    expect(listRes.statusCode).toBe(200);
+    const body = listRes.json<{
+      rooms: Array<{
+        roomCode: string;
+        status: string;
+        canJoinSeat: boolean;
+        canTakeBotSeat: boolean;
+        humanCount: number;
+        emptySeatCount: number;
+        hand?: unknown;
+      }>;
+    }>();
+
+    const codes = body.rooms.map((r) => r.roomCode);
+    expect(codes).toContain(lobbyRoom.roomCode);
+    expect(codes).toContain(soloRoom.roomCode);
+    expect(codes).not.toContain(hiddenRoom.roomCode);
+
+    const listedLobby = body.rooms.find((r) => r.roomCode === lobbyRoom.roomCode)!;
+    expect(listedLobby.canJoinSeat).toBe(true);
+    expect(listedLobby.canTakeBotSeat).toBe(false);
+    expect(listedLobby.emptySeatCount).toBe(3);
+    expect(listedLobby.hand).toBeUndefined();
+
+    const listedSolo = body.rooms.find((r) => r.roomCode === soloRoom.roomCode)!;
+    expect(listedSolo.canJoinSeat).toBe(false);
+    expect(listedSolo.canTakeBotSeat).toBe(false);
+    expect(listedSolo.hand).toBeUndefined();
+
+    // Host A starts the table (bots fill open seats) -> viewer now sees canTakeBotSeat = true!
+    await app.inject({
+      method: 'POST',
+      url: `/api/rooms/${lobbyRoom.roomCode}/start`,
+      headers: { 'x-mahjongnow-session': hostAToken },
+    });
+    const listAfterStart = await app.inject({
+      method: 'GET',
+      url: '/api/rooms',
+      headers: { 'x-mahjongnow-session': viewerToken },
+    });
+    const startedListed = listAfterStart
+      .json<{ rooms: Array<{ roomCode: string; status: string; canTakeBotSeat: boolean }> }>()
+      .rooms.find((r) => r.roomCode === lobbyRoom.roomCode)!;
+    expect(startedListed.status).toBe('playing');
+    expect(startedListed.canTakeBotSeat).toBe(true);
+
+    // Host A hides the room -> disappears from GET /api/rooms
+    const hideRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/rooms/${lobbyRoom.roomCode}/settings`,
+      headers: { 'x-mahjongnow-session': hostAToken },
+      payload: { isPublic: false },
+    });
+    expect(hideRes.statusCode).toBe(200);
+    expect(hideRes.json<ClientRoomState>().isPublic).toBe(false);
+
+    const listAfterHide = await app.inject({
+      method: 'GET',
+      url: '/api/rooms',
+      headers: { 'x-mahjongnow-session': viewerToken },
+    });
+    expect(
+      listAfterHide.json<{ rooms: Array<{ roomCode: string }> }>().rooms.map((r) => r.roomCode),
+    ).not.toContain(lobbyRoom.roomCode);
+
+    // Anti-spam cooldown enforcement: repeating same prop, exceeding 3-prop burst, or spamming reactions is blocked!
+    const hostASession = built.sessions.getByToken(hostAToken)!;
+    expect(
+      built.rooms.broadcastChaosEvent(lobbyRoom.roomCode, hostASession, { kind: 'slipper', targetSeat: 1 }),
+    ).toBe(true);
+    // Immediate repeat of same prop blocked by 6s per-prop cooldown
+    expect(
+      built.rooms.broadcastChaosEvent(lobbyRoom.roomCode, hostASession, { kind: 'slipper', targetSeat: 1 }),
+    ).toBe(false);
+    // 2nd & 3rd distinct props succeed within 12s burst cap, 4th distinct prop is blocked!
+    expect(
+      built.rooms.broadcastChaosEvent(lobbyRoom.roomCode, hostASession, { kind: 'tomato', targetSeat: 1 }),
+    ).toBe(true);
+    expect(
+      built.rooms.broadcastChaosEvent(lobbyRoom.roomCode, hostASession, { kind: 'duck', targetSeat: 1 }),
+    ).toBe(true);
+    expect(
+      built.rooms.broadcastChaosEvent(lobbyRoom.roomCode, hostASession, { kind: 'coffee', targetSeat: 1 }),
+    ).toBe(false);
+    // Reaction anti-spam cooldown (3.5s)
+    expect(built.rooms.broadcastReaction(lobbyRoom.roomCode, hostASession, '茶', 'Tea')).toBe(true);
+    expect(built.rooms.broadcastReaction(lobbyRoom.roomCode, hostASession, '妙', 'Sharp')).toBe(false);
+  });
 });

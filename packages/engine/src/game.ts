@@ -955,9 +955,10 @@ function drawNextTurnTile(
     if (nextBites > prevBites) {
       player.instantBonusPoints = (player.instantBonusPoints ?? 0) + (nextBites - prevBites) * 30;
     }
-    // Pop a real tail replacement tile for the exposed animal
+    // Pop a real tail replacement tile for the exposed animal while conserving all 136 deck tiles!
     if (wall.length > 0) {
       player.concealed = player.concealed.filter((t) => t.id !== drawn.id);
+      wall.unshift(drawn);
       const repl = wall.pop()!;
       player.concealed = sortTiles([...player.concealed, repl]);
       player.drawnTileId = repl.id;
@@ -990,6 +991,15 @@ function drawNextTurnTile(
   ) {
     const caughtFlower = nextPendingFlowers.shift()!.flower;
     player.flowers = [...(player.flowers ?? []), caughtFlower];
+    // Conserve every real tile while drawing replacement from the wall tail (enables Replacement Win bonus!)
+    if (wall.length > 0) {
+      player.concealed = player.concealed.filter((t) => t.id !== drawn.id);
+      wall.unshift(drawn);
+      const repl = wall.pop()!;
+      player.concealed = sortTiles([...player.concealed, repl]);
+      player.drawnTileId = repl.id;
+      becameReplacement = true;
+    }
     const flInfo = ORAMA_FLOWER_LABELS[caughtFlower];
     history = addHistory(
       history,
@@ -1162,24 +1172,33 @@ function canResolvePendingClaim(state: HandState, pc: PendingClaim): boolean {
   return false;
 }
 
+function applyRiichiStructuralFuriten(
+  players: Record<SeatIndex, PlayerHandState>,
+  fromSeat: SeatIndex,
+  tileKind: TileKind,
+  responses?: Partial<Record<SeatIndex, ClaimAction>>,
+): void {
+  for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+    if (s === fromSeat) continue;
+    const resp = responses?.[s];
+    if (resp && resp.type === 'win_ron') continue;
+    const p = players[s];
+    const kindsWithTile = [...p.concealed.map((t) => t.kind), tileKind];
+    if (isStructuralWinningHand(kindsWithTile, p.melds.length, 'riichi')) {
+      p.tempFuriten = true;
+      if (p.isRiichi) {
+        p.riichiFuriten = true;
+      }
+    }
+  }
+}
+
 function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): HandState {
   // Record Furiten for Riichi seats passing any structural winning tile (including 0-Yaku!)
   // and PB ORAMA 108 BAB XII.8 Missed HU for ORAMA seats passing a legal HU!
   const playersWithFuriten = clonePlayers(state.players);
   if (state.rulesetId === 'riichi') {
-    for (const s of [0, 1, 2, 3] as SeatIndex[]) {
-      if (s === pc.fromSeat) continue;
-      const resp = pc.responses[s];
-      if (resp && resp.type === 'win_ron') continue;
-      const p = state.players[s];
-      const kindsWithTile = [...p.concealed.map((t) => t.kind), pc.tile.kind];
-      if (isStructuralWinningHand(kindsWithTile, p.melds.length, 'riichi')) {
-        playersWithFuriten[s].tempFuriten = true;
-        if (playersWithFuriten[s].isRiichi) {
-          playersWithFuriten[s].riichiFuriten = true;
-        }
-      }
-    }
+    applyRiichiStructuralFuriten(playersWithFuriten, pc.fromSeat, pc.tile.kind, pc.responses);
   } else if (state.rulesetId === 'orama-18') {
     for (const s of pc.eligibleSeats) {
       if (pc.responses[s]?.type === 'pass') {
@@ -1302,21 +1321,33 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
       now,
     );
 
-    // If this win robbed an Added Kong (Chankan), revert the robbed kong_added meld back to its original 3-tile Pong!
+    // If this win robbed an Added Kong or Concealed Kan (Kokushi Chankan), remove the robbed tile so zero duplicates exist!
     let finalStateForWin = stateAfterPassCheck;
     if (winMethod === 'robbing_kong') {
       const revertedPlayers = clonePlayers(stateAfterPassCheck.players);
       const kongOwner = revertedPlayers[pc.fromSeat];
-      const robbedIdx = kongOwner.melds.findIndex(
+      const robbedAddedIdx = kongOwner.melds.findIndex(
         (m) => m.type === 'kong_added' && m.tiles.some((t) => t.id === pc.tile.id),
       );
-      if (robbedIdx >= 0) {
-        const robbedMeld = kongOwner.melds[robbedIdx]!;
-        kongOwner.melds[robbedIdx] = {
+      if (robbedAddedIdx >= 0) {
+        const robbedMeld = kongOwner.melds[robbedAddedIdx]!;
+        kongOwner.melds[robbedAddedIdx] = {
           ...robbedMeld,
           type: 'pong',
           tiles: robbedMeld.tiles.filter((t) => t.id !== pc.tile.id),
         };
+      } else {
+        const robbedConcealedIdx = kongOwner.melds.findIndex(
+          (m) => m.type === 'kong_concealed' && m.tiles.some((t) => t.id === pc.tile.id),
+        );
+        if (robbedConcealedIdx >= 0) {
+          const robbedMeld = kongOwner.melds[robbedConcealedIdx]!;
+          kongOwner.melds.splice(robbedConcealedIdx, 1);
+          kongOwner.concealed = sortTiles([
+            ...kongOwner.concealed,
+            ...robbedMeld.tiles.filter((t) => t.id !== pc.tile.id),
+          ]);
+        }
       }
       finalStateForWin = { ...stateAfterPassCheck, players: revertedPlayers };
     }
@@ -1429,6 +1460,7 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
       doraIndicators,
       uraDoraIndicators,
       players,
+      lastDiscard: null,
       pendingClaim: null,
       history,
       version: state.version + 1,
@@ -1472,6 +1504,7 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
       hadAnyCall: true,
       riichiSticksOnTable: committedRiichiSticks,
       players,
+      lastDiscard: null,
       pendingClaim: null,
       lastDrawWasReplacement: false,
       history,
@@ -1516,6 +1549,7 @@ function resolvePendingClaim(state: HandState, pc: PendingClaim, now: number): H
       hadAnyCall: true,
       riichiSticksOnTable: committedRiichiSticks,
       players,
+      lastDiscard: null,
       pendingClaim: null,
       lastDrawWasReplacement: false,
       history,
@@ -1888,20 +1922,25 @@ export function applyAction(
         };
       }
 
-      // No claims -> commit Riichi status & 1,000-pt stick immediately!
+      // No claims -> commit Riichi status & 1,000-pt stick immediately, and record structural missed-Ron Furiten!
       let postDiscard = preClaimState;
-      if (isRiichiDecl) {
+      if (isRiichiDecl || state.rulesetId === 'riichi') {
         const committedPlayers = clonePlayers(postDiscard.players);
-        const decl = committedPlayers[seat];
-        decl.isRiichi = true;
-        decl.riichiTurn = state.drawCountBySeat[seat] ?? 1;
-        decl.isDoubleRiichi = !state.hadAnyCall && decl.riichiTurn === 1;
-        decl.ippatsuEligible = true;
-        decl.tempFuriten = false;
+        if (isRiichiDecl) {
+          const decl = committedPlayers[seat];
+          decl.isRiichi = true;
+          decl.riichiTurn = state.drawCountBySeat[seat] ?? 1;
+          decl.isDoubleRiichi = !state.hadAnyCall && decl.riichiTurn === 1;
+          decl.ippatsuEligible = true;
+          decl.tempFuriten = false;
+        }
+        if (state.rulesetId === 'riichi') {
+          applyRiichiStructuralFuriten(committedPlayers, seat, tile.kind);
+        }
         postDiscard = {
           ...postDiscard,
           players: committedPlayers,
-          riichiSticksOnTable: state.riichiSticksOnTable + 1,
+          riichiSticksOnTable: isRiichiDecl ? state.riichiSticksOnTable + 1 : state.riichiSticksOnTable,
         };
       }
 

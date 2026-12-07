@@ -65,6 +65,41 @@ export interface DiceRollEvent {
 }
 
 export type LocalePair = 'en-zh' | 'id-en';
+export type AppLanguage = 'en' | 'id' | 'zh';
+
+export interface PublicRoomSeatPreview {
+  seat: SeatIndex;
+  kind: 'human' | 'bot' | 'empty';
+  name: string;
+  connected: boolean;
+}
+
+export interface PublicRoomSummary {
+  roomCode: string;
+  mode: RoomMode;
+  status: RoomStatus;
+  isPublic: boolean;
+  rulesetId: RulesetId;
+  rulesetShortName: string;
+  rulesetName: string;
+  stakeTier: StakeTierId;
+  integrityMode: MatchIntegrityMode;
+  turnTimerPreset: TurnTimerPreset;
+  oramaLevel?: OramaSkillLevel;
+  handNumber: number;
+  roundTargetHands: number | null;
+  wallRemaining: number | null;
+  hostName: string;
+  humanCount: number;
+  botCount: number;
+  emptySeatCount: number;
+  spectatorCount: number;
+  canJoinSeat: boolean;
+  canTakeBotSeat: boolean;
+  viewerInRoom: boolean;
+  seats: PublicRoomSeatPreview[];
+  updatedAt: number;
+}
 
 export type BotPersonaId = 'auntie_mei' | 'uncle_seng' | 'crypto_kenji' | 'zen_siu' | 'chef_gordon';
 export type BotSpeedMode = 'chill' | 'snappy' | 'turbo';
@@ -637,6 +672,8 @@ export interface ClientRoomState {
   invitePath: string;
   canJoin: boolean;
   joinBlockedReason: 'full' | 'started' | null;
+  /** True when listed in the Live Tables public browser so others can spectate or join */
+  isPublic?: boolean;
   spectatorCount?: number;
   canTakeOverBotSeats?: SeatIndex[];
   botSpeed?: BotSpeedMode;

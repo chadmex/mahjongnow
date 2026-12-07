@@ -19,6 +19,7 @@ import type {
 import {
   ApiError,
   createRoom,
+  fetchLiveRooms,
   fetchSession,
   joinRoom,
   startNextHand,
@@ -62,6 +63,9 @@ const DailyNanikiruModal = lazy(() =>
 const ParlorLedgerModal = lazy(() =>
   import('./components/ParlorLedgerModal').then((m) => ({ default: m.ParlorLedgerModal })),
 );
+const LiveTablesModal = lazy(() =>
+  import('./components/LiveTablesModal').then((m) => ({ default: m.LiveTablesModal })),
+);
 
 function parseRoomCodeFromPath(pathname: string): string | null {
   const match = /^\/room\/([A-Za-z0-9_-]{3,16})\/?$/.exec(pathname);
@@ -84,16 +88,7 @@ function parseInitialSeedParams(): { seed: string | null; ruleset: RulesetId | n
 
 const RULESET_STORAGE_KEY = 'mahjongnow:ruleset-v1';
 
-function hasSavedRuleset(): boolean {
-  if (parseInitialSeedParams().ruleset) return true;
-  try {
-    return isValidRulesetId(window.localStorage.getItem(RULESET_STORAGE_KEY));
-  } catch {
-    return false;
-  }
-}
-
-function readInitialRuleset(isIndo: boolean): RulesetId {
+function readInitialRuleset(): RulesetId {
   const fromUrl = parseInitialSeedParams().ruleset;
   if (fromUrl) return fromUrl;
   try {
@@ -102,20 +97,20 @@ function readInitialRuleset(isIndo: boolean): RulesetId {
   } catch {
     // ignore
   }
-  return isIndo ? 'orama-18' : 'hk-136-v1';
+  return 'hk-136-v1';
 }
 
 function MahjongNowApp() {
-  const { isIndo, applyServerLocaleHint, pick } = useLocale();
+  const { pick } = useLocale();
   const [roomCode, setRoomCode] = useState<string | null>(() =>
     parseRoomCodeFromPath(window.location.pathname),
   );
   const [initialSeed, setInitialSeed] = useState<string | null>(() => parseInitialSeedParams().seed);
   const [selectedRuleset, setSelectedRulesetState] = useState<RulesetId>(() =>
-    readInitialRuleset(isIndo),
+    readInitialRuleset(),
   );
   const [selectedTurnTimer, setSelectedTurnTimer] = useState<TurnTimerPreset>(() =>
-    readInitialRuleset(isIndo) === 'orama-18' ? 'orama_beginner' : 'standard',
+    readInitialRuleset() === 'orama-18' ? 'orama_beginner' : 'standard',
   );
   const [selectedOramaLevel, setSelectedOramaLevel] = useState<OramaSkillLevel>('pemula');
   const [selectedStakeTier, setSelectedStakeTier] = useState<StakeTierId>('mong_kok');
@@ -132,6 +127,8 @@ function MahjongNowApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [dailyPuzzleOpen, setDailyPuzzleOpen] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [liveTablesOpen, setLiveTablesOpen] = useState(false);
+  const [liveRoomCount, setLiveRoomCount] = useState<number>(0);
   const [ledgerTab, setLedgerTab] = useState<ParlorLedgerTab>('passbook');
   const [busyMode, setBusyMode] = useState<'solo' | 'private' | 'cage' | null>(null);
   const [landingError, setLandingError] = useState<string | null>(null);
@@ -346,18 +343,32 @@ function MahjongNowApp() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Initialize guest session, apply geo-locale hint & auto-verify Stripe checkout return
+  // Keep Live Tables count fresh while on the Landing screen
+  useEffect(() => {
+    if (roomCode) return;
+    let active = true;
+    const poll = () => {
+      void fetchLiveRooms()
+        .then((res) => {
+          if (active) setLiveRoomCount(res.rooms.length);
+        })
+        .catch(() => {
+          // ignore transient errors
+        });
+    };
+    poll();
+    const id = window.setInterval(poll, 15000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [roomCode]);
+
+  // Initialize guest session & auto-verify Stripe checkout return (language defaults strictly to English unless chosen in Settings)
   useEffect(() => {
     void fetchSession()
       .then(async (profile) => {
         setGuestName(profile.name);
-        if (profile.suggestedLocale) {
-          applyServerLocaleHint(profile.suggestedLocale);
-          if (profile.suggestedLocale === 'id-en' && !hasSavedRuleset()) {
-            setSelectedRulesetState('orama-18');
-            setSelectedTurnTimer('orama_beginner');
-          }
-        }
         if (profile.avatarStyle) {
           setAvatarStyle(profile.avatarStyle);
         }
@@ -490,7 +501,11 @@ function MahjongNowApp() {
   ]);
 
   const handleChangeLobbySettings = useCallback(
-    async (input: { turnTimerPreset?: TurnTimerPreset; oramaLevel?: OramaSkillLevel }) => {
+    async (input: {
+      turnTimerPreset?: TurnTimerPreset;
+      oramaLevel?: OramaSkillLevel;
+      isPublic?: boolean;
+    }) => {
       if (!roomCode) return;
       setRoomActionBusy(true);
       setRoomActionErr(null);
@@ -500,12 +515,44 @@ function MahjongNowApp() {
         if (input.turnTimerPreset) setSelectedTurnTimer(input.turnTimerPreset);
         if (input.oramaLevel) setSelectedOramaLevel(input.oramaLevel);
       } catch (err: unknown) {
-        setRoomActionErr(err instanceof Error ? err.message : 'Could not update table timer.');
+        setRoomActionErr(err instanceof Error ? err.message : 'Could not update table settings.');
       } finally {
         setRoomActionBusy(false);
       }
     },
     [roomCode, setRoomState],
+  );
+
+  const handleJoinLiveLobby = useCallback(
+    async (code: string) => {
+      const joined = await joinRoom(code, {
+        name: guestName.trim() ? guestName.trim() : undefined,
+      });
+      setRoomState(joined);
+      setLiveTablesOpen(false);
+      navigateToRoom(code);
+    },
+    [guestName, navigateToRoom, setRoomState],
+  );
+
+  const handleTakeLiveBotSeat = useCallback(
+    async (code: string) => {
+      const taken = await takeOverBotSeat(code, {
+        name: guestName.trim() ? guestName.trim() : undefined,
+      });
+      setRoomState(taken);
+      setLiveTablesOpen(false);
+      navigateToRoom(code);
+    },
+    [guestName, navigateToRoom, setRoomState],
+  );
+
+  const handleSpectateLiveRoom = useCallback(
+    (code: string) => {
+      setLiveTablesOpen(false);
+      navigateToRoom(code);
+    },
+    [navigateToRoom],
   );
 
   const handleChangeTurnTimer = useCallback(
@@ -792,11 +839,13 @@ function MahjongNowApp() {
           onJoinRoomCode={navigateToRoom}
           onOpenDailyPuzzle={() => setDailyPuzzleOpen(true)}
           onOpenLedger={openLedger}
+          onOpenLiveTables={() => setLiveTablesOpen(true)}
+          liveRoomCount={liveRoomCount}
           onOpenLearn={() => setLearnOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           busyMode={busyMode}
           error={landingError}
-          hideSponsor={ledgerOpen || dailyPuzzleOpen}
+          hideSponsor={ledgerOpen || dailyPuzzleOpen || liveTablesOpen}
         />
       ) : loadError ? (
         <div className="mj-error-screen">
@@ -937,6 +986,18 @@ function MahjongNowApp() {
         )}
         {settingsOpen && (
           <TableSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+        )}
+        {liveTablesOpen && (
+          <LiveTablesModal
+            open={liveTablesOpen}
+            onClose={() => setLiveTablesOpen(false)}
+            onSpectateRoom={handleSpectateLiveRoom}
+            onJoinLobbyRoom={handleJoinLiveLobby}
+            onTakeBotSeatInRoom={handleTakeLiveBotSeat}
+            onCreatePrivate={handleCreatePrivate}
+            onStartCageMatch={handleStartCageMatch}
+            onRoomsCountChange={setLiveRoomCount}
+          />
         )}
       </Suspense>
     </div>

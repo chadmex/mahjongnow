@@ -192,15 +192,17 @@ function countPublicTiles(state: HandState, selfSeat: SeatIndex): Record<TileKin
       counts[d.tile.kind] += 1;
     }
     for (const m of p.melds) {
-      if (m.type !== 'kong_concealed' || s === selfSeat) {
-        for (const t of m.tiles) {
-          counts[t.kind] += 1;
-        }
+      // Concealed kongs show 2 face-up tiles on the table (all 4 copies publicly known)
+      for (const t of m.tiles) {
+        counts[t.kind] += 1;
       }
     }
   }
   for (const ind of state.doraIndicators) {
     counts[ind.kind] += 1;
+  }
+  if (state.jokerIndicator) {
+    counts[state.jokerIndicator] += 1;
   }
   return counts;
 }
@@ -282,8 +284,9 @@ export function chooseBotAction(
   state: HandState,
   seat: SeatIndex,
   personaId?: BotPersonaId,
+  options?: { seatScores?: Record<SeatIndex, number> },
 ): PlayerAction | null {
-  const legal = getLegalActions(state, seat);
+  const legal = getLegalActions(state, seat, options);
   if (legal.length === 0) return null;
 
   const seatWind = SEAT_WINDS[seat];

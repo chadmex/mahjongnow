@@ -546,13 +546,14 @@ export function createParlorWorld(): ParlorWorld {
     rotY: number;
     scale: number;
   }> = [
-    { id: 'room_slipper', kind: 'slipper', label: 'Blue Slipper', emoji: '🩴', pos: [-6.45, 0.48, 2.75], rotY: 0.5, scale: 0.92 },
-    { id: 'room_coffee', kind: 'coffee', label: 'Hot Coffee', emoji: '☕', pos: [6.45, 0.66, 2.55], rotY: -0.4, scale: 0.88 },
-    { id: 'room_cash', kind: 'cash', label: 'Cash Stack', emoji: '💵', pos: [-5.3, 0.46, 5.75], rotY: 0.25, scale: 0.9 },
-    { id: 'room_gun', kind: 'pop_gun', label: 'Parlor Revolver', emoji: '🔫', pos: [-6.45, 0.56, -2.35], rotY: 0.65, scale: 0.94 },
-    { id: 'room_bottle', kind: 'bottle_smash', label: 'Green Beer Bottle', emoji: '🍾', pos: [6.45, 0.72, -2.35], rotY: -0.25, scale: 0.94 },
-    { id: 'room_duck', kind: 'duck', label: 'Rubber Duck', emoji: '🦆', pos: [-6.45, 0.55, -4.85], rotY: 0.9, scale: 0.88 },
-    { id: 'room_tomato', kind: 'tomato', label: 'Ripe Tomato', emoji: '🍅', pos: [6.45, 0.62, -4.85], rotY: 0, scale: 0.86 },
+    // Seated flush on wooden rails (x=±5.93, y=0.27+) or side tables (x=±9.6..±10.4) — NEVER floating in mid-air!
+    { id: 'room_slipper', kind: 'slipper', label: 'Blue Slipper', emoji: '🩴', pos: [-5.93, 0.34, 2.55], rotY: 0.5, scale: 0.85 },
+    { id: 'room_coffee', kind: 'coffee', label: 'Hot Coffee', emoji: '☕', pos: [5.93, 0.44, 2.35], rotY: -0.4, scale: 0.82 },
+    { id: 'room_cash', kind: 'cash', label: 'Cash Stack', emoji: '💵', pos: [-5.15, 0.33, 5.93], rotY: 0.12, scale: 0.86 },
+    { id: 'room_gun', kind: 'pop_gun', label: 'Parlor Revolver', emoji: '🔫', pos: [-5.93, 0.38, -2.35], rotY: 0.65, scale: 0.88 },
+    { id: 'room_bottle', kind: 'bottle_smash', label: 'Green Beer Bottle', emoji: '🍾', pos: [5.93, 0.48, -2.35], rotY: -0.25, scale: 0.88 },
+    { id: 'room_duck', kind: 'duck', label: 'Rubber Duck', emoji: '🦆', pos: [-9.75, 0.42, 0.65], rotY: 0.9, scale: 0.88 },
+    { id: 'room_tomato', kind: 'tomato', label: 'Ripe Tomato', emoji: '🍅', pos: [9.75, 0.46, 0.65], rotY: 0, scale: 0.86 },
     { id: 'room_pie', kind: 'pie', label: 'Cream Pie', emoji: '🥧', pos: [-9.8, 0.42, -2.7], rotY: 0.2, scale: 1.02 },
     { id: 'room_chicken', kind: 'chicken', label: 'Rubber Chicken', emoji: '🐔', pos: [-10.4, 0.92, -4.8], rotY: 0.7, scale: 0.92 },
     { id: 'room_boba', kind: 'boba', label: 'Boba Milk Tea', emoji: '🧋', pos: [9.8, 0.72, -2.7], rotY: -0.3, scale: 0.98 },
@@ -650,9 +651,9 @@ export function createParlorWorld(): ParlorWorld {
   switchGroup.add(switchPlate, switchToggle);
   clickablesGroup.add(switchGroup);
 
-  // 7. Clickable Rail Fidget Toy #1: Golden Beckoning Lucky Cat (招財貓) on front-left table corner!
+  // 7. Clickable Rail Fidget Toy #1: Golden Beckoning Lucky Cat (招財貓) seated flush on front-left wood rail!
   const luckyCat = new THREE.Group();
-  luckyCat.position.set(-5.88, 0.34, 4.95);
+  luckyCat.position.set(-5.93, 0.29, 5.15);
   luckyCat.rotation.y = 0.55;
   const goldMat = new THREE.MeshStandardMaterial({ color: 0xf7c948, roughness: 0.28, metalness: 0.62 });
   const catRed = new THREE.MeshStandardMaterial({ color: 0xd92626, roughness: 0.4 });
@@ -679,9 +680,9 @@ export function createParlorWorld(): ParlorWorld {
   });
   clickablesGroup.add(luckyCat);
 
-  // 8. Clickable Rail Fidget Toy #2: Bamboo Dim Sum Steamer Basket on front-right corner!
+  // 8. Clickable Rail Fidget Toy #2: Bamboo Dim Sum Steamer Basket seated flush on front-right wood rail!
   const dimSum = new THREE.Group();
-  dimSum.position.set(5.88, 0.32, 4.95);
+  dimSum.position.set(5.93, 0.27, 5.15);
   const bambooMat = new THREE.MeshStandardMaterial({ color: 0xd9a86c, roughness: 0.68 });
   const bambooDark = new THREE.MeshStandardMaterial({ color: 0x9c6e38, roughness: 0.72 });
   const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.32, 16), bambooMat);
@@ -708,9 +709,9 @@ export function createParlorWorld(): ParlorWorld {
     right: makeChairPair(brokeSignTex),
   };
   const chairPos: Record<ChaosSide, { x: number; z: number; rotY: number }> = {
-    top: { x: 0, z: -8.35, rotY: 0 },
-    left: { x: -8.35, z: 0, rotY: Math.PI / 2 },
-    right: { x: 8.35, z: 0, rotY: -Math.PI / 2 },
+    top: { x: 0, z: -7.85, rotY: 0 },
+    left: { x: -7.85, z: 0, rotY: Math.PI / 2 },
+    right: { x: 7.85, z: 0, rotY: -Math.PI / 2 },
   };
   for (const side of ['top', 'left', 'right'] as ChaosSide[]) {
     const cfg = chairPos[side];
@@ -723,28 +724,10 @@ export function createParlorWorld(): ParlorWorld {
 
   // Viewer's own empty bottom chair — revealed when standing up in 360° Freeroam!
   const bottomChairPair = makeChairPair(brokeSignTex);
-  bottomChairPair.niceChair.position.set(0, 0, 8.35);
+  bottomChairPair.niceChair.position.set(0, 0, 7.85);
   bottomChairPair.niceChair.rotation.y = Math.PI;
   bottomChairPair.niceChair.visible = false;
   group.add(bottomChairPair.niceChair);
-
-  // Physical Poker/Mahjong Chip Stacks on the 4 wood rails (shrink visibly when you're losing!)
-  const chipStacks: Record<ChaosSide | 'bottom', THREE.Mesh> = {} as Record<ChaosSide | 'bottom', THREE.Mesh>;
-  const chipCoords: Record<ChaosSide | 'bottom', [number, number]> = {
-    bottom: [-3.95, 5.9],
-    top: [3.95, -5.9],
-    left: [-5.9, -3.95],
-    right: [5.9, 3.95],
-  };
-  const chipGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.6, 14);
-  const chipMat = new THREE.MeshStandardMaterial({ color: 0xe6b84c, roughness: 0.3, metalness: 0.65 });
-  for (const side of ['bottom', 'top', 'left', 'right'] as const) {
-    const [cx, cz] = chipCoords[side];
-    const stack = new THREE.Mesh(chipGeo, chipMat);
-    stack.position.set(cx, 0.45, cz);
-    group.add(stack);
-    chipStacks[side] = stack;
-  }
 
   // 10. Roaming 5th NPC: "Boss Ah Fatt" (Parlor Boss / Loan Shark carrying a Hong Kong Milk-Tea Tray!)
   const bossNpc = new THREE.Group();
@@ -906,7 +889,7 @@ export function createParlorWorld(): ParlorWorld {
       }
       const catFreq = luckyCatExcited > 0 ? 18 : 3.6;
       catPaw.rotation.x = -0.35 + Math.sin(t * catFreq) * (luckyCatExcited > 0 ? 0.65 : 0.35);
-      luckyCat.position.y = 0.34 + (luckyCatExcited > 0 ? Math.abs(Math.sin(t * 12)) * 0.18 : 0);
+      luckyCat.position.y = 0.29 + (luckyCatExcited > 0 ? Math.abs(Math.sin(t * 12)) * 0.18 : 0);
 
       // Dim Sum steamer lid rattle!
       if (dimSumBounce > 0) {
@@ -927,13 +910,6 @@ export function createParlorWorld(): ParlorWorld {
       bottomChairPair.niceChair.visible = Boolean(state.isFreeWalking);
       if (state.chaosMode) ensureGrabbablesBuilt();
       grabbablesGroup.visible = state.chaosMode;
-
-      // Scale table chip stacks dynamically by score ratio
-      for (const side of ['bottom', 'top', 'left', 'right'] as const) {
-        const lvl = Math.max(0.14, Math.min(1.8, state.chipLevels[side] ?? 0.8));
-        chipStacks[side].scale.y = lvl;
-        chipStacks[side].position.y = 0.27 + lvl * 0.3;
-      }
 
       // Roaming 5th NPC "Boss Ah Fatt" smooth patrol around the back/sides of the parlor!
       const patrolAngle = t * 0.24;

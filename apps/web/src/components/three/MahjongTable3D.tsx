@@ -6,19 +6,28 @@ import {
   ChevronLeft,
   ChevronRight,
   Clapperboard,
+  Crosshair,
   Eye,
   Footprints,
   Hand,
   Mic,
   MicOff,
   Palette,
+  Shield,
   Siren,
   Sparkles,
   Volume2,
   X,
   Zap,
 } from 'lucide-react';
-import { ANIMAL_LABELS, SEAT_WINDS, WIND_LABELS, formatTileName, formatTileShort } from '@mahjongnow/engine';
+import {
+  ANIMAL_LABELS,
+  ORAMA_FLOWER_LABELS,
+  SEAT_WINDS,
+  WIND_LABELS,
+  formatTileName,
+  formatTileShort,
+} from '@mahjongnow/engine';
 import type {
   ClientRoomState,
   DiceMaterialId,
@@ -84,6 +93,7 @@ interface MahjongTable3DProps {
   onUpdateAvatarStyle?: (style: VrAvatarStyle) => void;
   riichiAllowedTileIds?: Set<number> | null;
   lockedTileId?: number | null;
+  illegalDiscardTileIds?: Set<number> | null;
   highlightedTileKind?: TileKind | null;
   speakingGuestIds?: Set<string>;
   videoStreamsByGuestId?: Record<string, MediaStream>;
@@ -520,13 +530,15 @@ function createBeveledTileGroup(options: {
   return group;
 }
 
-/** Computes world coordinates for all 88 double-stacked wall tiles around the inner square */
+/** Computes world coordinates for all 112 double-stacked wall tiles (14 stacks × 4 sides) cleanly framing the felt */
 function computeWallSlots(): { pos: THREE.Vector3; rotY: number }[] {
   const slots: { pos: THREE.Vector3; rotY: number }[] = [];
-  const stacksPerSide = 11;
-  const step = TILE_W + 0.026;
+  const stacksPerSide = 14;
+  const step = TILE_W + 0.022;
   const span = (stacksPerSide - 1) * step;
-  const wallRadius = 3.5;
+  const wallRadius = 3.68;
+  // Exact top of lower face-down tile = flatIvoryH - 0.018 + flatBackH = 0.242 (zero air gap!)
+  const upperTileY = TILE_H * 0.62 - 0.018 + TILE_H * 0.42;
 
   const sides: { build: (i: number) => { x: number; z: number; rotY: number } }[] = [
     { build: (i) => ({ x: -span / 2 + i * step, z: -wallRadius, rotY: Math.PI }) },
@@ -538,7 +550,7 @@ function computeWallSlots(): { pos: THREE.Vector3; rotY: number }[] {
   for (const side of sides) {
     for (let i = 0; i < stacksPerSide; i += 1) {
       const { x, z, rotY } = side.build(i);
-      slots.push({ pos: new THREE.Vector3(x, TILE_H + 0.004, z), rotY });
+      slots.push({ pos: new THREE.Vector3(x, upperTileY, z), rotY });
       slots.push({ pos: new THREE.Vector3(x, 0, z), rotY });
     }
   }
@@ -551,28 +563,30 @@ const WALL_SLOTS = computeWallSlots();
 function getSideHandOrigin(side: RelSide): { pos: THREE.Vector3; rotY: number } {
   switch (side) {
     case 'bottom':
-      return { pos: new THREE.Vector3(0.3, 0.55, 4.92), rotY: 0 };
+      return { pos: new THREE.Vector3(0.3, 0.55, 5.05), rotY: 0 };
     case 'right':
-      return { pos: new THREE.Vector3(4.92, 0.5, 0), rotY: Math.PI / 2 };
+      return { pos: new THREE.Vector3(5.05, 0.5, 0), rotY: -Math.PI / 2 };
     case 'top':
-      return { pos: new THREE.Vector3(0, 0.5, -4.92), rotY: Math.PI };
+      return { pos: new THREE.Vector3(0, 0.5, -5.05), rotY: Math.PI };
     case 'left':
-      return { pos: new THREE.Vector3(-4.92, 0.5, 0), rotY: -Math.PI / 2 };
+      return { pos: new THREE.Vector3(-5.05, 0.5, 0), rotY: Math.PI / 2 };
   }
 }
 
 function getDiscardSlotTransform(
   side: RelSide,
   idx: number,
+  tileScale = 1,
 ): { pos: THREE.Vector3; rotY: number } {
   const cols = 6;
   // Authentic parlor rule: 19th+ discard extends along the end of row 3 instead of crashing into the stacked wall!
   const row = idx >= 18 ? 2 : Math.floor(idx / cols);
   const col = idx >= 18 ? 6 + (idx - 18) : idx % cols;
-  const stepX = TILE_W + 0.022;
-  const stepZ = TILE_D + 0.02;
-  const localX = (col - (cols - 1) / 2) * stepX;
-  const localZ = 1.42 + row * stepZ;
+  const stepX = (TILE_W + 0.022) * tileScale;
+  const stepZ = (TILE_D + 0.02) * tileScale;
+  // Authentic pinwheel offset (-0.24) guarantees ZERO corner collisions across all 4 rivers (even with Riichi sideways tiles) & clears Riichi sticks!
+  const localX = (col - (cols - 1) / 2) * stepX - 0.24;
+  const localZ = 1.48 + row * stepZ;
 
   switch (side) {
     case 'bottom':
@@ -643,6 +657,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   onUpdateAvatarStyle,
   riichiAllowedTileIds = null,
   lockedTileId = null,
+  illegalDiscardTileIds = null,
   highlightedTileKind = null,
   speakingGuestIds,
   videoStreamsByGuestId,
@@ -698,6 +713,29 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   const [showCompassDiff, setShowCompassDiff] = useState<boolean>(false);
   const showCompassDiffRef = useRef<boolean>(false);
   showCompassDiffRef.current = showCompassDiff;
+  // VR Sharpening & Anti-Spam UX controls: 1-tap Table Focus (V) + Calm Props mute + live per-prop cooldowns!
+  const [vrTableFocus, setVrTableFocus] = useState<boolean>(false);
+  const vrTableFocusRef = useRef<boolean>(false);
+  vrTableFocusRef.current = vrTableFocus;
+  const [calmProps, setCalmProps] = useState<boolean>(false);
+  const calmPropsRef = useRef<boolean>(false);
+  calmPropsRef.current = calmProps;
+  const chaosCooldownUntilRef = useRef<Map<string, number>>(new Map());
+  const chaosBurstTimestampsRef = useRef<number[]>([]);
+  const [cooldownTick, setCooldownTick] = useState<number>(0);
+  const [cooldownNotice, setCooldownNotice] = useState<string | null>(null);
+  const latestDiscardInfoRef = useRef<{
+    x: number;
+    z: number;
+    rotY: number;
+    kind: TileKind;
+    baseY: number;
+  } | null>(null);
+  const highlightBeaconRef = useRef<THREE.Mesh | null>(null);
+  const seatPresencesRef = useRef(seatPresences);
+  seatPresencesRef.current = seatPresences;
+  const illegalDiscardRef = useRef<Set<number> | null>(illegalDiscardTileIds);
+  illegalDiscardRef.current = illegalDiscardTileIds;
   const optimisticFlightTileIdRef = useRef<number | null>(null);
   const [mobileDockOpen, setMobileDockOpen] = useState(false);
   const [hoveredWorldTip, setHoveredWorldTip] = useState<{
@@ -975,7 +1013,10 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   >(() => {});
   const seatBySideRef = useRef<Record<ChaosSide, SeatIndex>>({ top: 2, left: 3, right: 1 });
 
-  const targetPitchRef = useRef<number>(chaosMode ? 0.45 : DEPTH_LEVEL_VARS[prefs.depthLevel].camPitch);
+  // Steeper readable VR camera pitch (0.58 rad = 33.2°, vs old grazing 0.45 rad!) so thrown tiles read razor-clear!
+  const targetPitchRef = useRef<number>(
+    chaosMode ? 0.58 : DEPTH_LEVEL_VARS[prefs.depthLevel].camPitch,
+  );
   const prevHandNumRef = useRef<number>(room.hand?.handNumber ?? 0);
   const prevHistoryIdRef = useRef<number>(0);
   const prevWallCountRef = useRef<number>(room.hand?.wallRemaining ?? 83);
@@ -1058,8 +1099,13 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   };
 
   useEffect(() => {
+    const vrBasePitch =
+      prefs.depthLevel === 'subtle' ? 0.62 : prefs.depthLevel === 'deep' ? 0.54 : 0.58;
+    const vrClaimBoost = hand?.phase === 'claim' ? 0.1 : 0;
     targetPitchRef.current = chaosMode
-      ? 0.45
+      ? vrTableFocus
+        ? 0.92
+        : vrBasePitch + vrClaimBoost
       : DEPTH_LEVEL_VARS[prefs.depthLevel].camPitch;
     // Lazy-construct VrChaosSystem ONLY when Backroom Chaos mode is first enabled (saves huge startup time on Classic tables!)
     if (chaosMode && !chaosSystemRef.current && sceneRef.current) {
@@ -1093,6 +1139,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         setPovSplat(null);
         setFreeroamSpot('seat');
         setIsFreeWalking(false);
+        setVrTableFocus(false);
         setActiveEmote(null);
         keysHeldRef.current.clear();
         setMobileDockOpen(false);
@@ -1104,7 +1151,22 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         }
       }
     }
-  }, [prefs.depthLevel, chaosMode]);
+  }, [prefs.depthLevel, chaosMode, vrTableFocus, hand?.phase]);
+
+  // Press 'V' in VR mode to toggle crisp top-down Table Focus view of all 4 discard rivers!
+  useEffect(() => {
+    if (!chaosMode) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'v' || e.key === 'V') {
+        setVrTableFocus((prev) => !prev);
+        soundEngine.playSelect();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [chaosMode]);
 
   // Keep 3D Back-Wall Whiteboard texture live-synced with shared room strokes
   useEffect(() => {
@@ -1473,7 +1535,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
 
     const isCoarseDevice =
       typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarseDevice ? 1.5 : 1.75));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarseDevice ? 1.75 : 2.0));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1625,14 +1687,14 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       scene.add(railMesh);
     }
 
-    // Thin brushed brass inner lip around the felt mat
+    // Thin brushed brass inner lip around the felt mat (shortened side bars prevent coplanar corner Z-fighting!)
     const trimOffset = 5.64;
     const trimLen = 11.32;
     const trimBars: [number, number, number, number][] = [
       [0, -trimOffset, trimLen, 0.045],
       [0, trimOffset, trimLen, 0.045],
-      [-trimOffset, 0, 0.045, trimLen],
-      [trimOffset, 0, 0.045, trimLen],
+      [-trimOffset, 0, 0.045, trimLen - 0.09],
+      [trimOffset, 0, 0.045, trimLen - 0.09],
     ];
     for (const [tx, tz, tw, td] of trimBars) {
       const trim = new THREE.Mesh(new THREE.BoxGeometry(tw, 0.08, td), brassMat);
@@ -1655,14 +1717,14 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       scene.add(cap);
     }
 
-    // Center Ebony Wind & Wall Compass Block with Brass Bezel
+    // Center Ebony Wind & Wall Compass Block with Brass Bezel (crisp 512x512 HiDPI LCD!)
     const compassCanvas = document.createElement('canvas');
-    compassCanvas.width = 256;
-    compassCanvas.height = 256;
+    compassCanvas.width = 512;
+    compassCanvas.height = 512;
     compassCanvasRef.current = compassCanvas;
     const compassTex = new THREE.CanvasTexture(compassCanvas);
     compassTex.colorSpace = THREE.SRGBColorSpace;
-    compassTex.anisotropy = 8;
+    compassTex.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
     compassTexRef.current = compassTex;
 
     const hubSideMat = new THREE.MeshPhysicalMaterial({
@@ -1673,8 +1735,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     });
     const hubTopMat = new THREE.MeshStandardMaterial({
       map: compassTex,
-      roughness: 0.28,
-      metalness: 0.12,
+      roughness: 0.38,
+      metalness: 0.06,
     });
     const compassBlock = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.16, 2.04), [
       hubSideMat,
@@ -1691,18 +1753,18 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     scene.add(compassBlock);
     compassBlockRef.current = compassBlock;
 
-    // Subtle animated LED turn bar along the active side of the center ebony block
+    // Subtle animated LED turn bar mounted flush against the outer compass bezel (zero clipping!)
     const turnLedMat = new THREE.MeshBasicMaterial({
       color: 0xf59d4d,
       transparent: true,
       opacity: 0.92,
     });
-    const turnLed = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.035, 0.055), turnLedMat);
-    turnLed.position.set(0, 0.165, 1.03);
+    const turnLed = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.032, 0.05), turnLedMat);
+    turnLed.position.set(0, 0.145, 1.045);
     scene.add(turnLed);
     turnLedRef.current = turnLed;
 
-    // 3 Physical 3D Carved Dice (2 visible for Riichi/MCR, 3 for HK/TW/SG/ORAMA) with Ivory / Jade / Gold materials!
+    // 3 Physical 3D Carved Dice parked cleanly in the empty diagonal felt pocket (NEVER blocking center LCD scores!)
     const buildDieMaterials = (matId: DiceMaterialId): THREE.MeshPhysicalMaterial[] =>
       DIE_BOX_PIPS.map(
         (pips) =>
@@ -1720,9 +1782,9 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     };
     const dieGeo = new THREE.BoxGeometry(0.19, 0.19, 0.19);
     const dieRestPositions: [number, number, number][] = [
-      [0.76, 0.255, 0.72],
-      [0.52, 0.255, 0.78],
-      [0.64, 0.255, 0.52],
+      [1.76, 0.095, 1.84],
+      [2.12, 0.095, 1.8],
+      [1.94, 0.095, 2.16],
     ];
     const diceMeshes: THREE.Mesh[] = dieRestPositions.map(([dx, dy, dz], idx) => {
       const mesh = new THREE.Mesh(dieGeo, dieMaterialSets.ivory);
@@ -1737,7 +1799,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       return mesh;
     });
 
-    // Subtle golden Wall-Break pulse ring on the compass hub when dice settle!
+    // Subtle golden Wall-Break pulse ring on the outer compass bezel edge (never obscures scores!)
     const wallBreakRingGeo = new THREE.RingGeometry(0.14, 0.22, 24);
     wallBreakRingGeo.rotateX(-Math.PI / 2);
     const wallBreakRingMat = new THREE.MeshBasicMaterial({
@@ -1747,7 +1809,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       side: THREE.DoubleSide,
     });
     const wallBreakRing = new THREE.Mesh(wallBreakRingGeo, wallBreakRingMat);
-    wallBreakRing.position.set(0, 0.175, 0.85);
+    wallBreakRing.position.set(0, 0.025, 1.18);
     wallBreakRing.visible = false;
     scene.add(wallBreakRing);
 
@@ -1804,6 +1866,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     const sharedTileGeos = getSharedTileGeometries();
     const wallIvoryInst = new THREE.InstancedMesh(sharedTileGeos.flatIvory, sharedMats.ivory, WALL_SLOTS.length);
     const wallBackInst = new THREE.InstancedMesh(sharedTileGeos.flatBack, sharedMats.back, WALL_SLOTS.length);
+    wallIvoryInst.frustumCulled = false;
+    wallBackInst.frustumCulled = false;
     wallIvoryInst.castShadow = true;
     wallIvoryInst.receiveShadow = true;
     wallBackInst.castShadow = true;
@@ -1816,13 +1880,15 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     const oppRacksGroup = new THREE.Group();
     const oppIvoryInst = new THREE.InstancedMesh(sharedTileGeos.standIvory, sharedMats.ivory, 54);
     const oppBackInst = new THREE.InstancedMesh(sharedTileGeos.standBack, sharedMats.back, 54);
+    oppIvoryInst.frustumCulled = false;
+    oppBackInst.frustumCulled = false;
     oppIvoryInst.castShadow = true;
     oppIvoryInst.receiveShadow = true;
     oppBackInst.castShadow = true;
     oppBackInst.receiveShadow = true;
     oppIvoryInst.count = 0;
     oppBackInst.count = 0;
-    scene.add(oppIvoryInst, oppBackInst);
+    oppRacksGroup.add(oppIvoryInst, oppBackInst);
     oppStandingInstRef.current = { ivory: oppIvoryInst, back: oppBackInst, layout: [] };
 
     const playerRackGroup = new THREE.Group();
@@ -1862,14 +1928,14 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     animLayerRef.current = animLayer;
     rippleLayerRef.current = rippleLayer;
 
-    // Warm Glowing Rim Highlight for Latest Discarded Tile
-    const ringGeo = new THREE.RingGeometry(0.29, 0.35, 4);
+    // Warm Glowing Collar + Soft Vertical Light Beacon on Latest Discarded Tile (rotY-aligned & unmissable in VR!)
+    const ringGeo = new THREE.RingGeometry(0.28, 0.35, 4);
     ringGeo.rotateZ(Math.PI / 4);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xf49d4f,
+      color: 0xf7b955,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.94,
       side: THREE.DoubleSide,
     });
     const highlightMesh = new THREE.Mesh(ringGeo, ringMat);
@@ -1877,6 +1943,19 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     highlightMesh.position.y = TILE_H + 0.025;
     scene.add(highlightMesh);
     highlightMeshRef.current = highlightMesh;
+
+    const beaconGeo = new THREE.CylinderGeometry(0.05, 0.24, 0.95, 14, 1, true);
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: 0xf7cf74,
+      transparent: true,
+      opacity: 0.2,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const highlightBeacon = new THREE.Mesh(beaconGeo, beaconMat);
+    highlightBeacon.visible = false;
+    scene.add(highlightBeacon);
+    highlightBeaconRef.current = highlightBeacon;
 
     // Raycaster for direct 3D interaction with YOUR standing POV tiles!
     const raycaster = new THREE.Raycaster();
@@ -2245,11 +2324,13 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       if (performance.now() < suppressClickUntilRef.current) return;
       const hitId = isFreeWalkingRef.current ? null : pickPlayerTileId(e);
       if (hitId !== null) {
-        // Respect Riichi tenpai-only filter & post-Riichi locked draw on 3D clicks too!
+        // Respect Riichi tenpai-only filter, post-Riichi locked draw & PB ORAMA protected Joker filter on 3D clicks!
         const allowedSet = riichiAllowedRef.current;
         if (allowedSet && !allowedSet.has(hitId)) return;
         const lockedId = lockedTileIdRef.current;
         if (lockedId !== null && hitId !== lockedId) return;
+        const illegalSet = illegalDiscardRef.current;
+        if (canDiscardRef.current && illegalSet && illegalSet.has(hitId)) return;
 
         const isCoarse =
           typeof window.matchMedia === 'function' &&
@@ -2490,28 +2571,37 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       const isCompactMobile = window.innerWidth <= 820 || window.innerHeight <= 500;
       const isPortrait = aspect < 0.96;
       const walkingNow = inChaos && isFreeWalkingRef.current;
+      const focusNow = inChaos && vrTableFocusRef.current;
+      // Tighter VR FOV (40° desktop / 49° portrait, 35° in Table Focus) boosts discard pixel area ~2.3x!
       const desiredFov = walkingNow
         ? isPortrait
           ? 70
           : 54
-        : isPortrait
-          ? inChaos
-            ? 56
-            : 46
-          : inChaos
-            ? 46
-            : 34;
+        : focusNow
+          ? isPortrait
+            ? 44
+            : 35
+          : isPortrait
+            ? inChaos
+              ? 49
+              : 46
+            : inChaos
+              ? 40
+              : 34;
       let projDirty = false;
       if (Math.abs(camera.fov - desiredFov) > 0.15) {
         camera.fov += (desiredFov - camera.fov) * 0.12;
         projDirty = true;
       }
 
-      // Shift projection center upward on portrait & short landscape phones so the Bottom HUD NEVER buries the 3D table!
+      // Shift projection center upward on BOTH desktop & mobile so Bottom HUD NEVER clips near discards!
       const spotNow = freeroamSpotRef.current;
       const targetOffsetY =
-        !walkingNow && spotNow === 'seat' && isCompactMobile && bottomHudHeightRef.current > 0
-          ? Math.round(bottomHudHeightRef.current * (isPortrait ? 0.44 : 0.46))
+        !walkingNow && spotNow === 'seat' && bottomHudHeightRef.current > 0
+          ? Math.round(
+              bottomHudHeightRef.current *
+                (isCompactMobile ? (isPortrait ? 0.44 : 0.46) : inChaos ? 0.28 : 0.18),
+            )
           : 0;
       smoothViewOffsetY += (targetOffsetY - smoothViewOffsetY) * 0.16;
       const nextOffsetY = Math.abs(smoothViewOffsetY) > 1 ? Math.round(smoothViewOffsetY) : 0;
@@ -2588,7 +2678,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
 
             mesh.position.set(
               THREE.MathUtils.lerp(st.x, tg.x, easePos),
-              0.255 + hopY,
+              0.095 + hopY,
               THREE.MathUtils.lerp(st.z, tg.z, easePos),
             );
 
@@ -2598,10 +2688,15 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
               mesh.rotation.y += dtSec * sy * spinBoost;
               mesh.rotation.z += dtSec * sz * spinBoost;
             } else {
+              // Normalize accumulated spin radians mod 2π so dice settle smoothly without reverse snap-spin!
+              const wrapAngle = (a: number, target: number) => {
+                const diff = ((a - target + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+                return target + diff;
+              };
               const settleT = Math.min(1, (u - 0.86) / 0.14);
-              mesh.rotation.x = THREE.MathUtils.lerp(mesh.rotation.x, ex, settleT);
-              mesh.rotation.y = THREE.MathUtils.lerp(mesh.rotation.y, ey, settleT);
-              mesh.rotation.z = THREE.MathUtils.lerp(mesh.rotation.z, ez, settleT);
+              mesh.rotation.x = THREE.MathUtils.lerp(wrapAngle(mesh.rotation.x, ex), ex, settleT);
+              mesh.rotation.y = THREE.MathUtils.lerp(wrapAngle(mesh.rotation.y, ey), ey, settleT);
+              mesh.rotation.z = THREE.MathUtils.lerp(wrapAngle(mesh.rotation.z, ez), ez, settleT);
             }
           }
 
@@ -2610,7 +2705,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
               const mesh = dState.meshes[di]!;
               const tg = dState.targets[di]!;
               const [ex, ey, ez] = dState.targetEulers[di]!;
-              mesh.position.set(tg.x, 0.255, tg.z);
+              mesh.position.set(tg.x, 0.095, tg.z);
               mesh.rotation.set(ex, ey, ez);
             }
           }
@@ -2632,29 +2727,47 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       smoothPitch += (targetPitchRef.current - smoothPitch) * 0.1;
       smoothZoom += (tableZoomRef.current - smoothZoom) * 0.14;
       const zoomLookShift = Math.max(0, smoothZoom - 1) * 0.85;
-      smoothLookY +=
-        ((inChaos ? (isPortrait ? 0.55 : 1.25) - zoomLookShift : -0.08) - smoothLookY) * 0.1;
-      smoothLookZ +=
-        ((inChaos ? (isPortrait ? -0.95 : -1.7) + zoomLookShift * 1.4 : isPortrait ? 0.15 : 0.42) -
-          smoothLookZ) *
-        0.1;
+      const desiredLookY = focusNow
+        ? -0.05
+        : inChaos
+          ? (isPortrait ? 0.35 : 0.68) - zoomLookShift
+          : -0.08;
+      const desiredLookZ = focusNow
+        ? 0.2
+        : inChaos
+          ? (isPortrait ? -0.45 : -0.75) + zoomLookShift * 1.1
+          : isPortrait
+            ? 0.15
+            : 0.42;
+      smoothLookY += (desiredLookY - smoothLookY) * 0.1;
+      smoothLookZ += (desiredLookZ - smoothLookZ) * 0.1;
 
-      const desktopBaseDist = inChaos ? 18.8 : 16.4;
+      const desktopBaseDist = focusNow ? 15.2 : inChaos ? 17.0 : 16.4;
       const tanHalfV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
       const safeAspect = Math.max(0.42, aspect);
-      const requiredHalfW = inChaos ? 7.6 : 6.55;
+      const requiredHalfW = focusNow ? 6.2 : inChaos ? 7.2 : 6.55;
       const minHorizDist = requiredHalfW / (tanHalfV * safeAspect);
       const rawBaseDist = isPortrait
         ? Math.max(desktopBaseDist, minHorizDist)
         : isCompactMobile
-          ? desktopBaseDist * (inChaos ? 1.04 : 0.98)
+          ? desktopBaseDist * (inChaos ? 1.02 : 0.98)
           : aspect < 1.08
-            ? desktopBaseDist * (1 + (1.08 - Math.max(0.58, aspect)) * 0.72)
+            ? desktopBaseDist * (1 + (1.08 - Math.max(0.58, aspect)) * 0.65)
             : desktopBaseDist;
       const baseDist = rawBaseDist / Math.max(0.75, smoothZoom);
       let camX = 0;
       let camY = Math.sin(smoothPitch) * baseDist;
-      let camZ = Math.cos(smoothPitch) * baseDist + (inChaos ? (isPortrait ? 1.0 : 1.6) : isPortrait ? 0.15 : 0.88);
+      let camZ =
+        Math.cos(smoothPitch) * baseDist +
+        (focusNow
+          ? 0.45
+          : inChaos
+            ? isPortrait
+              ? 0.7
+              : 1.15
+            : isPortrait
+              ? 0.15
+              : 0.88);
       let lookX = 0;
       let lookY = smoothLookY;
       let lookZ = smoothLookZ;
@@ -2789,10 +2902,11 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         tableHopY = fx.tableHopY;
       }
 
-      // Physical table slam hop on discard tiles, melds & walls!
+      // Physical table slam hop on discard tiles, melds, opponent racks & walls!
       if (discardsGroupRef.current) discardsGroupRef.current.position.y = tableHopY;
       if (meldsGroupRef.current) meldsGroupRef.current.position.y = tableHopY * 0.8;
       if (wallGroupRef.current) wallGroupRef.current.position.y = tableHopY * 0.65;
+      if (oppRacksGroupRef.current) oppRacksGroupRef.current.position.y = tableHopY * 0.55;
 
       // Rock-solid fixed camera in normal mode (zero cursor drift!) — dynamic in VR Freeroam / Director Cam / PENG Launch!
       camera.position.set(camX + shakeX, camY + shakeY + povLaunchY, camZ);
@@ -2801,10 +2915,23 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         camera.rotation.z += povRollZ;
       }
 
-      // Gentle pulse on latest discard highlight ring & live 3D Shot Clock shrinking LED bar (zero React re-renders!)
-      if (highlightMesh.visible) {
+      // Gentle pulse on rotY-aligned latest discard highlight ring & beacon (tracks table hop!)
+      if (highlightMesh.visible && latestDiscardInfoRef.current) {
         const pulse = 1 + Math.sin(now * 0.0065) * 0.06;
         highlightMesh.scale.set(pulse, 1, pulse * 1.24);
+        highlightMesh.position.y = latestDiscardInfoRef.current.baseY + TILE_H + 0.03 + tableHopY;
+        if (highlightBeaconRef.current) {
+          highlightBeaconRef.current.visible = inChaos;
+          highlightBeaconRef.current.position.set(
+            latestDiscardInfoRef.current.x,
+            latestDiscardInfoRef.current.baseY + TILE_H + 0.48 + tableHopY,
+            latestDiscardInfoRef.current.z,
+          );
+          const bMat = highlightBeaconRef.current.material as THREE.MeshBasicMaterial;
+          bMat.opacity = 0.14 + Math.sin(now * 0.006) * 0.06;
+        }
+      } else if (highlightBeaconRef.current) {
+        highlightBeaconRef.current.visible = false;
       }
       if (turnLedRef.current && turnLedRef.current.visible) {
         const mat = turnLedRef.current.material as THREE.MeshBasicMaterial;
@@ -2859,7 +2986,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
           if (anim.revealOnLand) {
             anim.revealOnLand.visible = true;
           }
-          if (anim.spawnRippleOnLand) {
+          if (anim.spawnRippleOnLand && !anim.impactFired) {
             spawnLandingRipple(anim.endPos);
           }
           animLayer.remove(anim.group);
@@ -3068,17 +3195,18 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     const centerShiftX = Math.sin(angleRad) * (0.28 + power * 0.34);
     const centerShiftZ = Math.cos(angleRad) * (0.14 + power * 0.2);
 
+    // Land all 2 or 3 dice cleanly inside the open diagonal felt pocket (NEVER over center compass scores!)
     const restSlots: [number, number][] =
       count === 3
         ? [
-            [0.64 + centerShiftX * 0.45, 0.56 + centerShiftZ * 0.35],
-            [0.36 + centerShiftX * 0.35, 0.72 + centerShiftZ * 0.35],
-            [0.74 + centerShiftX * 0.35, 0.8 + centerShiftZ * 0.25],
+            [1.72 + centerShiftX * 0.25, 1.82 + centerShiftZ * 0.2],
+            [2.12 + centerShiftX * 0.25, 1.78 + centerShiftZ * 0.2],
+            [1.92 + centerShiftX * 0.25, 2.18 + centerShiftZ * 0.2],
           ]
         : [
-            [0.72 + centerShiftX * 0.45, 0.68 + centerShiftZ * 0.35],
-            [0.44 + centerShiftX * 0.35, 0.76 + centerShiftZ * 0.35],
-            [0.64, 0.52],
+            [1.76 + centerShiftX * 0.25, 1.88 + centerShiftZ * 0.2],
+            [2.14 + centerShiftX * 0.25, 1.98 + centerShiftZ * 0.2],
+            [1.94, 2.22],
           ];
 
     for (let i = 0; i < count; i += 1) {
@@ -3086,9 +3214,9 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       const sx = ox + (i - (count - 1) / 2) * spread;
       const sz = oz + (i % 2 === 0 ? 0.08 : -0.08);
       dState.starts[i]!.set(sx, 0.45, sz);
-      const tx = THREE.MathUtils.clamp(restSlots[i]![0], -0.82, 0.82);
-      const tz = THREE.MathUtils.clamp(restSlots[i]![1], -0.82, 0.82);
-      dState.targets[i]!.set(tx, 0.255, tz);
+      const tx = THREE.MathUtils.clamp(restSlots[i]![0], 1.55, 2.45);
+      const tz = THREE.MathUtils.clamp(restSlots[i]![1], 1.62, 2.45);
+      dState.targets[i]!.set(tx, 0.095, tz);
       const idSeed = liveDiceRoll.timestamp || Date.now();
       const yaw = ((idSeed * 17 + i * 53) % 100) * 0.015 - 0.75;
       dState.targetEulers[i] = getDieRestEuler(pip, yaw);
@@ -3103,16 +3231,16 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     dState.animTime = dState.animDuration;
     dState.bounceSoundFired = false;
 
-    // Highlight Wall-Break edge on the center compass hub!
+    // Highlight Wall-Break edge outside the compass bezel (never blocks LCD scores!)
     const breakSide = seatToRelSide(liveDiceRoll.breakSeat);
     const ringPos: Record<RelSide, [number, number]> = {
-      bottom: [0, 0.84],
-      top: [0, -0.84],
-      right: [0.84, 0],
-      left: [-0.84, 0],
+      bottom: [0, 1.18],
+      top: [0, -1.18],
+      right: [1.18, 0],
+      left: [-1.18, 0],
     };
     const [rx, rz] = ringPos[breakSide];
-    dState.wallBreakRing.position.set(rx, 0.178, rz);
+    dState.wallBreakRing.position.set(rx, 0.025, rz);
     dState.wallBreakRing.visible = true;
     dState.wallBreakTimer = 2.8;
 
@@ -3168,6 +3296,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   const viewerHasGoldStack = Boolean(
     room.viewerWallet?.unlockedCosmetics?.includes('stack_gold'),
   );
+  const dealerSeatForChips = hand?.dealerSeat ?? 0;
   useEffect(() => {
     const chipGroup = chipStacksGroupRef.current;
     const sharedMats = sharedMatsRef.current;
@@ -3182,33 +3311,35 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       { seat: leftSeat, side: 'left' },
     ];
     for (const { seat, side } of seatsList) {
-      const chipsCount = Math.max(2, Math.min(8, Math.round(Math.log10(Math.max(100, bals[seat])) * 2)));
+      const chipsCount = Math.max(2, Math.min(7, Math.round(Math.log10(Math.max(100, bals[seat])) * 1.8)));
       const mat =
         seat === bottomSeat && viewerHasGoldStack
           ? assets.goldMat
-          : seat === 0
+          : seat === dealerSeatForChips
             ? assets.dealerMat
             : assets.seatMat;
       const stackRoot = new THREE.Group();
       for (let c = 0; c < chipsCount; c += 1) {
         const disc = new THREE.Mesh(assets.geo, mat);
-        disc.position.y = 0.024 + c * 0.044;
+        disc.position.y = 0.021 + c * 0.044;
         disc.castShadow = true;
         stackRoot.add(disc);
       }
-      if (side === 'bottom') stackRoot.position.set(-4.38, 0, 4.35);
-      else if (side === 'top') stackRoot.position.set(4.38, 0, -4.35);
-      else if (side === 'right') stackRoot.position.set(4.35, 0, 4.38);
-      else stackRoot.position.set(-4.35, 0, -4.38);
+      // Seated cleanly ON TOP of the 4 wooden rails (y = 0.27) — ZERO collision with exposed melds or felt tiles!
+      if (side === 'bottom') stackRoot.position.set(-4.35, 0.27, 5.93);
+      else if (side === 'top') stackRoot.position.set(4.35, 0.27, -5.93);
+      else if (side === 'right') stackRoot.position.set(5.93, 0.27, 4.15);
+      else stackRoot.position.set(-5.93, 0.27, -4.35);
       chipGroup.add(stackRoot);
     }
-  }, [bal0, bal1, bal2, bal3, viewerHasGoldStack, bottomSeat, rightSeat, topSeat, leftSeat]);
+  }, [bal0, bal1, bal2, bal3, viewerHasGoldStack, dealerSeatForChips, bottomSeat, rightSeat, topSeat, leftSeat]);
 
-  // 2E. O(3) Lightweight Opponent Hover-Lift Effect (eliminates 11Hz full-table 3D rebuilds from seatPresences!)
+  // 2E. O(3) Lightweight Opponent Hover-Lift Effect (YXZ Euler order eliminates sideways tile-neighbor clipping!)
   useEffect(() => {
     const oppInst = oppStandingInstRef.current;
     if (!oppInst || oppInst.layout.length === 0) return;
     const dummy = new THREE.Object3D();
+    dummy.rotation.order = 'YXZ';
     const ivoryT = STAND_D * 0.58;
     const hoverBySeat = new Map<SeatIndex, number | null>();
     for (const seat of [topSeat, leftSeat, rightSeat]) {
@@ -3221,19 +3352,18 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       const hov = hoverBySeat.get(item.seat);
       const isHovered = hov !== null && hov !== undefined && hov === item.slotIdx;
       const liftY = item.y + (isHovered ? 0.11 : 0);
-      const rx = isHovered && item.side === 'top' ? 0.12 : 0;
-      const rz = isHovered ? (item.side === 'left' ? -0.12 : item.side === 'right' ? 0.12 : 0) : 0;
+      const rx = isHovered ? 0.14 : 0;
 
       // Ivory slab behind (-Z in tile local space)
       dummy.position.set(item.x, liftY, item.z);
-      dummy.rotation.set(rx, item.rotY, rz);
+      dummy.rotation.set(rx, item.rotY, 0);
       dummy.translateZ(-ivoryT + 0.01);
       dummy.updateMatrix();
       oppInst.ivory.setMatrixAt(idx, dummy.matrix);
 
       // Colored acrylic backing in front (+Z in tile local space)
       dummy.position.set(item.x, liftY, item.z);
-      dummy.rotation.set(rx, item.rotY, rz);
+      dummy.rotation.set(rx, item.rotY, 0);
       dummy.translateZ(-0.01);
       dummy.updateMatrix();
       oppInst.back.setMatrixAt(idx, dummy.matrix);
@@ -3277,25 +3407,34 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         turnLedRef.current.visible = true;
         const activeSide = seatToRelSide(hand.activeSeat);
         if (activeSide === 'bottom') {
-          turnLedRef.current.position.set(0, 0.165, 1.03);
+          turnLedRef.current.position.set(0, 0.145, 1.045);
           turnLedRef.current.rotation.y = 0;
         } else if (activeSide === 'top') {
-          turnLedRef.current.position.set(0, 0.165, -1.03);
+          turnLedRef.current.position.set(0, 0.145, -1.045);
           turnLedRef.current.rotation.y = 0;
         } else if (activeSide === 'right') {
-          turnLedRef.current.position.set(1.03, 0.165, 0);
+          turnLedRef.current.position.set(1.045, 0.145, 0);
           turnLedRef.current.rotation.y = Math.PI / 2;
         } else {
-          turnLedRef.current.position.set(-1.03, 0.165, 0);
+          turnLedRef.current.position.set(-1.045, 0.145, 0);
           turnLedRef.current.rotation.y = Math.PI / 2;
         }
       }
     }
 
-    // B. Update Batched InstancedMesh Tile Walls (2 draw calls total instead of 176!)
+    // B. Update Batched InstancedMesh Tile Walls (2 draw calls total, symmetrical across all rulesets!)
     const wallInst = wallInstRef.current;
     const totalSlots = WALL_SLOTS.length;
-    const visibleWallCount = Math.min(totalSlots, Math.max(0, hand.wallRemaining));
+    const maxWallByRuleset =
+      room.rulesetId === 'tw-16'
+        ? 55
+        : room.rulesetId === 'riichi'
+          ? 70
+          : room.rulesetId === 'orama-18'
+            ? 82
+            : 83;
+    const wallRatio = Math.max(0, Math.min(1, hand.wallRemaining / maxWallByRuleset));
+    const visibleWallCount = hand.wallRemaining <= 0 ? 0 : Math.max(2, Math.round(wallRatio * totalSlots));
     const startIdx = totalSlots - visibleWallCount;
     if (wallInst) {
       const dummy = new THREE.Object3D();
@@ -3319,7 +3458,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       wallInst.back.instanceMatrix.needsUpdate = true;
     }
 
-    // C. Update Batched Opponent Standing Racks (2 draw calls total instead of 78!) + Winner Taopai Reveal
+    // C. Update Batched Opponent Standing Racks (2 draw calls total!) + Winner Taopai Reveal
     disposeDynamicGroup(oppRacksGroup, sharedMats);
     const oppDefs: { seat: SeatIndex; side: RelSide }[] = [
       { seat: topSeat, side: 'top' },
@@ -3328,8 +3467,11 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     ];
 
     const standStep = STAND_W + 0.022;
-    const rackRadius = 4.92;
+    const rackRadius = 5.08;
     const oppInst = oppStandingInstRef.current;
+    if (oppInst && oppInst.ivory.parent !== oppRacksGroup) {
+      oppRacksGroup.add(oppInst.ivory, oppInst.back);
+    }
     const oppLayout: Array<{
       side: RelSide;
       seat: SeatIndex;
@@ -3340,7 +3482,16 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       rotY: number;
     }> = [];
     const oppDummy = new THREE.Object3D();
+    oppDummy.rotation.order = 'YXZ';
     const standIvoryT = STAND_D * 0.58;
+
+    const curPresences = seatPresencesRef.current;
+    const hoverBySeat = new Map<SeatIndex, number | null>();
+    for (const def of oppDefs) {
+      const gid = room.seats[def.seat]?.guestId;
+      const pres = gid ? curPresences?.[gid] : undefined;
+      hoverBySeat.set(def.seat, typeof pres?.hoverSlot === 'number' ? pres.hoverSlot : null);
+    }
 
     for (const def of oppDefs) {
       const isWinRevealed =
@@ -3348,11 +3499,11 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         hand.result?.type === 'win' &&
         hand.result.winner === def.seat;
 
-      // 3D Taopai (倒牌) Winning Hand Flip-Down Reveal on opponent's rail when they win!
+      // 3D Taopai (倒牌) Winning Hand Flip-Down Reveal on opponent's rail (excludes Kongs already rendered in meldsGroup!)
       if (isWinRevealed && hand.result?.type === 'win') {
         const revealedKinds: TileKind[] = [];
         for (const m of hand.result.melds) {
-          if (!m.exposed) {
+          if (!m.exposed && m.type !== 'kong') {
             for (const k of m.kinds) revealedKinds.push(k);
           }
         }
@@ -3367,13 +3518,13 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
           });
           const offset = -spanRev / 2 + i * (TILE_W + 0.018);
           if (def.side === 'top') {
-            tile.position.set(offset, 0, -rackRadius + 0.12);
+            tile.position.set(offset, 0, -rackRadius);
             tile.rotation.y = Math.PI;
           } else if (def.side === 'left') {
-            tile.position.set(-rackRadius + 0.12, 0, offset);
+            tile.position.set(-rackRadius, 0, offset);
             tile.rotation.y = -Math.PI / 2;
           } else {
-            tile.position.set(rackRadius - 0.12, 0, -offset);
+            tile.position.set(rackRadius, 0, -offset);
             tile.rotation.y = Math.PI / 2;
           }
           oppRacksGroup.add(tile);
@@ -3383,11 +3534,13 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
 
       const count = Math.min(17, hand.players[def.seat].concealedCount);
       const isActive = hand.phase === 'discard' && hand.activeSeat === def.seat;
-      const span = (Math.max(1, count) - 1) * standStep;
+      const drawnGap = isActive && count > 1 ? 0.14 : 0;
+      const span = (Math.max(1, count) - 1) * standStep + drawnGap;
+      const hov = hoverBySeat.get(def.seat);
 
       for (let i = 0; i < count; i += 1) {
-        const offset = -span / 2 + i * standStep;
-        const baseY = STAND_H / 2 + (isActive ? 0.04 : 0);
+        const offset = -span / 2 + i * standStep + (isActive && i === count - 1 ? drawnGap : 0);
+        const baseY = STAND_H / 2;
         let x = 0;
         let z = 0;
         let rotY = 0;
@@ -3407,14 +3560,17 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         const idx = oppLayout.length;
         oppLayout.push({ side: def.side, seat: def.seat, slotIdx: i, x, y: baseY, z, rotY });
         if (oppInst && idx < 54) {
-          oppDummy.position.set(x, baseY, z);
-          oppDummy.rotation.set(0, rotY, 0);
+          const isHovered = hov !== null && hov !== undefined && hov === i;
+          const liftY = baseY + (isHovered ? 0.11 : 0);
+          const rx = isHovered ? 0.14 : 0;
+          oppDummy.position.set(x, liftY, z);
+          oppDummy.rotation.set(rx, rotY, 0);
           oppDummy.translateZ(-standIvoryT + 0.01);
           oppDummy.updateMatrix();
           oppInst.ivory.setMatrixAt(idx, oppDummy.matrix);
 
-          oppDummy.position.set(x, baseY, z);
-          oppDummy.rotation.set(0, rotY, 0);
+          oppDummy.position.set(x, liftY, z);
+          oppDummy.rotation.set(rx, rotY, 0);
           oppDummy.translateZ(-0.01);
           oppDummy.updateMatrix();
           oppInst.back.setMatrixAt(idx, oppDummy.matrix);
@@ -3454,13 +3610,14 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         (mainTiles.length - 1) * pStep + (drawnTile ? pStep + drawnGap : 0);
       const startX = -totalWidth / 2 - (myHandView.melds.length > 0 ? 0.55 : 0);
       const baseZ = 5.08;
-      const baseY = 0.34;
+      const baseY = 0.365;
       const baseRotX = -0.34;
 
       const placePlayerTile = (tile: TileInstance, xPos: number, isDrawn: boolean) => {
-        const isDimmedByRiichi = Boolean(
+        const isDimmedByRestriction = Boolean(
           (riichiAllowedTileIds && !riichiAllowedTileIds.has(tile.id)) ||
-            (lockedTileId !== null && tile.id !== lockedTileId),
+            (lockedTileId !== null && tile.id !== lockedTileId) ||
+            (canDiscard && illegalDiscardTileIds && illegalDiscardTileIds.has(tile.id)),
         );
         const group = createBeveledTileGroup({
           kind: tile.kind,
@@ -3468,7 +3625,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
           standing: 'player',
           mats: sharedMats,
           showIndex: prefs.showTileIndices,
-          dimmed: isDimmedByRiichi,
+          dimmed: isDimmedByRestriction,
           maxAnisotropy: maxAniso,
           tileId: tile.id,
         });
@@ -3500,6 +3657,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     }
 
     // E. Rebuild 4 Perpendicular Face-Up Discard Rivers
+    // CRITICAL FIX: Skip entry.claimedBy !== null (and Ron winning tile on reveal) so claimed tiles NEVER duplicate across river + meld!
     disposeDynamicGroup(discardsGroup, sharedMats);
     discardMeshMapRef.current.clear();
     discardMetaRef.current = [];
@@ -3511,30 +3669,52 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       { seat: leftSeat, side: 'left' },
     ];
 
+    const discScale = chaosModeRef.current ? 1.07 : 1.0;
     let latestDiscardWorldPos: THREE.Vector3 | null = null;
+    let latestDiscardRotY = 0;
+    let latestDiscardKind: TileKind | null = null;
+    let latestDiscardBaseY = 0;
     const latestDiscardTileId: number | null = hand.lastDiscard?.tile.id ?? null;
 
     for (const { seat, side } of allSeats) {
       const discards = hand.players[seat].discards;
       let extraShiftInRow = 0;
       let prevRow = 0;
-      for (let idx = 0; idx < discards.length; idx += 1) {
-        const entry = discards[idx]!;
-        const row = Math.floor(idx / 6);
+      let visibleIdx = 0;
+      let pendingRiichiSideways = false;
+
+      for (let rawIdx = 0; rawIdx < discards.length; rawIdx += 1) {
+        const entry = discards[rawIdx]!;
+        if (entry.isRiichiDeclaration) pendingRiichiSideways = true;
+        if (entry.claimedBy !== null) continue;
+        if (
+          hand.result?.type === 'win' &&
+          hand.result.winMethod === 'ron' &&
+          entry.tile.id === hand.result.winningTile.id
+        ) {
+          continue;
+        }
+
+        const isSidewaysRiichi = pendingRiichiSideways;
+        pendingRiichiSideways = false;
+
+        const row = visibleIdx >= 18 ? 2 : Math.floor(visibleIdx / 6);
         if (row !== prevRow) {
           extraShiftInRow = 0;
           prevRow = row;
         }
-        const tf = getDiscardSlotTransform(side, idx);
-        const sidewaysExtra = (TILE_D - TILE_W) * 0.52;
-        const shiftAmt = extraShiftInRow + (entry.isRiichiDeclaration ? sidewaysExtra * 0.5 : 0);
+        const tf = getDiscardSlotTransform(side, visibleIdx, discScale);
+        visibleIdx += 1;
+
+        const sidewaysExtra = (TILE_D - TILE_W) * 0.52 * discScale;
+        const shiftAmt = extraShiftInRow + (isSidewaysRiichi ? sidewaysExtra * 0.5 : 0);
         if (shiftAmt > 0.001) {
           if (side === 'bottom') tf.pos.x += shiftAmt;
           else if (side === 'top') tf.pos.x -= shiftAmt;
           else if (side === 'right') tf.pos.z -= shiftAmt;
           else tf.pos.z += shiftAmt;
         }
-        if (entry.isRiichiDeclaration) {
+        if (isSidewaysRiichi) {
           extraShiftInRow += sidewaysExtra;
         }
         // Deterministic organic per-tile hand-placed imperfections (±1.2° yaw & ±0.006 felt jitter!)
@@ -3544,28 +3724,58 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         const posJitterX = ((h2 / 1000) - 0.5) * 0.014;
         const posJitterZ = (((h1 ^ h2) % 1000) / 1000 - 0.5) * 0.014;
 
+        const isLatest = entry.tile.id === latestDiscardTileId && hand.phase !== 'finished';
         const tile = createBeveledTileGroup({
           kind: entry.tile.kind,
           faceUp: true,
           mats: sharedMats,
           showIndex: prefs.showTileIndices,
-          dimmed: entry.claimedBy !== null,
           tsumogiriTint: Boolean(entry.isTsumogiri),
           maxAnisotropy: maxAniso,
         });
-        tile.position.set(tf.pos.x + posJitterX, tf.pos.y, tf.pos.z + posJitterZ);
-        tile.rotation.y = (entry.isRiichiDeclaration ? tf.rotY + Math.PI / 2 : tf.rotY) + yawJitter;
+        const tileRotY = (isSidewaysRiichi ? tf.rotY + Math.PI / 2 : tf.rotY) + yawJitter;
+        const baseY = tf.pos.y + (isLatest && chaosModeRef.current ? 0.045 : 0);
+        tile.position.set(tf.pos.x + posJitterX, baseY, tf.pos.z + posJitterZ);
+        tile.rotation.order = 'YXZ';
+        tile.rotation.y = tileRotY;
+        // In VR mode, subtly tilt ONLY the latest thrown tile toward the camera (+6% pop) so you instantly spot what was thrown!
+        if (isLatest && chaosModeRef.current) {
+          tile.scale.setScalar(discScale * 1.07);
+          tile.rotation.x = -0.14;
+        } else if (discScale !== 1) {
+          tile.scale.setScalar(discScale);
+        }
         discardsGroup.add(tile);
         discardMeshMapRef.current.set(entry.tile.id, tile);
         discardMetaRef.current.push({
           group: tile,
           kind: entry.tile.kind,
-          baseY: tf.pos.y,
+          baseY,
         });
 
-        if (entry.tile.id === latestDiscardTileId) {
+        if (isLatest) {
           latestDiscardWorldPos = tf.pos.clone();
+          latestDiscardRotY = isSidewaysRiichi ? tf.rotY + Math.PI / 2 : tf.rotY;
+          latestDiscardKind = entry.tile.kind;
+          latestDiscardBaseY = baseY;
         }
+      }
+    }
+
+    // Re-bind any in-flight discard animations across rebuilds (and cancel flights whose tile was already claimed!)
+    const activeAnimsNow = activeAnimsRef.current;
+    for (let i = activeAnimsNow.length - 1; i >= 0; i -= 1) {
+      const anim = activeAnimsNow[i]!;
+      if (anim.tileId === undefined) continue;
+      const freshMesh = discardMeshMapRef.current.get(anim.tileId);
+      if (freshMesh) {
+        freshMesh.visible = false;
+        anim.revealOnLand = freshMesh;
+        anim.endPos.copy(freshMesh.position);
+      } else if (anim.spawnRippleOnLand) {
+        // Tile was claimed mid-flight — remove ghost flying tile immediately!
+        animLayer.remove(anim.group);
+        activeAnimsNow.splice(i, 1);
       }
     }
 
@@ -3596,36 +3806,57 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     }
 
     if (highlightMesh) {
-      if (latestDiscardWorldPos && hand.phase !== 'finished') {
+      if (latestDiscardWorldPos && latestDiscardKind && hand.phase !== 'finished') {
         highlightMesh.visible = true;
+        highlightMesh.rotation.y = latestDiscardRotY;
         highlightMesh.position.set(
           latestDiscardWorldPos.x,
-          TILE_H + 0.03,
+          latestDiscardBaseY + TILE_H + 0.03,
           latestDiscardWorldPos.z,
         );
+        latestDiscardInfoRef.current = {
+          x: latestDiscardWorldPos.x,
+          z: latestDiscardWorldPos.z,
+          rotY: latestDiscardRotY,
+          kind: latestDiscardKind,
+          baseY: latestDiscardBaseY,
+        };
       } else {
         highlightMesh.visible = false;
+        latestDiscardInfoRef.current = null;
       }
     }
 
-    // F. Rebuild 3D Exposed Melds with AUTHENTIC 90°-Rotated Stolen Tile based on meld.fromSeat!
+    // F. Rebuild 3D Exposed Melds with AUTHENTIC 90°-Rotated Claimed Tile based on meld.fromSeat!
     disposeDynamicGroup(meldsGroup, sharedMats);
     const placeMeldsForSide = (melds: Meld[], ownerSeat: SeatIndex, side: RelSide) => {
       let cursor = 0;
-      const step = TILE_W + 0.022;
+      const compactScale = melds.length >= 4 ? 0.9 : 1.0;
+      const step = (TILE_W + 0.022) * compactScale;
       const railDist = 4.45;
 
       for (const meld of melds) {
-        // Authentic Mahjong meld craft: Kamicha (left) -> index 0 sideways, Toimen (across) -> middle, Shimocha (right) -> last!
+        // Because distFromCorner lays tiles RIGHT-to-LEFT (ti=0 is rightmost, ti=last is leftmost):
+        // Kamicha (left player, relDiff===3) -> leftmost tile (last index); Shimocha (right, relDiff===1) -> rightmost (0)!
         let sidewaysIdx = -1;
         if (meld.type !== 'kong_concealed' && meld.fromSeat !== null && meld.fromSeat !== ownerSeat) {
           const relDiff = (meld.fromSeat - ownerSeat + 4) % 4;
-          if (relDiff === 3) sidewaysIdx = 0; // Left player (Kamicha)
+          if (relDiff === 3) sidewaysIdx = meld.tiles.length - 1; // Left player (Kamicha)
           else if (relDiff === 2) sidewaysIdx = Math.floor(meld.tiles.length / 2); // Across (Toimen)
-          else sidewaysIdx = meld.tiles.length - 1; // Right player (Shimocha)
+          else sidewaysIdx = 0; // Right player (Shimocha)
         }
 
-        meld.tiles.forEach((tileInst, ti) => {
+        // Reorder display tiles so the actual claimed tile (meld.claimedTileId) sits at sidewaysIdx!
+        const displayTiles = [...meld.tiles];
+        if (sidewaysIdx >= 0 && meld.claimedTileId !== undefined) {
+          const claimedPos = displayTiles.findIndex((t) => t.id === meld.claimedTileId);
+          if (claimedPos >= 0 && claimedPos !== sidewaysIdx) {
+            const [claimedTile] = displayTiles.splice(claimedPos, 1);
+            displayTiles.splice(sidewaysIdx, 0, claimedTile!);
+          }
+        }
+
+        displayTiles.forEach((tileInst, ti) => {
           const isFaceDown =
             meld.type === 'kong_concealed' && (ti === 0 || ti === 3);
           const isSideways = ti === sidewaysIdx;
@@ -3636,10 +3867,11 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
             showIndex: prefs.showTileIndices,
             maxAnisotropy: maxAniso,
           });
-          const extraHalf = isSideways ? (TILE_D - TILE_W) * 0.5 : 0;
+          if (compactScale !== 1) mesh.scale.setScalar(compactScale);
+          const extraHalf = isSideways ? (TILE_D - TILE_W) * 0.5 * compactScale : 0;
           const distFromCorner = 4.55 - (cursor * step + extraHalf);
           const rotOffset = isSideways ? Math.PI / 2 : 0;
-          const nudgeOut = isSideways ? (TILE_D - TILE_W) * 0.42 : 0;
+          const nudgeOut = isSideways ? (TILE_D - TILE_W) * 0.42 * compactScale : 0;
 
           if (side === 'bottom') {
             mesh.position.set(distFromCorner, 0, railDist + nudgeOut);
@@ -3655,9 +3887,9 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
             mesh.rotation.y = -Math.PI / 2 + rotOffset;
           }
           meldsGroup.add(mesh);
-          cursor += isSideways ? TILE_D / step + 0.08 : 1;
+          cursor += isSideways ? (TILE_D * compactScale) / step + 0.08 : 1;
         });
-        cursor += 0.34;
+        cursor += melds.length >= 4 ? 0.22 : 0.34;
       }
     };
 
@@ -3665,10 +3897,13 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       placeMeldsForSide(hand.players[seat].melds, seat, side);
     }
 
-    // G. Trigger Real-Life 3D Throw & Draw Flight Animations for ALL new history events
+    // G. Trigger Real-Life 3D Throw & Draw Flight Animations (clear stale flights on new hand!)
     if (prevHandNumRef.current !== hand.handNumber) {
       prevHandNumRef.current = hand.handNumber;
       prevHistoryIdRef.current = 0;
+      activeAnimsRef.current = [];
+      disposeDynamicGroup(animLayer, sharedMats);
+      optimisticFlightTileIdRef.current = null;
     }
     const prevId = prevHistoryIdRef.current;
     const prevWall = prevWallCountRef.current;
@@ -3681,6 +3916,15 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
 
       let hadDiscard = false;
       const nowMs = performance.now();
+      // Only spawn one discard flight matching hand.lastDiscard (prevents duplicate flights during batched turbo updates!)
+      let lastMatchingDiscardEvId: number | null = null;
+      if (hand.lastDiscard) {
+        for (const ev of newEvents) {
+          if ((ev.kind === 'discard' || ev.kind === 'riichi') && ev.seat === hand.lastDiscard.seat) {
+            lastMatchingDiscardEvId = ev.id;
+          }
+        }
+      }
 
       for (const ev of newEvents) {
         if (ev.seat === null) continue;
@@ -3688,7 +3932,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
 
         // 1. Real 3D Throw / Discard Arc (launches straight from exact player 3D tile slot when YOU discard!)
         if (
-          (ev.kind === 'discard' || ev.kind === 'riichi') &&
+          ev.id === lastMatchingDiscardEvId &&
           hand.lastDiscard &&
           hand.lastDiscard.seat === ev.seat
         ) {
@@ -3727,11 +3971,11 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
               tileId: disc.tile.id,
               startPos: exactStart.clone(),
               endPos: targetMesh.position.clone(),
-              startRot: new THREE.Euler(0.72, origin.rotY + 0.25, 0.16),
-              endRot: new THREE.Euler(0, targetMesh.rotation.y, 0),
-              arcHeight: 1.28,
+              startRot: new THREE.Euler(0.62, origin.rotY + 0.18, 0.12),
+              endRot: new THREE.Euler(targetMesh.rotation.x, targetMesh.rotation.y, 0),
+              arcHeight: 1.32,
               startTime: nowMs,
-              duration: 310,
+              duration: chaosModeRef.current ? 360 : 310,
               revealOnLand: targetMesh,
               spawnRippleOnLand: true,
               impactSound: {
@@ -3896,26 +4140,36 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     isMobileViewport,
     riichiAllowedTileIds,
     lockedTileId,
+    illegalDiscardTileIds,
+    canDiscard,
+    chaosMode,
     prefs.showTileIndices,
     isFinalLap,
+    room.rulesetId,
   ]);
 
   // Frame-0 Optimistic Local Discard Flight: launches physical 3D tile immediately on click/flick!
   useEffect(() => {
-    if (
-      !optimisticDiscard ||
-      !hand ||
-      !rendererRef.current ||
-      !sharedMatsRef.current ||
-      !animLayerRef.current
-    ) {
+    if (!optimisticDiscard) {
+      // If an optimistic discard cleared (e.g. rejected by server), restore hidden standing tiles & unlock flight ID!
+      const prevId = optimisticFlightTileIdRef.current;
+      if (prevId !== null) {
+        const hasLive = activeAnimsRef.current.some((a) => a.tileId === prevId);
+        if (!hasLive) optimisticFlightTileIdRef.current = null;
+      }
+      for (const entry of playerTileEntriesRef.current) {
+        entry.group.visible = true;
+      }
+      return;
+    }
+    if (!hand || !rendererRef.current || !sharedMatsRef.current || !animLayerRef.current) {
       return;
     }
     if (optimisticFlightTileIdRef.current === optimisticDiscard.tileId) return;
     optimisticFlightTileIdRef.current = optimisticDiscard.tileId;
 
-    const myDiscardsLen = hand.players[bottomSeat].discards.length;
-    const tf = getDiscardSlotTransform('bottom', myDiscardsLen);
+    const myUnclaimedLen = hand.players[bottomSeat].discards.filter((d) => d.claimedBy === null).length;
+    const tf = getDiscardSlotTransform('bottom', myUnclaimedLen, chaosModeRef.current ? 1.07 : 1.0);
     const origin = getSideHandOrigin('bottom');
     const exactStart =
       playerTilePositionsRef.current.get(optimisticDiscard.tileId) ?? origin.pos;
@@ -3940,27 +4194,33 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       tileId: optimisticDiscard.tileId,
       startPos: exactStart.clone(),
       endPos: tf.pos.clone(),
-      startRot: new THREE.Euler(0.72, origin.rotY + 0.22, 0.14),
+      startRot: new THREE.Euler(0.62, origin.rotY + 0.18, 0.12),
       endRot: new THREE.Euler(0, tf.rotY, 0),
-      arcHeight: 1.28,
+      arcHeight: 1.32,
       startTime: performance.now(),
-      duration: 300,
+      duration: chaosModeRef.current ? 350 : 300,
       revealOnLand: null,
       spawnRippleOnLand: true,
       impactSound: {
         side: 'bottom',
-        hasNeighbor: myDiscardsLen > 0,
+        hasNeighbor: myUnclaimedLen > 0,
       },
     });
   }, [optimisticDiscard, hand, bottomSeat, prefs.showTileIndices]);
 
-  // Lightweight hover/wait dead-tile elevation without rebuilding 200+ 3D meshes!
+  // Lightweight hover/wait dead-tile elevation without rebuilding 200+ 3D meshes (syncs highlight ring height!)
   useEffect(() => {
     for (const meta of discardMetaRef.current) {
-      meta.group.position.y =
-        highlightedTileKind !== null && meta.kind === highlightedTileKind
-          ? meta.baseY + 0.11
-          : meta.baseY;
+      const lifted = highlightedTileKind !== null && meta.kind === highlightedTileKind;
+      meta.group.position.y = lifted ? meta.baseY + 0.11 : meta.baseY;
+    }
+    if (latestDiscardInfoRef.current) {
+      const base = latestDiscardInfoRef.current.baseY;
+      const lifted =
+        highlightedTileKind !== null && latestDiscardInfoRef.current.kind === highlightedTileKind;
+      if (highlightMeshRef.current) {
+        highlightMeshRef.current.position.y = base + TILE_H + 0.03 + (lifted ? 0.11 : 0);
+      }
     }
   }, [highlightedTileKind, hand]);
 
@@ -4620,6 +4880,45 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     }
   };
 
+  const getChaosCooldownLeftSec = (kind: ChaosEventKind): number => {
+    const now = Date.now();
+    const until = chaosCooldownUntilRef.current.get(kind) ?? 0;
+    if (now < until) return Math.ceil((until - now) / 1000);
+    const recent = chaosBurstTimestampsRef.current.filter((ts) => now - ts < 12_000);
+    if (recent.length >= 3) {
+      const oldest = recent[0]!;
+      return Math.max(1, Math.ceil((oldest + 12_000 - now) / 1000));
+    }
+    return 0;
+  };
+
+  useEffect(() => {
+    if (!chaosMode) return undefined;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      let anyActive = false;
+      for (const until of chaosCooldownUntilRef.current.values()) {
+        if (until > now) {
+          anyActive = true;
+          break;
+        }
+      }
+      if (!anyActive) {
+        anyActive = chaosBurstTimestampsRef.current.some((ts) => now - ts < 12_000);
+      }
+      if (anyActive) {
+        setCooldownTick((v) => v + 1);
+      }
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [chaosMode]);
+
+  useEffect(() => {
+    if (!cooldownNotice) return undefined;
+    const id = window.setTimeout(() => setCooldownNotice(null), 1600);
+    return () => window.clearTimeout(id);
+  }, [cooldownNotice]);
+
   const triggerLocalChaos = (
     kind: ChaosEventKind,
     targetSeat: SeatIndex | null,
@@ -4630,6 +4929,52 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       rantText?: string;
     },
   ) => {
+    // Client-side anti-spam cooldown (matches server-side limits so buttons give immediate clear feedback!)
+    const exempt =
+      kind === 'parry' ||
+      kind === 'peek_caught' ||
+      kind === 'hot_bomb_toss' ||
+      kind === 'hot_bomb_boom' ||
+      kind === 'roulette_click' ||
+      kind === 'roulette_boom' ||
+      kind === 'bluff_call' ||
+      kind === 'dice_roll';
+    if (!exempt) {
+      const now = Date.now();
+      const cooldownByKind: Partial<Record<ChaosEventKind, number>> = {
+        table_flip: 20_000,
+        blue_shell: 14_000,
+        lightning_shrink: 14_000,
+        blooper_ink: 14_000,
+        rainbow_star: 14_000,
+        golden_cat: 14_000,
+        table_slam: 12_000,
+        light_switch: 12_000,
+        fan_crank: 12_000,
+        chair_throw: 10_000,
+        bottle_smash: 10_000,
+        banana_slip: 10_000,
+        firecracker: 10_000,
+      };
+      const perPropMs = cooldownByKind[kind] ?? 6_000;
+      const lockedUntil = chaosCooldownUntilRef.current.get(kind) ?? 0;
+      if (now < lockedUntil) {
+        const sec = Math.ceil((lockedUntil - now) / 1000);
+        setCooldownNotice(`Cooldown · Wait ${sec}s`);
+        return;
+      }
+      const recent = chaosBurstTimestampsRef.current.filter((ts) => now - ts < 12_000);
+      if (recent.length >= 3) {
+        const sec = Math.max(1, Math.ceil((recent[0]! + 12_000 - now) / 1000));
+        setCooldownNotice(`Slow down · Prop cooldown (${sec}s)`);
+        return;
+      }
+      recent.push(now);
+      chaosBurstTimestampsRef.current = recent;
+      chaosCooldownUntilRef.current.set(kind, now + perPropMs);
+      setCooldownTick((v) => v + 1);
+    }
+
     let comboLabel: string | null = null;
     let comboCount = 1;
     if (
@@ -4976,13 +5321,24 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       if (now - ev.timestamp > 5000) continue;
 
       if (!chaosMode) {
-        if (ev.targetSeat === bottomSeat && !isSpectator && ev.kind !== 'stinger' && ev.kind !== 'dice_roll') {
+        if (
+          !calmPropsRef.current &&
+          ev.targetSeat === bottomSeat &&
+          !isSpectator &&
+          ev.kind !== 'stinger' &&
+          ev.kind !== 'dice_roll'
+        ) {
           const emoji = WEAPON_EMOJI[ev.kind as ArmedChaosWeapon] ?? '💥';
           setNonVrBaitToast({
             id: ev.id,
             text: `${emoji} ${ev.fromName} just attacked you in VR Fun!`,
           });
         }
+        continue;
+      }
+
+      // If player enabled Calm Props in VR mode, ignore non-essential spam props while keeping crisp VR visuals!
+      if (calmPropsRef.current && !isServerAuthoritative && ev.kind !== 'dice_roll') {
         continue;
       }
 
@@ -5201,6 +5557,14 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
                 · {pHand.bonusTiles.map((a) => ANIMAL_LABELS[a].en).join(', ')}
               </span>
             )}
+            {pHand.flowers && pHand.flowers.length > 0 && (
+              <span
+                className="mj-animal-strip"
+                title={pHand.flowers.map((f) => ORAMA_FLOWER_LABELS[f].id).join(', ')}
+              >
+                · {pHand.flowers.map((f) => ORAMA_FLOWER_LABELS[f].zh).join('')}
+              </span>
+            )}
           </div>
           {activityPill && (
             <div className={`mj-seat-activity-pill is-${activityPill.tone}`}>
@@ -5286,31 +5650,46 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       </div>
 
       {!isMobileViewport && effectiveCollapsed ? (
-                  <div className="mj-chaos-rail">
-                    <button
-                      type="button"
-                      className={`mj-chaos-btn is-gun ${armedWeapon === 'pop_gun' ? 'is-armed' : ''}`}
-                      onClick={() => fireArmedWeapon('pop_gun')}
-                      title="Shoot Parlor Revolver (G)"
-                    >
-                      <span>🔫</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="mj-chaos-btn is-rant"
-                      onClick={() => handleFireScold()}
-                      title="Bleeped Vulgarity Scold (Q)"
-                    >
-                      <span>🤬</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="mj-chaos-btn is-flip-hold"
-                      onClick={() => triggerLocalChaos('table_flip', null, null)}
-                      title="Instant Flip The Table!!"
-                    >
-                      <span>💥</span>
-                    </button>
+                  <div className="mj-chaos-rail" data-cd-tick={cooldownTick}>
+                    {(() => {
+                      const gunCd = getChaosCooldownLeftSec('pop_gun');
+                      const rantCd = getChaosCooldownLeftSec('scold_rant');
+                      const flipCd = getChaosCooldownLeftSec('table_flip');
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            className={`mj-chaos-btn is-gun ${armedWeapon === 'pop_gun' ? 'is-armed' : ''}`}
+                            style={{ position: 'relative', opacity: gunCd > 0 ? 0.55 : 1 }}
+                            onClick={() => fireArmedWeapon('pop_gun')}
+                            title={gunCd > 0 ? `Cooldown ${gunCd}s` : 'Shoot Parlor Revolver (G)'}
+                          >
+                            <span>🔫</span>
+                            {gunCd > 0 && <span className="mj-chaos-cooldown-badge">{gunCd}s</span>}
+                          </button>
+                          <button
+                            type="button"
+                            className="mj-chaos-btn is-rant"
+                            style={{ position: 'relative', opacity: rantCd > 0 ? 0.55 : 1 }}
+                            onClick={() => handleFireScold()}
+                            title={rantCd > 0 ? `Cooldown ${rantCd}s` : 'Bleeped Vulgarity Scold (Q)'}
+                          >
+                            <span>🤬</span>
+                            {rantCd > 0 && <span className="mj-chaos-cooldown-badge">{rantCd}s</span>}
+                          </button>
+                          <button
+                            type="button"
+                            className="mj-chaos-btn is-flip-hold"
+                            style={{ position: 'relative', opacity: flipCd > 0 ? 0.55 : 1 }}
+                            onClick={() => triggerLocalChaos('table_flip', null, null)}
+                            title={flipCd > 0 ? `Cooldown ${flipCd}s` : 'Flip The Table (20s cooldown)'}
+                          >
+                            <span>💥</span>
+                            {flipCd > 0 && <span className="mj-chaos-cooldown-badge">{flipCd}s</span>}
+                          </button>
+                        </>
+                      );
+                    })()}
                     <button
                       type="button"
                       className={`mj-chaos-btn ${isFreeWalking ? 'is-armed' : ''}`}
@@ -5880,32 +6259,95 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
             document.body,
           )}
 
-        {/* Unified Collision-Proof RIGHT HUD Column: Right Opponent Badge + Last Discard + Loan Shark Toast */}
+        {/* Unified Collision-Proof RIGHT HUD Column: Right Opponent Badge + VR Focus/Calm Bar + Upgraded Last Discard Spotlight */}
         <div className="mj-right-hud-column">
           {renderFloatingBadge(rightSeat, 'right')}
 
-          {/* BIG Crystal-Clear 2D "Last Discard" Spotlight Card (tap to zoom all discards!) */}
-          {hand.lastDiscard && (
-            <button
-              type="button"
-              className="mj-last-discard-card"
-              onClick={() => setDiscardInspectorOpen((o) => !o)}
-              title="Latest discard — tap to view all discards big & clear"
-              aria-label={`Latest discard: ${formatTileName(hand.lastDiscard.tile.kind)} by ${room.seats[hand.lastDiscard.seat].name}. Tap to inspect all discards.`}
-            >
-              <span className="mj-last-discard-card__eyebrow">
-                <Eye size={11} />
-                <span>LAST TILE</span>
-              </span>
-              <div className="mj-last-discard-card__tile">
-                <MahjongTile kind={hand.lastDiscard.tile.kind} size="md" highlighted showIndex />
-              </div>
-              <div className="mj-last-discard-card__meta">
-                <strong>{formatTileShort(hand.lastDiscard.tile.kind)}</strong>
-                <span>{formatShortTargetName(room.seats[hand.lastDiscard.seat].name)}</span>
-              </div>
-            </button>
+          {chaosMode && (
+            <div className="mj-vr-quick-bar" role="group" aria-label="VR table view & anti-spam controls">
+              <button
+                type="button"
+                className={`mj-vr-focus-btn ${vrTableFocus ? 'is-active' : ''}`}
+                onClick={() => {
+                  soundEngine.playSelect();
+                  setVrTableFocus((v) => !v);
+                }}
+                title="Toggle overhead Table Focus to inspect every thrown tile (Shortcut: V)"
+              >
+                <Crosshair size={12} />
+                <span>{vrTableFocus ? 'VR Seat (V)' : 'Look Down (V)'}</span>
+              </button>
+              <button
+                type="button"
+                className={`mj-vr-focus-btn ${calmProps ? 'is-active' : ''}`}
+                onClick={() => {
+                  soundEngine.playSelect();
+                  setCalmProps((v) => !v);
+                }}
+                title="Mute incoming slapstick props so nobody can spam your screen"
+              >
+                <Shield size={12} />
+                <span>{calmProps ? 'Props Muted' : 'Calm'}</span>
+              </button>
+            </div>
           )}
+
+          {cooldownNotice && (
+            <div className="mj-vr-focus-btn is-active" role="status" style={{ pointerEvents: 'none' }}>
+              <span>{cooldownNotice}</span>
+            </div>
+          )}
+
+          {/* Crystal-Clear Live "Last Thrown Tile" Spotlight + Recent 3 Throws Strip (tap to zoom all discards!) */}
+          {hand.lastDiscard && (() => {
+            const ld = hand.lastDiscard;
+            const dirArrow =
+              ld.seat === rightSeat
+                ? '→'
+                : ld.seat === topSeat
+                  ? '↑'
+                  : ld.seat === leftSeat
+                    ? '←'
+                    : '↓';
+            const recentThrows = ([0, 1, 2, 3] as SeatIndex[])
+              .flatMap((s) =>
+                hand.players[s].discards
+                  .filter((d) => d.claimedBy === null)
+                  .map((d) => ({ tile: d.tile, turn: d.turnNumber })),
+              )
+              .sort((a, b) => b.turn - a.turn)
+              .filter((item) => item.tile.id !== ld.tile.id)
+              .slice(0, 3);
+            return (
+              <button
+                key={ld.tile.id}
+                type="button"
+                className="mj-last-discard-card is-spotlight"
+                onClick={() => setDiscardInspectorOpen((o) => !o)}
+                title="Latest thrown tile — click to inspect every discard on the table"
+                aria-label={`Latest thrown tile: ${formatTileName(ld.tile.kind)} by ${room.seats[ld.seat].name}. Tap to inspect all discards.`}
+              >
+                <div className="mj-last-discard-card__tile">
+                  <MahjongTile kind={ld.tile.kind} size="md" highlighted showIndex />
+                </div>
+                <div className="mj-last-discard-card__info">
+                  <span className="mj-last-discard-card__who">
+                    {dirArrow} {formatShortTargetName(room.seats[ld.seat].name)} threw
+                  </span>
+                  <strong className="mj-last-discard-card__name">
+                    {formatTileName(ld.tile.kind)}
+                  </strong>
+                  {recentThrows.length > 0 && (
+                    <div className="mj-last-discard-card__recent" aria-label="Previous throws">
+                      {recentThrows.map((rt) => (
+                        <MahjongTile key={rt.tile.id} kind={rt.tile.kind} size="xs" showIndex={false} />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </button>
+            );
+          })()}
 
           {itemBoxNode}
 
@@ -5972,7 +6414,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
                 <div className="mj-discard-zoom__rows">
                   {([topSeat, leftSeat, rightSeat, bottomSeat] as SeatIndex[]).map((seatIdx) => {
                     const p = room.seats[seatIdx];
-                    const discs = hand.players[seatIdx].discards;
+                    // Only show unclaimed discards here so claimed meld tiles are NEVER double-counted!
+                    const discs = hand.players[seatIdx].discards.filter((d) => d.claimedBy === null);
                     const wind = WIND_LABELS[SEAT_WINDS[seatIdx]];
                     return (
                       <div key={seatIdx} className="mj-discard-zoom__row">
@@ -5991,7 +6434,6 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
                                 kind={entry.tile.kind}
                                 size="sm"
                                 highlighted={hand.lastDiscard?.tile.id === entry.tile.id}
-                                claimed={entry.claimedBy !== null}
                                 showIndex
                               />
                             ))

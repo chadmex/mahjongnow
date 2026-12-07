@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { X, Volume2, VolumeX, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from 'lucide-react';
 import { useTheme } from '../theme/ThemeContext';
+import { APP_LANGUAGE_OPTIONS, useLocale } from '../lib/i18n';
 import {
   DEPTH_LEVEL_VARS,
   FELT_LIST,
@@ -22,6 +23,7 @@ interface TableSettingsModalProps {
 
 export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
   const { themeId, setThemeId, prefs, updatePrefs, resetPrefs } = useTheme();
+  const { language, setLanguage, t } = useLocale();
 
   useEffect(() => {
     if (!open) return;
@@ -63,8 +65,14 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
           <div className="mj-modal-title">
             <SlidersHorizontal size={18} />
             <div>
-              <h2>Table &amp; 3D Tile Settings</h2>
-              <p>Changes apply live without interrupting your hand or selected tile.</p>
+              <h2>{t('Table & 3D Tile Settings', 'Pengaturan Meja & Ubin 3D', '牌桌與 3D 牌面設定')}</h2>
+              <p>
+                {t(
+                  'Changes apply live without interrupting your hand or selected tile.',
+                  'Perubahan diterapkan langsung tanpa mengganggu permainan Anda.',
+                  '設定即時生效，不中斷當前牌局。',
+                )}
+              </p>
             </div>
           </div>
           <button type="button" className="mj-icon-btn" onClick={onClose} aria-label="Close settings">
@@ -90,6 +98,37 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
         </div>
 
         <div className="mj-settings-grid">
+          {/* 0. Language Preference (English default / Bahasa Indonesia / Chinese) */}
+          <div className="mj-setting-row">
+            <div className="mj-setting-label">
+              <strong>{t('Language', 'Bahasa', '語言')}</strong>
+              <span>
+                {t(
+                  'Interface and rules guide language (defaults to English)',
+                  'Bahasa antarmuka dan panduan aturan (bawaan English)',
+                  '介面與規則說明語言（預設英文）',
+                )}
+              </span>
+            </div>
+            <div className="mj-seg-control" role="radiogroup" aria-label="Language">
+              {APP_LANGUAGE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={language === opt.id}
+                  className={`mj-seg-btn ${language === opt.id ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setLanguage(opt.id);
+                    soundEngine.playSelect();
+                  }}
+                >
+                  {opt.nativeLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* 0a. Text & UI Size */}
           <div className="mj-setting-row">
             <div className="mj-setting-label">

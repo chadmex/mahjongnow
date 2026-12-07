@@ -996,4 +996,81 @@ describe('Hong Kong 136-Tile & Multi-Ruleset Engine', () => {
     expect(evenEval).not.toBeNull();
     expect(evenEval!.fans.some((f) => f.code === 'mcr_all_even_pungs' && f.fan === 24)).toBe(true);
   });
+
+  it('strictly conserves all 136 unique tiles (never >4 copies visible), handles broke Riichi bots safely, and solves ORAMA [J,8,J] 7-8-9', () => {
+    const rulesetsToVerify: RulesetId[] = ['hk-136-v1', 'riichi', 'sg-my', 'orama-18'];
+    for (const rulesetId of rulesetsToVerify) {
+      let state = createInitialHand({ rulesetId, seed: `CONSERVE_${rulesetId}` });
+      // Give seat 1 <1000 points in Riichi to verify chooseBotAction respects seatScores and NEVER throws!
+      const seatScores = { 0: 25000, 1: 400, 2: 25000, 3: 25000 } as const;
+      let steps = 0;
+
+      while (state.phase !== 'finished' && steps < 260) {
+        steps += 1;
+        const actingSeat: SeatIndex =
+          state.phase === 'discard'
+            ? state.activeSeat
+            : state.pendingClaim!.eligibleSeats.find(
+                (s) => state.pendingClaim!.responses[s] === undefined,
+              )!;
+        const action = chooseBotAction(state, actingSeat, undefined, { seatScores });
+        expect(action).not.toBeNull();
+        const prevPhase = state.phase;
+        state = applyAction(state, actingSeat, action!, Date.now(), { seatScores });
+
+        // After any Pong/Chow/Exposed Kong claim resolves to discard phase, lastDiscard MUST be cleared!
+        if (prevPhase === 'claim' && state.phase === 'discard' && (action!.type === 'pong' || action!.type === 'chow' || action!.type === 'kong_exposed')) {
+          expect(state.lastDiscard).toBeNull();
+        }
+
+        // Strict 136-tile conservation invariant across concealed + melds + unclaimed discards + wall + deadWall!
+        const seenIds = new Set<number>();
+        const kindCounts = new Map<TileKind, number>();
+        const addTile = (t: TileInstance) => {
+          expect(seenIds.has(t.id)).toBe(false);
+          seenIds.add(t.id);
+          kindCounts.set(t.kind, (kindCounts.get(t.kind) ?? 0) + 1);
+        };
+        for (const t of state.wall) addTile(t);
+        for (const t of state.deadWall) addTile(t);
+        for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+          const p = state.players[s];
+          for (const t of p.concealed) addTile(t);
+          for (const m of p.melds) {
+            for (const t of m.tiles) addTile(t);
+          }
+          for (const d of p.discards) {
+            if (d.claimedBy !== null) continue;
+            addTile(d.tile);
+          }
+        }
+        expect(seenIds.size).toBe(136);
+        for (const cnt of kindCounts.values()) {
+          expect(cnt).toBeLessThanOrEqual(4);
+        }
+      }
+      expect(state.phase).toBe('finished');
+    }
+
+    // PB ORAMA 108 wildcard solver: 123m 456m 8m J J + 2p2p2p + 5s5s -> [J, 8m, J] completes Pure Straight 1..9!
+    const oramaStraightTiles = makeTiles(
+      ['1m', '2m', '3m', '4m', '5m', '6m', '8m', '9s', '9s', '2p', '2p', '2p', '5s', '5s'],
+      0,
+    );
+    const oramaStraight = evaluateWinningHand({
+      rulesetId: 'orama-18',
+      concealed: oramaStraightTiles,
+      melds: [],
+      winningTile: oramaStraightTiles[13]!,
+      winningTileInConcealed: true,
+      seatWind: 'E',
+      prevalentWind: 'E',
+      winMethod: 'tsumo',
+      isReplacementDraw: false,
+      isLastTile: false,
+      jokerTileKind: '9s',
+    });
+    expect(oramaStraight).not.toBeNull();
+    expect(oramaStraight!.fans.some((f) => f.code === 'orama_pure_seq')).toBe(true);
+  });
 });

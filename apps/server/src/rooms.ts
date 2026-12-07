@@ -44,6 +44,8 @@ import type {
   ParlorRouletteState,
   PartyModifiers,
   PlayerAction,
+  PublicRoomSeatPreview,
+  PublicRoomSummary,
   RematchState,
   RoomMode,
   RoomMusicState,
@@ -280,6 +282,7 @@ interface ChaosTracker {
 interface RoomRecord {
   code: string;
   mode: RoomMode;
+  isPublic: boolean;
   rulesetId: RulesetId;
   status: RoomStatus;
   hostGuestId: string;
@@ -329,6 +332,10 @@ interface RoomRecord {
   tableJoker: TableJokerState | null;
   bluffCalledSeats: SeatIndex[];
   lastItemChipBonusAt: Map<string, number>;
+  chaosCooldownByKey: Map<string, number>;
+  chaosRecentByGuest: Map<string, number[]>;
+  lastReactionByGuest: Map<string, number>;
+  lastRaidAt: number;
   loanSharkOffer: LoanSharkOffer | null;
   stakeTier: StakeTierId;
   integrityMode: MatchIntegrityMode;
@@ -616,6 +623,7 @@ export class RoomManager {
       partyModifiers?: PartyModifiers;
       stakeTier?: StakeTierId;
       integrityMode?: MatchIntegrityMode;
+      isPublic?: boolean;
     },
   ): ClientRoomState {
     let code = generateRoomCode();
@@ -710,6 +718,7 @@ export class RoomManager {
     const room: RoomRecord = {
       code,
       mode,
+      isPublic: options?.isPublic !== false,
       rulesetId,
       status: mode === 'private' ? 'lobby' : 'playing',
       hostGuestId: host.guestId,
@@ -755,6 +764,10 @@ export class RoomManager {
       tableJoker: null,
       bluffCalledSeats: [],
       lastItemChipBonusAt: new Map(),
+      chaosCooldownByKey: new Map(),
+      chaosRecentByGuest: new Map(),
+      lastReactionByGuest: new Map(),
+      lastRaidAt: 0,
       loanSharkOffer: null,
       stakeTier: chosenStake,
       integrityMode: chosenIntegrity,
@@ -1203,6 +1216,7 @@ export class RoomManager {
       turnTimerPreset?: TurnTimerPreset;
       oramaLevel?: OramaSkillLevel;
       partyModifiers?: PartyModifiers;
+      isPublic?: boolean;
     },
   ): RoomActionResult {
     const room = this.rooms.get(code.toUpperCase());
@@ -1231,6 +1245,12 @@ export class RoomManager {
       if (room.hand && room.rulesetId === 'orama-18') {
         room.hand = { ...room.hand, oramaLevel: input.oramaLevel, version: room.hand.version + 1 };
       }
+    }
+    if (typeof input.isPublic === 'boolean') {
+      if (room.hostGuestId !== requester.guestId) {
+        return { ok: false, error: 'Only the table host can change table visibility.' };
+      }
+      room.isPublic = input.isPublic;
     }
     if (input.partyModifiers && typeof input.partyModifiers === 'object') {
       room.partyModifiers = {
@@ -1386,7 +1406,12 @@ export class RoomManager {
       return { ok: true, duplicate: true, state: this.projectRoomForGuest(room, requester) };
     }
 
-    // If ORAMA 8-hand match completed, reset scores, rotate seats cleanly & clear ledger for a fresh match!
+    this.advanceToNextHand(room);
+    return { ok: true, state: this.projectRoomForGuest(room, requester) };
+  }
+
+  private advanceToNextHand(room: RoomRecord): void {
+    // If match completed, reset scores, rotate seats cleanly & clear ledger for a fresh match!
     if (room.matchComplete) {
       const startingScore = getRulesetMeta(room.rulesetId).startingScore;
       const prev = room.seats;
@@ -1410,7 +1435,7 @@ export class RoomManager {
       room.rematchDoubleGuests.clear();
       this.dealNewHand(room);
       this.broadcastRoom(room);
-      return { ok: true, state: this.projectRoomForGuest(room, requester) };
+      return;
     }
 
     // Authentic ruleset-specific dealer retention, Honba repeats & true wind rotation!
@@ -1452,7 +1477,6 @@ export class RoomManager {
     room.loanSharkOffer = null;
     this.dealNewHand(room);
     this.broadcastRoom(room);
-    return { ok: true, state: this.projectRoomForGuest(room, requester) };
   }
 
   private dealNewHand(room: RoomRecord, seed?: string): void {
@@ -1797,24 +1821,14 @@ export class RoomManager {
           }
         }
 
-        // In pure Zero-Player AI Cage Match (4 bots), auto-deal next hand after 5.5s (skip if a human hot-swapped in!)
+        // In pure Zero-Player AI Cage Match (4 bots), auto-deal next hand after 5.5s using authentic rotation/match reset
         const hasHumanSeated = ([0, 1, 2, 3] as SeatIndex[]).some((s) => room.seats[s].kind === 'human');
         if (room.mode === 'cage' && !hasHumanSeated) {
           room.botTimer = setTimeout(() => {
             const cur = this.rooms.get(room.code);
             if (!cur || cur.mode !== 'cage' || cur.hand?.phase !== 'finished') return;
             if (([0, 1, 2, 3] as SeatIndex[]).some((s) => cur.seats[s].kind === 'human')) return;
-            const prev = cur.seats;
-            cur.seats = {
-              0: { ...prev[1], seat: 0 },
-              1: { ...prev[2], seat: 1 },
-              2: { ...prev[3], seat: 2 },
-              3: { ...prev[0], seat: 3 },
-            };
-            cur.dealerRotations += 1;
-            cur.prevalentWindIndex = Math.floor(cur.dealerRotations / 4) % 4;
-            this.dealNewHand(cur);
-            this.broadcastRoom(cur);
+            this.advanceToNextHand(cur);
           }, 5500);
         }
       }
@@ -1942,10 +1956,25 @@ export class RoomManager {
     if (hand.phase === 'discard') {
       const seat = hand.activeSeat;
       if (room.seats[seat].kind !== 'bot') return;
-      const action = chooseBotAction(hand, seat, room.seats[seat].personaId);
+      const action = chooseBotAction(hand, seat, room.seats[seat].personaId, {
+        seatScores: actionOpts.seatScores,
+      });
       if (!action) return;
-      const nextHand = applyAction(hand, seat, action, Date.now(), actionOpts);
-      this.commitHandTransition(room, nextHand);
+      try {
+        const nextHand = applyAction(hand, seat, action, Date.now(), actionOpts);
+        this.commitHandTransition(room, nextHand);
+      } catch {
+        // Safe fallback guarantees a bot edge-case can NEVER crash the Node server or wedge a room!
+        const fallback = getTimeoutDiscardAction(hand, seat);
+        if (fallback) {
+          try {
+            const nextHand = applyAction(hand, seat, fallback, Date.now(), actionOpts);
+            this.commitHandTransition(room, nextHand);
+          } catch {
+            // ignore race if state changed
+          }
+        }
+      }
       return;
     }
 
@@ -1954,15 +1983,26 @@ export class RoomManager {
         (s) => room.seats[s].kind === 'bot' && hand.pendingClaim!.responses[s] === undefined,
       );
       if (pendingBotSeat === undefined) return;
-      const action = chooseBotAction(hand, pendingBotSeat, room.seats[pendingBotSeat].personaId);
+      const action = chooseBotAction(hand, pendingBotSeat, room.seats[pendingBotSeat].personaId, {
+        seatScores: actionOpts.seatScores,
+      });
       if (!action) return;
-      const nextHand = applyAction(hand, pendingBotSeat, action, Date.now(), actionOpts);
-      if (action.type === 'pong' || action.type === 'chow') {
-        if (crypto.randomInt(100) < 42) {
-          this.emitBotBanter(room, pendingBotSeat, 'pongOrChi', false);
+      try {
+        const nextHand = applyAction(hand, pendingBotSeat, action, Date.now(), actionOpts);
+        if (action.type === 'pong' || action.type === 'chow') {
+          if (crypto.randomInt(100) < 42) {
+            this.emitBotBanter(room, pendingBotSeat, 'pongOrChi', false);
+          }
+        }
+        this.commitHandTransition(room, nextHand);
+      } catch {
+        try {
+          const nextHand = applyAction(hand, pendingBotSeat, { type: 'pass' }, Date.now(), actionOpts);
+          this.commitHandTransition(room, nextHand);
+        } catch {
+          // ignore race if state changed
         }
       }
-      this.commitHandTransition(room, nextHand);
     }
   }
 
@@ -2513,16 +2553,20 @@ export class RoomManager {
     return { ok: true };
   }
 
-  /** Ephemeral quick Mahjong reaction bubble above player seat */
+  /** Ephemeral quick Mahjong reaction bubble above player seat (with 3.5s anti-spam cooldown) */
   broadcastReaction(code: string, sender: GuestSession, emoji: string, label: string): boolean {
     const room = this.rooms.get(code.toUpperCase());
     if (!room || !this.isRoomMemberOrSpectator(room, sender.guestId)) return false;
+    const now = Date.now();
+    const prevAt = room.lastReactionByGuest.get(sender.guestId) ?? 0;
+    if (now - prevAt < 3500) return false;
     const cleanEmoji = emoji.trim().slice(0, 8);
     const cleanLabel = label.trim().slice(0, 24);
     if (!cleanEmoji && !cleanLabel) return false;
+    room.lastReactionByGuest.set(sender.guestId, now);
     this.broadcastJson(room, {
       type: 'table_reaction',
-      id: Date.now() + Math.random(),
+      id: now + Math.random(),
       guestId: sender.guestId,
       seat: this.findSeatForGuest(room, sender.guestId),
       name: sender.name,
@@ -2540,9 +2584,10 @@ export class RoomManager {
   ): boolean {
     const room = this.rooms.get(code.toUpperCase());
     if (!room || !this.isRoomMemberOrSpectator(room, actor.guestId)) return false;
-    if (room.activeRaid && Date.now() < room.activeRaid.endsAt) return false;
-
     const now = Date.now();
+    if (room.activeRaid && now < room.activeRaid.endsAt) return false;
+    if (room.lastRaidAt > 0 && now - room.lastRaidAt < 25_000) return false;
+    room.lastRaidAt = now;
     const durationMs =
       kind === 'police_raid'
         ? 5200
@@ -2969,6 +3014,8 @@ export class RoomManager {
   ): boolean {
     const room = this.rooms.get(code.toUpperCase());
     if (!room || !room.hand || room.hand.phase === 'finished') return false;
+    // Tenpai Bluff Call is Backroom Chaos only (protects Ranked Parlor Stakes integrity & privacy!)
+    if (room.integrityMode !== 'backroom_chaos') return false;
     if (room.hand.turnNumber < 4) return false;
     const callerSeat = this.findSeatForGuest(room, actor.guestId);
     if (callerSeat === null || callerSeat === targetSeat) return false;
@@ -2980,18 +3027,20 @@ export class RoomManager {
 
     room.bluffCalledSeats = [...room.bluffCalledSeats, callerSeat];
 
-    // Check Tenpai strictly server-side (zero hidden tiles ever exposed!)
+    // Check Tenpai strictly server-side (zero hidden tiles ever exposed!) — including PB ORAMA wildcards!
     let isTenpai = false;
     const concealed = targetHand.concealed;
+    const jokerKind = room.hand.jokerTileKind ?? null;
     if (concealed.length % 3 === 1) {
       isTenpai =
-        getWaitingTiles(concealed, targetHand.melds.length, room.rulesetId, targetHand.melds)
+        getWaitingTiles(concealed, targetHand.melds.length, room.rulesetId, targetHand.melds, jokerKind)
           .length > 0;
     } else if (concealed.length % 3 === 2) {
       for (let i = 0; i < concealed.length; i += 1) {
         const sub = [...concealed.slice(0, i), ...concealed.slice(i + 1)];
         if (
-          getWaitingTiles(sub, targetHand.melds.length, room.rulesetId, targetHand.melds).length > 0
+          getWaitingTiles(sub, targetHand.melds.length, room.rulesetId, targetHand.melds, jokerKind)
+            .length > 0
         ) {
           isTenpai = true;
           break;
@@ -3138,6 +3187,49 @@ export class RoomManager {
       'bluff_call',
     ]);
     if (!validKinds.has(input.kind)) return false;
+
+    // Server-enforced per-prop + burst anti-spam cooldown (keeps VR Chaos fun without griefing!)
+    const exemptCooldownKinds = new Set<ServerChaosKind>([
+      'parry',
+      'peek_caught',
+      'hot_bomb_toss',
+      'hot_bomb_boom',
+      'roulette_click',
+      'roulette_boom',
+      'bluff_call',
+      'dice_roll',
+    ]);
+    if (!exemptCooldownKinds.has(input.kind)) {
+      const nowMs = Date.now();
+      const cooldownByKind: Partial<Record<ServerChaosKind, number>> = {
+        table_flip: 20_000,
+        blue_shell: 14_000,
+        lightning_shrink: 14_000,
+        blooper_ink: 14_000,
+        rainbow_star: 14_000,
+        golden_cat: 14_000,
+        table_slam: 12_000,
+        light_switch: 12_000,
+        fan_crank: 12_000,
+        chair_throw: 10_000,
+        bottle_smash: 10_000,
+        banana_slip: 10_000,
+        firecracker: 10_000,
+      };
+      const perPropCooldownMs = cooldownByKind[input.kind] ?? 6_000;
+      const key = `${sender.guestId}:${input.kind}`;
+      const lockedUntil = room.chaosCooldownByKey.get(key) ?? 0;
+      if (nowMs < lockedUntil) return false;
+
+      // Global burst cap: max 3 chaos props per 12s window per player
+      const recent = (room.chaosRecentByGuest.get(sender.guestId) ?? []).filter(
+        (ts) => nowMs - ts < 12_000,
+      );
+      if (recent.length >= 3) return false;
+      recent.push(nowMs);
+      room.chaosRecentByGuest.set(sender.guestId, recent);
+      room.chaosCooldownByKey.set(key, nowMs + perPropCooldownMs);
+    }
 
     const fromSeat = this.findSeatForGuest(room, sender.guestId);
     const targetSeat =
@@ -3582,7 +3674,7 @@ export class RoomManager {
       if (!seatedIds.has(gid)) spectatorIds.add(gid);
     }
     const canTakeOverBotSeats: SeatIndex[] =
-      viewerSeat === null
+      viewerSeat === null && (room.mode !== 'solo' || room.hostGuestId === viewer.guestId)
         ? ([0, 1, 2, 3] as SeatIndex[]).filter((s) => room.seats[s].kind === 'bot')
         : [];
 
@@ -3609,6 +3701,7 @@ export class RoomManager {
     return {
       roomCode: room.code,
       mode: room.mode,
+      isPublic: room.isPublic,
       status: room.status,
       rulesetId: room.rulesetId,
       rulesetShortName: meta.shortName,
@@ -3658,5 +3751,115 @@ export class RoomManager {
       viewerWallet: this.lookupPlayerWallet?.(viewer.guestId) ?? null,
       lastHandSettlement: room.lastHandSettlementByGuest.get(viewer.guestId) ?? null,
     };
+  }
+
+  /** Public Live Tables directory — safe summary with zero concealed hand data */
+  listPublicRooms(viewerGuestId: string): PublicRoomSummary[] {
+    const now = Date.now();
+    const staleCutoff = now - 30 * 60 * 1000;
+    const entries: PublicRoomSummary[] = [];
+
+    for (const room of this.rooms.values()) {
+      if (!room.isPublic) continue;
+      if (room.sockets.size === 0 && room.updatedAt < staleCutoff) continue;
+
+      const meta = getRulesetMeta(room.rulesetId);
+      let humanCount = 0;
+      let botCount = 0;
+      let emptySeatCount = 0;
+      let hostName = 'Parlor Table';
+      const seatPreviews: PublicRoomSeatPreview[] = [];
+
+      for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+        const slot = room.seats[s];
+        if (slot.kind === 'human') humanCount += 1;
+        else if (slot.kind === 'bot') botCount += 1;
+        else emptySeatCount += 1;
+        if (slot.isHost) hostName = slot.name;
+        seatPreviews.push({
+          seat: s,
+          kind: slot.kind,
+          name: slot.name,
+          connected:
+            slot.kind === 'bot'
+              ? true
+              : slot.kind === 'human' && slot.guestId !== null
+                ? this.isGuestConnected(room, slot.guestId)
+                : false,
+        });
+      }
+
+      if (hostName === 'Parlor Table' && room.mode === 'cage') {
+        hostName = 'AI Cage Match';
+      }
+
+      const seatedIds = new Set(
+        ([0, 1, 2, 3] as SeatIndex[])
+          .map((s) => room.seats[s].guestId)
+          .filter((id): id is string => Boolean(id)),
+      );
+      const spectatorIds = new Set<string>();
+      for (const gid of room.sockets.values()) {
+        if (!seatedIds.has(gid)) spectatorIds.add(gid);
+      }
+
+      const viewerInRoom = this.findSeatForGuest(room, viewerGuestId) !== null;
+      const canJoinSeat = !viewerInRoom && room.status === 'lobby' && emptySeatCount > 0;
+      const canTakeBotSeat =
+        !viewerInRoom &&
+        room.status !== 'lobby' &&
+        (room.mode !== 'solo' || room.hostGuestId === viewerGuestId) &&
+        botCount > 0;
+      const roundTargetHands =
+        meta.roundTargetHands !== null
+          ? meta.roundTargetHands
+          : room.integrityMode === 'parlor_stakes'
+            ? 4
+            : null;
+
+      entries.push({
+        roomCode: room.code,
+        mode: room.mode,
+        status: room.status,
+        isPublic: room.isPublic,
+        rulesetId: room.rulesetId,
+        rulesetShortName: meta.shortName,
+        rulesetName: meta.name,
+        stakeTier: room.stakeTier,
+        integrityMode: room.integrityMode,
+        turnTimerPreset: room.turnTimerPreset,
+        oramaLevel: room.oramaLevel,
+        handNumber: room.hand?.handNumber ?? room.handCount,
+        roundTargetHands,
+        wallRemaining: room.hand ? room.hand.wall.length : null,
+        hostName,
+        humanCount,
+        botCount,
+        emptySeatCount,
+        spectatorCount: spectatorIds.size,
+        canJoinSeat,
+        canTakeBotSeat,
+        viewerInRoom,
+        seats: seatPreviews,
+        updatedAt: room.updatedAt,
+      });
+    }
+
+    const rank = (r: PublicRoomSummary): number => {
+      if (r.viewerInRoom) return 0;
+      if (r.canJoinSeat) return 1;
+      if (r.canTakeBotSeat) return 2;
+      if (r.humanCount > 0 && r.status === 'playing') return 3;
+      if (r.mode === 'cage') return 4;
+      return 5;
+    };
+
+    entries.sort((a, b) => {
+      const dr = rank(a) - rank(b);
+      if (dr !== 0) return dr;
+      return b.updatedAt - a.updatedAt;
+    });
+
+    return entries.slice(0, 40);
   }
 }

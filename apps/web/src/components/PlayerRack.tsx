@@ -292,8 +292,9 @@ export const PlayerRack = React.memo(function PlayerRack({
     }
     if (isTileBlocked(tile.id)) return;
 
-    // Off-turn click arms / disarms Lichess-style Pre-Discard (if enabled)
+    // Off-turn click arms / disarms Lichess-style Pre-Discard (never arm protected ORAMA Joker tiles!)
     if (!canDiscard && onTogglePreDiscard && lockedTileId === null) {
+      if (jokerTileKind && tile.kind === jokerTileKind) return;
       onTogglePreDiscard(tile.id);
       return;
     }

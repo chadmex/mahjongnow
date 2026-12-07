@@ -436,6 +436,15 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     };
   });
 
+  // List active public rooms (Live Tables directory for Join / Bot Hot-Swap / Spectate)
+  app.get('/api/rooms', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    return {
+      rooms: rooms.listPublicRooms(session.guestId),
+      serverNow: Date.now(),
+    };
+  });
+
   // Create room (solo, private, or zero-player AI Cage Match) with ruleset, stake tier & integrity mode
   app.post<{
     Body: {
@@ -449,6 +458,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       partyModifiers?: PartyModifiers;
       stakeTier?: StakeTierId;
       integrityMode?: MatchIntegrityMode;
+      isPublic?: boolean;
     };
   }>('/api/rooms', async (request, reply) => {
     const session = resolveSession(request, reply);
@@ -492,6 +502,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       partyModifiers: request.body?.partyModifiers,
       stakeTier,
       integrityMode,
+      isPublic: typeof request.body?.isPublic === 'boolean' ? request.body.isPublic : undefined,
     });
     return reply.code(201).send(state);
   });
@@ -556,6 +567,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       turnTimerPreset?: TurnTimerPreset;
       oramaLevel?: OramaSkillLevel;
       partyModifiers?: PartyModifiers;
+      isPublic?: boolean;
     };
   }>(
     '/api/rooms/:code/settings',
@@ -566,6 +578,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
         turnTimerPreset: request.body?.turnTimerPreset,
         oramaLevel: request.body?.oramaLevel,
         partyModifiers: request.body?.partyModifiers,
+        isPublic: typeof request.body?.isPublic === 'boolean' ? request.body.isPublic : undefined,
       });
       if (!res.ok) {
         return reply.code(400).send({ error: res.error });

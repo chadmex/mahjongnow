@@ -6,7 +6,8 @@ import {
   Check,
   ChevronDown,
   Copy,
-  Globe,
+  Eye,
+  Lock,
   MessageSquare,
   Play,
   Send,
@@ -59,6 +60,7 @@ interface LobbyViewProps {
   onChangeSettings?: (input: {
     turnTimerPreset?: TurnTimerPreset;
     oramaLevel?: OramaSkillLevel;
+    isPublic?: boolean;
   }) => Promise<void>;
   onOpenLedger: (tab?: ParlorLedgerTab) => void;
   onGoHome: () => void;
@@ -93,12 +95,13 @@ export function LobbyView({
   error,
   hideSponsor = false,
 }: LobbyViewProps) {
-  const { isIndo, toggleLocalePair, pick } = useLocale();
+  const { isIndo, t } = useLocale();
   const [copied, setCopied] = useState(false);
   const [nameInput, setNameInput] = useState(guestName);
   const nameDirtyRef = useRef(false);
   const [lobbyChatInput, setLobbyChatInput] = useState('');
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
+  const [tableOptionsOpen, setTableOptionsOpen] = useState(false);
   const lobbyChatRef = useRef<HTMLOListElement | null>(null);
   const rulesetMeta = getRulesetMeta(room.rulesetId);
   const stakeMeta = getStakeTier(room.stakeTier);
@@ -234,23 +237,10 @@ export function LobbyView({
           )}
           <button
             type="button"
-            className="mj-icon-btn mj-locale-btn"
-            onClick={() => {
-              soundEngine.playSelect();
-              toggleLocalePair();
-            }}
-            aria-label="Switch language"
-            title={isIndo ? 'Switch to English / 中文' : 'Ganti ke Bahasa Indonesia / English'}
-          >
-            <Globe size={14} />
-            <span style={{ fontSize: '0.68rem', fontWeight: 700 }}>{isIndo ? 'ID' : 'EN'}</span>
-          </button>
-          <button
-            type="button"
             className="mj-icon-btn"
             onClick={onOpenSettings}
-            aria-label="Table Craft Settings"
-            title="Table Craft Settings"
+            aria-label={t('Settings', 'Pengaturan', '設定')}
+            title={t('Settings', 'Pengaturan', '設定')}
           >
             <SlidersHorizontal size={16} />
           </button>
@@ -258,8 +248,8 @@ export function LobbyView({
             type="button"
             className="mj-icon-btn"
             onClick={onOpenLearn}
-            aria-label="House Rules"
-            title="House Rules"
+            aria-label={t('Rules', 'Aturan', '規則')}
+            title={t('Rules', 'Aturan', '規則')}
           >
             <BookOpen size={16} />
           </button>
@@ -396,153 +386,12 @@ export function LobbyView({
             {!hideSponsor && <ParlorSponsorSlot variant="banner" className="mj-lobby-sponsor" />}
           </section>
 
-          {/* RIGHT: House Configuration, Name, Attire Drawer & Table Chat */}
+          {/* RIGHT: Compact Name, Visibility, Collapsible Table Options & Chat */}
           <aside className="mj-lobby-sidebar">
-            <div className="mj-lobby-panel">
-              <div className="mj-lobby-panel__label">
-                {pick('Ruleset, Clock & Stakes', 'Aturan, Timer & Taruhan')}
-              </div>
-              {room.viewerIsHost && room.status === 'lobby' && onChangeRuleset ? (
-                <div className="mj-lobby-ruleset-strip" role="radiogroup" aria-label="Room Ruleset">
-                  {orderedRulesets.map((r) => (
-                    <button
-                      key={r.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={room.rulesetId === r.id}
-                      disabled={actionBusy}
-                      className={`mj-lobby-chip ${room.rulesetId === r.id ? 'is-active' : ''}`}
-                      onClick={() => {
-                        soundEngine.playSelect();
-                        void onChangeRuleset(r.id);
-                      }}
-                    >
-                      {r.shortName}
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <p className="mj-lobby-panel__readonly">
-                  <strong>{rulesetMeta.name}</strong> — {rulesetMeta.tagline}
-                </p>
-              )}
-
-              {room.viewerIsHost && room.status === 'lobby' && onChangeSettings && (
-                <div className="mj-lobby-economy-block">
-                  <div className="mj-lobby-ruleset-strip" role="radiogroup" aria-label="Turn Shot Clock">
-                    {TURN_TIMER_PRESET_LIST.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        disabled={actionBusy}
-                        className={`mj-lobby-chip ${
-                          room.turnTimerPreset === preset.id ? 'is-active' : ''
-                        }`}
-                        onClick={() => {
-                          soundEngine.playSelect();
-                          void onChangeSettings({ turnTimerPreset: preset.id });
-                        }}
-                      >
-                        {isIndo ? preset.labelId : preset.label}
-                      </button>
-                    ))}
-                  </div>
-                  {room.rulesetId === 'orama-18' && (
-                    <div className="mj-lobby-integrity-row">
-                      <button
-                        type="button"
-                        disabled={actionBusy}
-                        className={`mj-lobby-chip ${
-                          room.oramaLevel === 'pemula' ? 'is-active' : ''
-                        }`}
-                        onClick={() =>
-                          void onChangeSettings({
-                            oramaLevel: 'pemula',
-                            turnTimerPreset: 'orama_beginner',
-                          })
-                        }
-                      >
-                        ORAMA Pemula (0-pt · 8s)
-                      </button>
-                      <button
-                        type="button"
-                        disabled={actionBusy}
-                        className={`mj-lobby-chip ${
-                          room.oramaLevel === 'kejuaraan' ? 'is-active' : ''
-                        }`}
-                        onClick={() =>
-                          void onChangeSettings({
-                            oramaLevel: 'kejuaraan',
-                            turnTimerPreset: 'orama_pro',
-                          })
-                        }
-                      >
-                        ORAMA Kejuaraan (5-pt · 5s)
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {room.viewerIsHost && room.status === 'lobby' && onChangeEconomy && (
-                <div className="mj-lobby-economy-block">
-                  <div className="mj-lobby-ruleset-strip" role="radiogroup" aria-label="Stake Tier">
-                    {STAKE_TIERS.map((tier) => {
-                      const check = wallet
-                        ? canEnterStakeTier(tier.id, wallet.balance, wallet.rankPoints)
-                        : { allowed: tier.id === 'street' || tier.id === 'mong_kok' };
-                      return (
-                        <button
-                          key={tier.id}
-                          type="button"
-                          disabled={actionBusy}
-                          className={`mj-lobby-chip ${room.stakeTier === tier.id ? 'is-active' : ''} ${
-                            !check.allowed ? 'is-locked' : ''
-                          }`}
-                          title={check.allowed ? tier.subtitle : check.reason}
-                          onClick={() => {
-                            if (!check.allowed) {
-                              onOpenLedger('passbook');
-                              return;
-                            }
-                            soundEngine.playSelect();
-                            void onChangeEconomy({ stakeTier: tier.id });
-                          }}
-                        >
-                          {tier.chinese}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="mj-lobby-integrity-row">
-                    <button
-                      type="button"
-                      className={`mj-lobby-chip ${
-                        integrityMode === 'parlor_stakes' ? 'is-active' : ''
-                      }`}
-                      onClick={() => void onChangeEconomy({ integrityMode: 'parlor_stakes' })}
-                    >
-                      Parlor Stakes (Ranked)
-                    </button>
-                    <button
-                      type="button"
-                      className={`mj-lobby-chip ${
-                        integrityMode === 'backroom_chaos' ? 'is-active' : ''
-                      }`}
-                      onClick={() => void onChangeEconomy({ integrityMode: 'backroom_chaos' })}
-                    >
-                      Backroom Chaos (Party)
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
             <div className="mj-lobby-panel">
               <form className="mj-lobby-name-inline" onSubmit={handleNameSave}>
                 <label htmlFor="lobby-guest-name" className="mj-lobby-panel__label">
-                  Table Nameplate
+                  {t('Your Name', 'Nama Pemain', '你的暱稱')}
                 </label>
                 <div className="mj-lobby-name-controls">
                   <input
@@ -555,13 +404,206 @@ export function LobbyView({
                       setNameInput(e.target.value);
                     }}
                     maxLength={24}
-                    placeholder="Regular name"
+                    placeholder={t('Enter your name', 'Masukkan nama', '輸入暱稱')}
                   />
                   <button type="submit" className="mj-btn mj-btn--secondary mj-btn--sm">
-                    Save
+                    {t('Save', 'Simpan', '儲存')}
                   </button>
                 </div>
               </form>
+
+              {room.viewerIsHost && room.status === 'lobby' && onChangeSettings && (
+                <div className="mj-lobby-visibility-row">
+                  <span className="mj-lobby-panel__label" style={{ marginBottom: 0 }}>
+                    {t('Live Tables Listing', 'Tampilkan di Meja Aktif', '公開牌桌列表')}
+                  </span>
+                  <div className="mj-lobby-integrity-row">
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      className={`mj-lobby-chip ${room.isPublic !== false ? 'is-active' : ''}`}
+                      onClick={() => {
+                        soundEngine.playSelect();
+                        void onChangeSettings({ isPublic: true });
+                      }}
+                    >
+                      <Eye size={12} />
+                      <span>{t('Public (Open)', 'Publik (Terbuka)', '公開')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      className={`mj-lobby-chip ${room.isPublic === false ? 'is-active' : ''}`}
+                      onClick={() => {
+                        soundEngine.playSelect();
+                        void onChangeSettings({ isPublic: false });
+                      }}
+                    >
+                      <Lock size={12} />
+                      <span>{t('Invite Only', 'Hanya Undangan', '僅限邀請')}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Collapsible Table Options (keeps invite landing super clean!) */}
+              <div className="mj-lobby-wardrobe-toggle">
+                <button
+                  type="button"
+                  className="mj-lobby-disclosure"
+                  onClick={() => setTableOptionsOpen((o) => !o)}
+                  aria-expanded={tableOptionsOpen}
+                >
+                  <span>
+                    {t('Table Options', 'Opsi Meja', '牌桌設定')} ·{' '}
+                    <strong>{rulesetMeta.shortName}</strong>
+                  </span>
+                  <ChevronDown
+                    size={14}
+                    style={{ transform: tableOptionsOpen ? 'rotate(180deg)' : undefined }}
+                  />
+                </button>
+
+                {tableOptionsOpen && (
+                  <div className="mj-lobby-options-body">
+                    {room.viewerIsHost && room.status === 'lobby' && onChangeRuleset ? (
+                      <div className="mj-lobby-ruleset-strip" role="radiogroup" aria-label="Room Ruleset">
+                        {orderedRulesets.map((r) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={room.rulesetId === r.id}
+                            disabled={actionBusy}
+                            className={`mj-lobby-chip ${room.rulesetId === r.id ? 'is-active' : ''}`}
+                            onClick={() => {
+                              soundEngine.playSelect();
+                              void onChangeRuleset(r.id);
+                            }}
+                          >
+                            {r.shortName}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="mj-lobby-panel__readonly">
+                        <strong>{rulesetMeta.name}</strong> — {rulesetMeta.tagline}
+                      </p>
+                    )}
+
+                    {room.viewerIsHost && room.status === 'lobby' && onChangeSettings && (
+                      <div className="mj-lobby-economy-block">
+                        <div className="mj-lobby-ruleset-strip" role="radiogroup" aria-label="Turn Shot Clock">
+                          {TURN_TIMER_PRESET_LIST.map((preset) => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              disabled={actionBusy}
+                              className={`mj-lobby-chip ${
+                                room.turnTimerPreset === preset.id ? 'is-active' : ''
+                              }`}
+                              onClick={() => {
+                                soundEngine.playSelect();
+                                void onChangeSettings({ turnTimerPreset: preset.id });
+                              }}
+                            >
+                              {isIndo ? preset.labelId : preset.label}
+                            </button>
+                          ))}
+                        </div>
+                        {room.rulesetId === 'orama-18' && (
+                          <div className="mj-lobby-integrity-row">
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              className={`mj-lobby-chip ${
+                                room.oramaLevel === 'pemula' ? 'is-active' : ''
+                              }`}
+                              onClick={() =>
+                                void onChangeSettings({
+                                  oramaLevel: 'pemula',
+                                  turnTimerPreset: 'orama_beginner',
+                                })
+                              }
+                            >
+                              ORAMA Pemula (0-pt · 8s)
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionBusy}
+                              className={`mj-lobby-chip ${
+                                room.oramaLevel === 'kejuaraan' ? 'is-active' : ''
+                              }`}
+                              onClick={() =>
+                                void onChangeSettings({
+                                  oramaLevel: 'kejuaraan',
+                                  turnTimerPreset: 'orama_pro',
+                                })
+                              }
+                            >
+                              ORAMA Kejuaraan (5-pt · 5s)
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {room.viewerIsHost && room.status === 'lobby' && onChangeEconomy && (
+                      <div className="mj-lobby-economy-block">
+                        <div className="mj-lobby-ruleset-strip" role="radiogroup" aria-label="Stake Tier">
+                          {STAKE_TIERS.map((tier) => {
+                            const check = wallet
+                              ? canEnterStakeTier(tier.id, wallet.balance, wallet.rankPoints)
+                              : { allowed: tier.id === 'street' || tier.id === 'mong_kok' };
+                            return (
+                              <button
+                                key={tier.id}
+                                type="button"
+                                disabled={actionBusy}
+                                className={`mj-lobby-chip ${room.stakeTier === tier.id ? 'is-active' : ''} ${
+                                  !check.allowed ? 'is-locked' : ''
+                                }`}
+                                title={check.allowed ? tier.subtitle : check.reason}
+                                onClick={() => {
+                                  if (!check.allowed) {
+                                    onOpenLedger('passbook');
+                                    return;
+                                  }
+                                  soundEngine.playSelect();
+                                  void onChangeEconomy({ stakeTier: tier.id });
+                                }}
+                              >
+                                {tier.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="mj-lobby-integrity-row">
+                          <button
+                            type="button"
+                            className={`mj-lobby-chip ${
+                              integrityMode === 'parlor_stakes' ? 'is-active' : ''
+                            }`}
+                            onClick={() => void onChangeEconomy({ integrityMode: 'parlor_stakes' })}
+                          >
+                            {t('Ranked Stakes', 'Taruhan Peringkat', '排位賽')}
+                          </button>
+                          <button
+                            type="button"
+                            className={`mj-lobby-chip ${
+                              integrityMode === 'backroom_chaos' ? 'is-active' : ''
+                            }`}
+                            onClick={() => void onChangeEconomy({ integrityMode: 'backroom_chaos' })}
+                          >
+                            {t('Chaos Props', 'Chaos Seru', '混戰道具')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {avatarStyle && onUpdateAvatarStyle && (
                 <div className="mj-lobby-wardrobe-toggle">
@@ -571,7 +613,7 @@ export function LobbyView({
                     onClick={() => setWardrobeOpen((o) => !o)}
                     aria-expanded={wardrobeOpen}
                   >
-                    <span>Table Attire &amp; Wardrobe</span>
+                    <span>{t('Avatar & Outfit', 'Avatar & Gaya', '造型與服裝')}</span>
                     <ChevronDown
                       size={14}
                       style={{ transform: wardrobeOpen ? 'rotate(180deg)' : undefined }}

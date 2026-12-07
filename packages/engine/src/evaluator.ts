@@ -369,8 +369,8 @@ function findOramaWildcardMelds(
         counts[i2]! += 1;
         counts[i3]! += 1;
       }
-      // 1-Joker Chow missing middle (r, [J], r+2)
-      if (counts[i2]! === 0 && counts[i3]! >= 1 && jokersLeft >= 1) {
+      // 1-Joker Chow missing middle (r, [J], r+2) — allowed even if r+1 is used in another meld
+      if (counts[i3]! >= 1 && jokersLeft >= 1) {
         counts[idx]! -= 1;
         counts[i3]! -= 1;
         acc.push({ type: 'chow', kinds: [kind, k2, k3] });
@@ -413,7 +413,7 @@ function findOramaWildcardMelds(
         counts[iNext]! += 1;
       }
     }
-    // 2-Joker high-end Chow ([J], [J], r) when rank is 8 or 9
+    // 2-Joker high-end Chow ([J], [J], r) when rank is 8 or 9, plus ([J], 8, [J]) -> 7-8-9!
     if (rank >= 8 && jokersLeft >= 2) {
       const kA = makeSuitKind(suit, rank - 2)!;
       const kB = makeSuitKind(suit, rank - 1)!;
@@ -421,6 +421,13 @@ function findOramaWildcardMelds(
       acc.push({ type: 'chow', kinds: [kA, kB, kind] });
       findOramaWildcardMelds(counts, jokersLeft - 2, neededMelds - 1, idx, jokerKind, acc, results, maxResults);
       acc.pop();
+      if (rank === 8) {
+        const k7 = makeSuitKind(suit, 7)!;
+        const k9 = makeSuitKind(suit, 9)!;
+        acc.push({ type: 'chow', kinds: [k7, kind, k9] });
+        findOramaWildcardMelds(counts, jokersLeft - 2, neededMelds - 1, idx, jokerKind, acc, results, maxResults);
+        acc.pop();
+      }
       counts[idx]! += 1;
     }
   }

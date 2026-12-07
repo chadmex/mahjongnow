@@ -1,5 +1,16 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, Globe, Pencil, Plus, RotateCcw, Timer, X } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  ChevronDown,
+  Pencil,
+  Plus,
+  Radio,
+  RotateCcw,
+  SlidersHorizontal,
+  Timer,
+  X,
+} from 'lucide-react';
 import {
   RULESET_LIST,
   STAKE_TIERS,
@@ -48,6 +59,8 @@ interface LandingViewProps {
   onJoinRoomCode: (code: string) => void;
   onOpenDailyPuzzle?: () => void;
   onOpenLedger: (tab?: ParlorLedgerTab) => void;
+  onOpenLiveTables: () => void;
+  liveRoomCount?: number;
   onOpenLearn: () => void;
   onOpenSettings: () => void;
   busyMode: 'solo' | 'private' | 'cage' | null;
@@ -94,6 +107,8 @@ export function LandingView({
   onJoinRoomCode,
   onOpenDailyPuzzle,
   onOpenLedger,
+  onOpenLiveTables,
+  liveRoomCount = 0,
   onOpenLearn,
   onOpenSettings,
   busyMode,
@@ -101,7 +116,8 @@ export function LandingView({
   hideSponsor = false,
 }: LandingViewProps) {
   const { themeId, setThemeId } = useTheme();
-  const { isIndo, toggleLocalePair, pick } = useLocale();
+  const { isIndo, t } = useLocale();
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(guestName);
   const [roomInput, setRoomInput] = useState('');
@@ -111,6 +127,8 @@ export function LandingView({
 
   const activeRulesetMeta = getRulesetMeta(selectedRuleset);
   const activeStakeMeta = getStakeTier(selectedStakeTier);
+  const activeTimerMeta =
+    TURN_TIMER_PRESET_LIST.find((p) => p.id === selectedTurnTimer) ?? TURN_TIMER_PRESET_LIST[1]!;
   const isChaos = themeId === 'vr-chaos';
 
   const orderedRulesets = useMemo(() => {
@@ -142,7 +160,13 @@ export function LandingView({
     e.preventDefault();
     const code = extractRoomCode(roomInput);
     if (!code) {
-      setRoomInputErr('Enter a valid table code or invite link.');
+      setRoomInputErr(
+        t(
+          'Enter a valid table code or invite link.',
+          'Masukkan kode meja atau tautan undangan yang valid.',
+          '請輸入有效的房號或邀請連結。',
+        ),
+      );
       return;
     }
     setRoomInputErr(null);
@@ -159,7 +183,7 @@ export function LandingView({
 
   return (
     <div className={`mj-landing ${isChaos ? 'is-chaos' : ''}`}>
-      {/* Refined Kowloon Parlor Top Navigation */}
+      {/* Ultra-Clean 4-Item Top Navigation */}
       <header className="mj-landing-nav">
         <div className="mj-landing-nav__inner">
           <div className="mj-landing-brand">
@@ -168,84 +192,42 @@ export function LandingView({
           </div>
 
           <nav className="mj-landing-nav__links" aria-label="Primary links">
-            <div className="mj-mode-pill" role="radiogroup" aria-label="Table atmosphere">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={!isChaos}
-                className={`mj-mode-pill__btn ${!isChaos ? 'is-active' : ''}`}
-                onClick={() => {
-                  setThemeId('table-3d');
-                  onSelectIntegrityMode('parlor_stakes');
-                  soundEngine.playSelect();
-                }}
-              >
-                Classic
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={isChaos}
-                className={`mj-mode-pill__btn is-chaos ${isChaos ? 'is-active' : ''}`}
-                onClick={() => {
-                  setThemeId('vr-chaos');
-                  soundEngine.playSelect();
-                }}
-              >
-                Backroom
-              </button>
-            </div>
-
-            {onOpenDailyPuzzle && (
-              <button
-                type="button"
-                className="mj-nav-link"
-                onClick={() => {
-                  soundEngine.playSelect();
-                  onOpenDailyPuzzle();
-                }}
-              >
-                Daily 何切る
-              </button>
-            )}
-            {onStartCageMatch && (
-              <button
-                type="button"
-                className="mj-nav-link"
-                disabled={busyMode !== null}
-                onClick={() => {
-                  setThemeId('vr-chaos');
-                  soundEngine.playSelect();
-                  void onStartCageMatch();
-                }}
-              >
-                {busyMode === 'cage' ? 'Opening…' : 'AI Cage'}
-              </button>
-            )}
             <button
               type="button"
-              className="mj-nav-link mj-locale-toggle"
+              className="mj-nav-live-pill"
               onClick={() => {
                 soundEngine.playSelect();
-                toggleLocalePair();
+                onOpenLiveTables();
               }}
-              title={
-                isIndo
-                  ? 'Switch language to English / 中文'
-                  : 'Ganti bahasa ke Bahasa Indonesia / English'
-              }
             >
-              <Globe size={13} />
-              <span>{isIndo ? 'ID · EN' : 'EN · 中文'}</span>
-            </button>
-            <button type="button" className="mj-nav-link" onClick={onOpenLearn}>
-              {pick('Rules', 'Aturan')}
-            </button>
-            <button type="button" className="mj-nav-link" onClick={onOpenSettings}>
-              {pick('Craft', 'Meja')}
+              <span className={`mj-live-dot ${liveRoomCount > 0 ? 'is-active' : ''}`} aria-hidden="true" />
+              <span>{t('Live Tables', 'Meja Aktif', '進行中牌桌')}</span>
+              {liveRoomCount > 0 && (
+                <strong className="mj-nav-live-pill__count mj-tabular">{liveRoomCount}</strong>
+              )}
             </button>
 
-            {/* Engraved Brass Bankroll & Kowloon Seal Tally Counter */}
+            <button
+              type="button"
+              className="mj-nav-link"
+              onClick={() => {
+                soundEngine.playSelect();
+                onOpenLearn();
+              }}
+            >
+              {t('Rules', 'Aturan', '規則')}
+            </button>
+            <button
+              type="button"
+              className="mj-nav-link"
+              onClick={() => {
+                soundEngine.playSelect();
+                onOpenSettings();
+              }}
+            >
+              {t('Settings', 'Pengaturan', '設定')}
+            </button>
+
             {wallet && (
               <div className="mj-brass-wallet-counter">
                 <button
@@ -257,11 +239,11 @@ export function LandingView({
                     soundEngine.playSelect();
                     onOpenLedger('passbook');
                   }}
-                  title={`${wallet.tier.chinese} (${wallet.tier.label}) · ${wallet.rankPoints.toLocaleString()} RP · Open Passbook & 24h Tea Break`}
+                  title={`${wallet.tier.label} · ${wallet.rankPoints.toLocaleString()} RP · Open Bankroll & Tea Break`}
                 >
-                  <KowloonSealBadge tierId={wallet.tier.id} size={20} />
+                  <KowloonSealBadge tierId={wallet.tier.id} size={18} />
                   <span className="mj-brass-wallet-counter__sep" aria-hidden="true" />
-                  <ChipStackGlyph size={15} />
+                  <ChipStackGlyph size={14} />
                   <strong className="mj-tabular">{wallet.balance.toLocaleString()}</strong>
                 </button>
                 <button
@@ -271,10 +253,10 @@ export function LandingView({
                     soundEngine.playSelect();
                     onOpenLedger('cashier');
                   }}
-                  aria-label="Open Cashier Cage to top up chips"
-                  title="Cashier Cage · Top Up Chips"
+                  aria-label="Open Cashier to top up chips"
+                  title="Top up chips"
                 >
-                  <Plus size={13} />
+                  <Plus size={12} />
                 </button>
               </div>
             )}
@@ -282,12 +264,13 @@ export function LandingView({
         </div>
       </header>
 
-      {/* Editorial Criterion Kowloon Center Stage */}
+      {/* Focused, Uncluttered Center Stage */}
       <main className="mj-landing-stage">
         {initialSeed && onReplaySeed && (
           <div className="mj-seed-strip">
             <span>
-              Challenge Wall <strong>#{initialSeed}</strong> ({activeRulesetMeta.shortName})
+              {t('Challenge Wall', 'Tantangan Dinding', '挑戰牌局')}{' '}
+              <strong>#{initialSeed}</strong> ({activeRulesetMeta.shortName})
             </span>
             <div className="mj-seed-strip__actions">
               <button
@@ -297,7 +280,7 @@ export function LandingView({
                 onClick={() => void onReplaySeed(initialSeed, selectedRuleset)}
               >
                 <RotateCcw size={12} />
-                <span>Play Wall</span>
+                <span>{t('Play Wall', 'Mainkan', '立即開局')}</span>
               </button>
               {onClearInitialSeed && (
                 <button
@@ -313,208 +296,48 @@ export function LandingView({
           </div>
         )}
 
-        <section className="mj-poster-hero" aria-label="Play MahjongNOW">
-          <div className="mj-poster-eyebrow">
-            <span>{pick('九龍雀館 · KOWLOON PARLOR', 'MAJIANG SPORT INDONESIA · PB ORAMA 108')}</span>
-            <span aria-hidden="true">·</span>
-            <span>{pick('EST. 1994', 'KEJUARAAN 2026')}</span>
-          </div>
-
+        <section className="mj-poster-hero mj-poster-hero--clean" aria-label="Play MahjongNOW">
           {/* Interactive 3-Tile Porcelain Centerpiece */}
           <div className="mj-poster-fan" role="group" aria-label="Interactive Mahjong tiles">
-            {FAN_TILES.map((t, idx) => (
+            {FAN_TILES.map((tile, idx) => (
               <button
-                key={t.kind}
+                key={tile.kind}
                 type="button"
                 className={`mj-poster-fan__tile mj-poster-fan__tile--${idx} ${
-                  clackedTile === t.kind ? 'is-clacked' : ''
+                  clackedTile === tile.kind ? 'is-clacked' : ''
                 }`}
-                onClick={() => handleFanTileClick(t.kind)}
-                aria-label={`${t.label} tile — click to clack`}
-                title={`${t.label} — click to clack`}
+                onClick={() => handleFanTileClick(tile.kind)}
+                aria-label={`${tile.label} tile — click to clack`}
+                title={`${tile.label} — click to clack`}
               >
-                <MahjongTile kind={t.kind} size="md" />
+                <MahjongTile kind={tile.kind} size="md" />
               </button>
             ))}
           </div>
 
-          {/* Criterion Editorial Display Title */}
           <h1 className="mj-poster-title">
-            {isIndo ? (
-              <>
-                EMPAT ANGIN. <em>TANPA TUNGGU.</em>
-              </>
-            ) : (
-              <>
-                FOUR WINDS. <em>ZERO WAIT.</em>
-              </>
-            )}
+            {t(
+              'FOUR WINDS.',
+              'EMPAT ANGIN.',
+              '四風齊聚，',
+            )}{' '}
+            <em>{t('ZERO WAIT.', 'TANPA TUNGGU.', '即時開局。')}</em>
           </h1>
           <p className="mj-poster-sub">
-            {pick(
-              'Seven authentic regional rulesets in sculpted 3D. Voice seats, shared music, and real Kowloon stakes.',
-              'PB ORAMA 108 resmi (Kejuaraan 2026) & 6 aturan mahjong dunia dalam 3D. Suara meja, lempar dadu interaktif & timer resmi.',
+            {t(
+              'Play solo or invite friends in 3D. Seven regional rulesets, instant browser tables, zero sign-up.',
+              'Main solo atau undang teman dalam 3D. 7 aturan mahjong dunia termasuk PB ORAMA 108, langsung di browser.',
+              '免註冊即開即打 3D 麻雀：收錄 7 種各地玩法，支援語音開房、即時觀戰與好友同樂。',
             )}
           </p>
 
-          {/* All 7 Rulesets */}
-          <div className="mj-poster-rules" role="radiogroup" aria-label="Choose Mahjong Ruleset">
-            {orderedRulesets.map((r) => {
-              const active = selectedRuleset === r.id;
-              return (
-                <button
-                  key={r.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  className={`mj-poster-rule ${active ? 'is-active' : ''}`}
-                  onClick={() => {
-                    onSelectRuleset(r.id);
-                    soundEngine.playSelect();
-                  }}
-                >
-                  {r.shortName}
-                </button>
-              );
-            })}
-          </div>
-          <div className="mj-poster-rule-note">
-            <span>{activeRulesetMeta.chinese}</span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {activeRulesetMeta.startingHandSize} {pick('tiles', 'ubin')}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>{activeRulesetMeta.tagline}</span>
-          </div>
-
-          {/* Turn Shot Clock & PB ORAMA Tier Bar */}
-          <div className="mj-landing-clock-row" role="group" aria-label="Turn clock & tier">
-            <span className="mj-landing-clock-tag">
-              <Timer size={12} />
-              <span>{pick('Clock', 'Timer')}</span>
-            </span>
-            {TURN_TIMER_PRESET_LIST.filter((p) =>
-              selectedRuleset === 'orama-18'
-                ? p.id === 'orama_beginner' ||
-                  p.id === 'orama_pro' ||
-                  p.id === 'standard' ||
-                  p.id === 'off'
-                : p.id === 'blitz' || p.id === 'standard' || p.id === 'relaxed' || p.id === 'off',
-            ).map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                className={`mj-clock-chip ${selectedTurnTimer === preset.id ? 'is-active' : ''}`}
-                onClick={() => {
-                  soundEngine.playSelect();
-                  onSelectTurnTimer(preset.id);
-                }}
-              >
-                {isIndo ? preset.labelId : preset.label}
-              </button>
-            ))}
-
-            {selectedRuleset === 'orama-18' && (
-              <div className="mj-orama-tier-pill" role="radiogroup" aria-label="PB ORAMA Tier">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={selectedOramaLevel === 'pemula'}
-                  className={`mj-clock-chip ${selectedOramaLevel === 'pemula' ? 'is-active' : ''}`}
-                  title={pick(
-                    'Pemula: 0-pt min win, 8s turn clock + 2×15s ext',
-                    'Pemula: Min 0 Poin, 8 detik + 2×15d ekstensi',
-                  )}
-                  onClick={() => {
-                    soundEngine.playSelect();
-                    onSelectOramaLevel('pemula');
-                  }}
-                >
-                  Pemula (0-pt)
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={selectedOramaLevel === 'kejuaraan'}
-                  className={`mj-clock-chip ${selectedOramaLevel === 'kejuaraan' ? 'is-active' : ''}`}
-                  title={pick(
-                    'Kejuaraan 2026: 5-pt min win, 5s turn clock + 2×15s ext',
-                    'Kejuaraan 2026: Min 5 Poin, 5 detik + 2×15d ekstensi',
-                  )}
-                  onClick={() => {
-                    soundEngine.playSelect();
-                    onSelectOramaLevel('kejuaraan');
-                  }}
-                >
-                  Kejuaraan (5-pt)
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Authentic Kowloon Parlor Stake Room Selector */}
-          <div className="mj-landing-stakes" role="radiogroup" aria-label="Choose Parlor Stakes">
-            {STAKE_TIERS.map((tier) => {
-              const eligible = wallet
-                ? canEnterStakeTier(tier.id, wallet.balance, wallet.rankPoints)
-                : { allowed: tier.id === 'street' || tier.id === 'mong_kok' };
-              const active = selectedStakeTier === tier.id;
-              return (
-                <button
-                  key={tier.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  className={`mj-landing-stake ${active ? 'is-active' : ''} ${
-                    !eligible.allowed ? 'is-locked' : ''
-                  }`}
-                  title={eligible.allowed ? tier.subtitle : eligible.reason}
-                  onClick={() => {
-                    soundEngine.playSelect();
-                    if (!eligible.allowed) {
-                      onOpenLedger(wallet && wallet.balance < tier.minBankroll ? 'passbook' : 'seals');
-                      return;
-                    }
-                    onSelectStakeTier(tier.id);
-                  }}
-                >
-                  <span className="mj-landing-stake__zh">{tier.chinese}</span>
-                  <span className="mj-landing-stake__meta mj-tabular">
-                    {tier.id === 'street' ? 'Free' : `Base ${tier.baseStake}`}
-                  </span>
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              className={`mj-landing-integrity ${
-                selectedIntegrityMode === 'backroom_chaos' ? 'is-chaos' : ''
-              }`}
-              onClick={() => {
-                soundEngine.playSelect();
-                onSelectIntegrityMode(
-                  selectedIntegrityMode === 'parlor_stakes' ? 'backroom_chaos' : 'parlor_stakes',
-                );
-              }}
-              title={
-                selectedIntegrityMode === 'parlor_stakes'
-                  ? 'Parlor Stakes: Official scoring, Ranked Seal RP active'
-                  : 'Backroom Chaos: Slapstick score props & Roulette active (0 Ranked RP)'
-              }
-            >
-              {selectedIntegrityMode === 'parlor_stakes' ? 'Ranked Stakes' : 'Chaos Rules'}
-            </button>
-          </div>
-
-          {/* Sculpted Porcelain Mahjong-Tile Play CTAs */}
+          {/* Primary 2-Button Play Actions */}
           <div className="mj-tile-actions">
             <button
               type="button"
               className="mj-tile-cta mj-tile-cta--solo"
               disabled={busyMode !== null}
               onClick={() => {
-                // Fire network request BEFORE audio worklet unlock so table enters at t=0!
                 void onPlaySolo();
                 soundEngine.playDiscard();
               }}
@@ -526,11 +349,12 @@ export function LandingView({
               <span className="mj-tile-cta__copy">
                 <strong>
                   {busyMode === 'solo'
-                    ? pick('Dealing…', 'Membagi…')
-                    : pick('Sit & Deal', 'Main Solo')}
+                    ? t('Dealing…', 'Membagi…', '發牌中…')
+                    : t('Play Solo', 'Main Solo', '單人開局')}
                 </strong>
                 <span>
-                  {activeStakeMeta.chinese} · {activeRulesetMeta.shortName}
+                  {activeRulesetMeta.shortName} ·{' '}
+                  {activeStakeMeta.id === 'street' ? t('Free', 'Gratis', '免費') : activeStakeMeta.name}
                 </span>
               </span>
             </button>
@@ -551,20 +375,267 @@ export function LandingView({
               <span className="mj-tile-cta__copy">
                 <strong>
                   {busyMode === 'private'
-                    ? pick('Opening…', 'Membuka…')
-                    : pick('Open Private Room', 'Buat Meja Privat')}
+                    ? t('Opening…', 'Membuka…', '開房中…')
+                    : t('Create Room', 'Buat Meja', '開設牌桌')}
                 </strong>
                 <span>
-                  {pick('Invite friends · voice, video & DJ', 'Undang teman · suara, dadu & musik')}
+                  {t(
+                    'Play with friends or open public seats',
+                    'Main dengan teman atau buka kursi publik',
+                    '邀請好友同桌或開放公開加入',
+                  )}
                 </span>
               </span>
             </button>
           </div>
 
-          {/* Mobile-only quick bar (hidden on desktop so links never duplicate top nav!) */}
-          {(onOpenDailyPuzzle || onStartCageMatch) && (
-            <div className="mj-poster-quick-links mj-poster-quick-links--mobile-only">
-              {onOpenDailyPuzzle && (
+          {/* Single Sleek Collapsible Table Options Pill + Drawer */}
+          <div className="mj-options-shell">
+            <button
+              type="button"
+              className={`mj-options-toggle ${optionsOpen ? 'is-open' : ''}`}
+              aria-expanded={optionsOpen}
+              onClick={() => {
+                soundEngine.playSelect();
+                setOptionsOpen((v) => !v);
+              }}
+            >
+              <SlidersHorizontal size={13} />
+              <span className="mj-options-toggle__summary">
+                <strong>{activeRulesetMeta.shortName}</strong>
+                <span aria-hidden="true">·</span>
+                <span>{isIndo ? activeTimerMeta.labelId : activeTimerMeta.label}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {activeStakeMeta.id === 'street'
+                    ? t('Free', 'Gratis', '免費')
+                    : activeStakeMeta.name}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {isChaos
+                    ? t('VR Parlor', 'VR Parlor', 'VR 雀館')
+                    : t('Classic 3D', '3D Klasik', '經典 3D')}
+                </span>
+              </span>
+              <span className="mj-options-toggle__cta">
+                <span>{t('Options', 'Opsi', '選項')}</span>
+                <ChevronDown
+                  size={13}
+                  style={{
+                    transform: optionsOpen ? 'rotate(180deg)' : undefined,
+                    transition: 'transform 160ms ease',
+                  }}
+                />
+              </span>
+            </button>
+
+            {optionsOpen && (
+              <div className="mj-options-drawer">
+                {/* 1. Ruleset */}
+                <div className="mj-options-group">
+                  <div className="mj-options-group__head">
+                    <span>{t('Ruleset', 'Aturan Permainan', '麻雀規則')}</span>
+                    <small>{activeRulesetMeta.tagline}</small>
+                  </div>
+                  <div className="mj-poster-rules" role="radiogroup" aria-label="Choose Mahjong Ruleset">
+                    {orderedRulesets.map((r) => {
+                      const active = selectedRuleset === r.id;
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className={`mj-poster-rule ${active ? 'is-active' : ''}`}
+                          onClick={() => {
+                            onSelectRuleset(r.id);
+                            soundEngine.playSelect();
+                          }}
+                        >
+                          {r.shortName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2. Shot Clock (+ PB ORAMA tier if active) */}
+                <div className="mj-options-group">
+                  <div className="mj-options-group__head">
+                    <span className="mj-options-group__icon-title">
+                      <Timer size={12} />
+                      <span>{t('Turn Timer', 'Timer Giliran', '出牌計時')}</span>
+                    </span>
+                  </div>
+                  <div className="mj-landing-clock-row" role="group" aria-label="Turn clock & tier">
+                    {TURN_TIMER_PRESET_LIST.filter((p) =>
+                      selectedRuleset === 'orama-18'
+                        ? p.id === 'orama_beginner' ||
+                          p.id === 'orama_pro' ||
+                          p.id === 'standard' ||
+                          p.id === 'off'
+                        : p.id === 'blitz' ||
+                          p.id === 'standard' ||
+                          p.id === 'relaxed' ||
+                          p.id === 'off',
+                    ).map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`mj-clock-chip ${selectedTurnTimer === preset.id ? 'is-active' : ''}`}
+                        onClick={() => {
+                          soundEngine.playSelect();
+                          onSelectTurnTimer(preset.id);
+                        }}
+                      >
+                        {isIndo ? preset.labelId : preset.label}
+                      </button>
+                    ))}
+
+                    {selectedRuleset === 'orama-18' && (
+                      <div className="mj-orama-tier-pill" role="radiogroup" aria-label="PB ORAMA Tier">
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={selectedOramaLevel === 'pemula'}
+                          className={`mj-clock-chip ${selectedOramaLevel === 'pemula' ? 'is-active' : ''}`}
+                          onClick={() => {
+                            soundEngine.playSelect();
+                            onSelectOramaLevel('pemula');
+                          }}
+                        >
+                          Pemula (0-pt)
+                        </button>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={selectedOramaLevel === 'kejuaraan'}
+                          className={`mj-clock-chip ${selectedOramaLevel === 'kejuaraan' ? 'is-active' : ''}`}
+                          onClick={() => {
+                            soundEngine.playSelect();
+                            onSelectOramaLevel('kejuaraan');
+                          }}
+                        >
+                          Kejuaraan (5-pt)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* 3. Stakes & Table Style */}
+                <div className="mj-options-group">
+                  <div className="mj-options-group__head">
+                    <span>{t('Stakes & Table Style', 'Taruhan & Gaya Meja', '底注與風格')}</span>
+                  </div>
+                  <div className="mj-landing-stakes" role="radiogroup" aria-label="Choose Parlor Stakes">
+                    {STAKE_TIERS.map((tier) => {
+                      const eligible = wallet
+                        ? canEnterStakeTier(tier.id, wallet.balance, wallet.rankPoints)
+                        : { allowed: tier.id === 'street' || tier.id === 'mong_kok' };
+                      const active = selectedStakeTier === tier.id;
+                      return (
+                        <button
+                          key={tier.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className={`mj-landing-stake ${active ? 'is-active' : ''} ${
+                            !eligible.allowed ? 'is-locked' : ''
+                          }`}
+                          title={eligible.allowed ? tier.subtitle : eligible.reason}
+                          onClick={() => {
+                            soundEngine.playSelect();
+                            if (!eligible.allowed) {
+                              onOpenLedger(
+                                wallet && wallet.balance < tier.minBankroll ? 'passbook' : 'seals',
+                              );
+                              return;
+                            }
+                            onSelectStakeTier(tier.id);
+                          }}
+                        >
+                          <span className="mj-landing-stake__zh">{tier.name}</span>
+                          <span className="mj-landing-stake__meta mj-tabular">
+                            {tier.id === 'street'
+                              ? t('Free', 'Gratis', '免費')
+                              : `Base ${tier.baseStake}`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mj-options-switches">
+                    <button
+                      type="button"
+                      className={`mj-clock-chip ${!isChaos ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setThemeId('table-3d');
+                        soundEngine.playSelect();
+                      }}
+                    >
+                      {t('Classic 3D View', 'Tampilan 3D Klasik', '經典俯視 3D')}
+                    </button>
+                    <button
+                      type="button"
+                      className={`mj-clock-chip ${isChaos ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setThemeId('vr-chaos');
+                        soundEngine.playSelect();
+                      }}
+                    >
+                      {t('VR Parlor View', 'Tampilan VR Parlor', 'VR 雀館視角')}
+                    </button>
+                    <button
+                      type="button"
+                      className={`mj-clock-chip ${
+                        selectedIntegrityMode === 'backroom_chaos' ? 'is-active' : ''
+                      }`}
+                      onClick={() => {
+                        soundEngine.playSelect();
+                        onSelectIntegrityMode(
+                          selectedIntegrityMode === 'parlor_stakes'
+                            ? 'backroom_chaos'
+                            : 'parlor_stakes',
+                        );
+                      }}
+                    >
+                      {selectedIntegrityMode === 'parlor_stakes'
+                        ? t('Mode: Ranked', 'Mode: Peringkat', '模式：排位')
+                        : t('Mode: Chaos Props', 'Mode: Chaos Seru', '模式：混戰道具')}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Quiet Secondary Links */}
+          <div className="mj-poster-quick-links">
+            <button
+              type="button"
+              className="mj-poster-quick-link is-live"
+              onClick={() => {
+                soundEngine.playSelect();
+                onOpenLiveTables();
+              }}
+            >
+              <Radio size={12} />
+              <span>
+                {liveRoomCount > 0
+                  ? t(
+                      `Spectate or Join Live (${liveRoomCount})`,
+                      `Tonton / Gabung Meja Aktif (${liveRoomCount})`,
+                      `觀戰或加入牌桌 (${liveRoomCount})`,
+                    )
+                  : t('Browse Live Tables', 'Lihat Meja Aktif', '瀏覽進行中牌桌')}
+              </span>
+            </button>
+            {onOpenDailyPuzzle && (
+              <>
+                <span className="mj-poster-quick-sep" aria-hidden="true">·</span>
                 <button
                   type="button"
                   className="mj-poster-quick-link"
@@ -573,13 +644,13 @@ export function LandingView({
                     onOpenDailyPuzzle();
                   }}
                 >
-                  Daily 何切る
+                  {t('Daily Discard Puzzle', 'Teka-Teki Harian', '每日何切練習')}
                 </button>
-              )}
-              {onOpenDailyPuzzle && onStartCageMatch && (
+              </>
+            )}
+            {onStartCageMatch && (
+              <>
                 <span className="mj-poster-quick-sep" aria-hidden="true">·</span>
-              )}
-              {onStartCageMatch && (
                 <button
                   type="button"
                   className="mj-poster-quick-link"
@@ -590,19 +661,13 @@ export function LandingView({
                     void onStartCageMatch();
                   }}
                 >
-                  {busyMode === 'cage' ? 'Opening…' : 'AI Cage'}
+                  {busyMode === 'cage'
+                    ? t('Opening…', 'Membuka…', '開啟中…')
+                    : t('Watch AI Match', 'Tonton Laga AI', '觀看 AI 對戰')}
                 </button>
-              )}
-              <span className="mj-poster-quick-sep" aria-hidden="true">·</span>
-              <button
-                type="button"
-                className="mj-poster-quick-link"
-                onClick={() => onOpenLedger('seals')}
-              >
-                Standing
-              </button>
-            </div>
-          )}
+              </>
+            )}
+          </div>
 
           {(error || roomInputErr) && (
             <div className="mj-banner mj-banner--error mj-poster-error" role="alert">
@@ -614,11 +679,11 @@ export function LandingView({
         </section>
       </main>
 
-      {/* Quiet Single-Line Bottom Dock: Join Room Code + Seat Name + Standing Link */}
+      {/* Quiet Single-Line Bottom Dock: Join Room Code + Player Name */}
       <footer className="mj-landing-dock">
         <div className="mj-landing-dock__inner">
           <form className="mj-dock-join" onSubmit={handleJoinCodeSubmit}>
-            <span className="mj-dock-label">{pick('Table code', 'Kode meja')}</span>
+            <span className="mj-dock-label">{t('Join code', 'Kode meja', '房號加入')}</span>
             <input
               type="text"
               className="mj-dock-input"
@@ -627,7 +692,11 @@ export function LandingView({
                 setRoomInput(e.target.value);
                 if (roomInputErr) setRoomInputErr(null);
               }}
-              placeholder={pick('Enter code or invite link…', 'Masukkan kode atau tautan…')}
+              placeholder={t(
+                'Enter room code or invite link…',
+                'Masukkan kode meja atau tautan…',
+                '輸入房號或邀請連結…',
+              )}
               aria-label="Join by room code or invite link"
               maxLength={64}
             />
@@ -637,13 +706,13 @@ export function LandingView({
               disabled={!roomInput.trim()}
               aria-label="Join room"
             >
-              <span>{pick('Join', 'Gabung')}</span>
+              <span>{t('Join', 'Gabung', '加入')}</span>
               <ArrowRight size={13} />
             </button>
           </form>
 
           <div className="mj-dock-seat">
-            <span className="mj-dock-label">{pick('Regular', 'Pemain')}</span>
+            <span className="mj-dock-label">{t('Name', 'Nama', '暱稱')}</span>
             {editingName ? (
               <form className="mj-dock-seat-form" onSubmit={commitName}>
                 <input
@@ -672,7 +741,7 @@ export function LandingView({
                 type="button"
                 className="mj-dock-seat-btn"
                 onClick={startEdit}
-                title="Click to edit your parlor name"
+                title={t('Click to edit your name', 'Klik untuk ubah nama', '點擊修改暱稱')}
               >
                 <strong>{guestName || 'Guest'}</strong>
                 <Pencil size={11} />

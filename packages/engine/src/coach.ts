@@ -285,15 +285,16 @@ export function analyzeHandForCoach(
       visible.set(d.tile.kind, (visible.get(d.tile.kind) ?? 0) + 1);
     }
     for (const m of hand.players[s].melds) {
-      if (m.type !== 'kong_concealed' || s === viewerSeat) {
-        for (const t of m.tiles) {
-          visible.set(t.kind, (visible.get(t.kind) ?? 0) + 1);
-        }
+      for (const t of m.tiles) {
+        visible.set(t.kind, (visible.get(t.kind) ?? 0) + 1);
       }
     }
   }
   for (const ind of hand.doraIndicators) {
     visible.set(ind, (visible.get(ind) ?? 0) + 1);
+  }
+  if (hand.jokerIndicator) {
+    visible.set(hand.jokerIndicator, (visible.get(hand.jokerIndicator) ?? 0) + 1);
   }
 
   const doraKinds = new Set(
@@ -302,13 +303,26 @@ export function analyzeHandForCoach(
   const riichiOpps = ([0, 1, 2, 3] as SeatIndex[]).filter(
     (s) => s !== viewerSeat && hand.players[s].isRiichi,
   );
-  // True multi-Riichi Genbutsu: must be safe against EVERY opponent currently in Riichi!
+  // True multi-Riichi Genbutsu: own discards + every table discard thrown after that opponent declared Riichi!
   const genbutsu = new Set<TileKind>();
   if (riichiOpps.length > 0) {
     const oppSafeSets = riichiOpps.map((oppSeat) => {
       const safe = new Set<TileKind>();
+      let riichiDeclTurn = Infinity;
       for (const d of hand.players[oppSeat].discards) {
         safe.add(d.tile.kind);
+        if (d.isRiichiDeclaration && d.turnNumber < riichiDeclTurn) {
+          riichiDeclTurn = d.turnNumber;
+        }
+      }
+      if (Number.isFinite(riichiDeclTurn)) {
+        for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+          for (const d of hand.players[s].discards) {
+            if (d.turnNumber >= riichiDeclTurn) {
+              safe.add(d.tile.kind);
+            }
+          }
+        }
       }
       return safe;
     });
@@ -325,7 +339,13 @@ export function analyzeHandForCoach(
 
   // If currently waiting (13 or 16 tiles), report live Tenpai waits!
   if (concealed.length === expectedReady) {
-    const waits = getWaitingTiles(concealed, me.melds.length, hand.rulesetId, me.melds);
+    const waits = getWaitingTiles(
+      concealed,
+      me.melds.length,
+      hand.rulesetId,
+      me.melds,
+      hand.jokerTileKind ?? null,
+    );
     let liveOuts = 0;
     for (const w of waits) {
       const own = concealed.filter((t) => t.kind === w).length;
@@ -398,7 +418,13 @@ export function analyzeHandForCoach(
   const seatWind = SEAT_WINDS[viewerSeat];
   const scored = candidates.map((tile) => {
     const rem = concealed.filter((t) => t.id !== tile.id);
-    const waits = getWaitingTiles(rem, me.melds.length, hand.rulesetId, me.melds);
+    const waits = getWaitingTiles(
+      rem,
+      me.melds.length,
+      hand.rulesetId,
+      me.melds,
+      hand.jokerTileKind ?? null,
+    );
     let liveOuts = 0;
     for (const w of waits) {
       const own = rem.filter((t) => t.kind === w).length;
@@ -530,7 +556,13 @@ export function analyzeHandTurningPoint(
 
   const viewerWaits =
     viewer.concealed && viewer.concealed.length > 0
-      ? getWaitingTiles(viewer.concealed, viewer.melds.length, hand.rulesetId, viewer.melds)
+      ? getWaitingTiles(
+          viewer.concealed,
+          viewer.melds.length,
+          hand.rulesetId,
+          viewer.melds,
+          hand.jokerTileKind ?? null,
+        )
       : [];
 
   if (res.type === 'win') {
