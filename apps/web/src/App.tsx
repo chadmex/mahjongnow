@@ -48,6 +48,7 @@ import { TableMusicPanel } from './components/TableMusicPanel';
 import { TableVoicePanel } from './components/TableVoicePanel';
 import { TableWatchPanel } from './components/TableWatchPanel';
 
+const PracticeTable = lazy(() => import('./components/PracticeTable').then(m => ({ default: m.PracticeTable })));
 const loadGameTable = () => import('./components/GameTable');
 const GameTable = lazy(() => loadGameTable().then((m) => ({ default: m.GameTable })));
 const LobbyView = lazy(() =>
@@ -102,7 +103,7 @@ function readInitialRuleset(): RulesetId {
   return 'hk-136-v1';
 }
 
-function MahjongNowApp() {
+function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPractice: (active: boolean) => void }) {
   const { pick } = useLocale();
   const [roomCode, setRoomCode] = useState<string | null>(() =>
     parseRoomCodeFromPath(window.location.pathname),
@@ -152,9 +153,12 @@ function MahjongNowApp() {
   const [chaosEvents, setChaosEvents] = useState<IncomingChaosEvent[]>([]);
   const [liveDiceRoll, setLiveDiceRoll] = useState<DiceRollEvent | null>(null);
 
-  // Idle-prefetch 3D GameTable chunk right after Landing paints so clicking Sit & Deal opens instantly
+  // Prefetch the controls, without WebGL, right after Landing paints so clicking Sit & Deal opens instantly
   useEffect(() => {
-    if (roomCode) return;
+    if (roomCode) {
+      void loadGameTable();
+      return;
+    }
     const win = window as unknown as {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
@@ -394,15 +398,16 @@ function MahjongNowApp() {
 
   useEffect(() => {
     const onPopState = () => {
+      setPractice(false);
       setRoomCode(parseRoomCodeFromPath(window.location.pathname));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [setPractice]);
 
   // Keep Live Tables count fresh while on the Landing screen
   useEffect(() => {
-    if (roomCode) return;
+    if (roomCode || practice) return;
     let active = true;
     const poll = () => {
       void fetchLiveRooms()
@@ -419,7 +424,7 @@ function MahjongNowApp() {
       active = false;
       window.clearInterval(id);
     };
-  }, [roomCode]);
+  }, [roomCode, practice]);
 
   // Initialize guest session & auto-verify Stripe checkout return (language defaults strictly to English unless chosen in Settings)
   useEffect(() => {
@@ -466,11 +471,12 @@ function MahjongNowApp() {
   }, [roomState?.viewerName]);
 
   const navigateToRoom = useCallback((code: string) => {
+    setPractice(false);
     const upper = code.toUpperCase();
     window.history.pushState({}, '', `/room/${upper}`);
     setRoomCode(upper);
     setRoomActionErr(null);
-  }, []);
+  }, [setPractice]);
 
   const navigateHome = useCallback(() => {
     window.history.pushState({}, '', '/');
@@ -506,6 +512,7 @@ function MahjongNowApp() {
   );
 
   const handlePlaySolo = useCallback(async () => {
+    void loadGameTable();
     setBusyMode('solo');
     setLandingError(null);
     try {
@@ -666,7 +673,7 @@ function MahjongNowApp() {
       setRoomActionErr(null);
       try {
         const created = await createRoom('solo', guestName, targetRuleset, {
-          seed,
+          seed: seed || undefined,
           stakeTier: 'street',
           integrityMode: 'parlor_stakes',
         });
@@ -876,7 +883,13 @@ function MahjongNowApp() {
 
   return (
     <div className="mj-app-root">
-      {!roomCode ? (
+      {practice && !roomCode ? (
+        <Suspense fallback={<div className="mj-loading-screen">Dealing…</div>}>
+          <PracticeTable rulesetId={selectedRuleset} oramaLevel={selectedOramaLevel}
+            onGoHome={() => setPractice(false)} onOpenLearn={() => setLearnOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)} />
+        </Suspense>
+      ) : !roomCode ? (
         <LandingView
           accountEmail={accountEmail}
           emailEnabled={emailEnabled}
@@ -920,6 +933,7 @@ function MahjongNowApp() {
           onSelectStakeTier={setSelectedStakeTier}
           onSelectIntegrityMode={setSelectedIntegrityMode}
           onUpdateGuestName={handleUpdateGuestName}
+          onPractice={() => setPractice(true)}
           onPlaySolo={handlePlaySolo}
           onCreatePrivate={handleCreatePrivate}
           onStartCageMatch={handleStartCageMatch}
@@ -1040,10 +1054,11 @@ function MahjongNowApp() {
             onExtendTurn={sendTurnExtend}
             onThrowDice={handleThrowDice}
             onVoiceEffect={voice.triggerVoiceEffect}
+            onStartSolo={() => void handleReplaySeed('', roomState.rulesetId)}
             onReplaySeed={handleReplaySeed}
             onToggleVoiceMute={voice.inVoice ? voice.toggleMute : undefined}
             loadingNext={loadingNext}
-            takingSeat={roomActionBusy}
+            takingSeat={roomActionBusy || busyMode !== null}
             hideSponsor={ledgerOpen || dailyPuzzleOpen}
           />
         </Suspense>
@@ -1095,10 +1110,11 @@ function MahjongNowApp() {
 }
 
 export default function App() {
+  const [practice, setPractice] = useState(false);
   return (
     <LocaleProvider>
-      <ThemeProvider>
-        <MahjongNowApp />
+      <ThemeProvider practice={practice}>
+        <MahjongNowApp practice={practice} setPractice={setPractice} />
       </ThemeProvider>
     </LocaleProvider>
   );

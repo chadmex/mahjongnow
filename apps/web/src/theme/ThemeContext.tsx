@@ -116,8 +116,10 @@ function applyThemeAndPrefsToDom(config: ThemeConfig, prefs: TablePreferences): 
   root.style.setProperty('--table-3d-tilt', depthVars.tiltDeg);
 }
 
-export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [themeId, setThemeIdState] = useState<ThemeId>(readInitialTheme);
+export function ThemeProvider({ children, practice }: { children: React.ReactNode; practice?: boolean }) {
+  const [savedTheme, setSavedTheme] = useState<ThemeId>(readInitialTheme);
+  const [practiceTheme, setPracticeTheme] = useState<ThemeId>('club');
+  const [themeId, setThemeIdState] = practice ? [practiceTheme, setPracticeTheme] : [savedTheme, setSavedTheme];
   const [prefs, setPrefsState] = useState<TablePreferences>(readInitialPrefs);
   const theme = THEME_CONFIGS[themeId];
 
@@ -125,23 +127,23 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     applyThemeAndPrefsToDom(theme, prefs);
     soundEngine.setEnabled(prefs.soundEnabled);
     try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, themeId);
+      if (!practice) window.localStorage.setItem(THEME_STORAGE_KEY, themeId);
       window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
     } catch {
       // ignore
     }
-  }, [theme, themeId, prefs]);
+  }, [theme, themeId, prefs, practice]);
 
   const setThemeId = useCallback((nextId: ThemeId) => {
     setThemeIdState(nextId);
-  }, []);
+  }, [setThemeIdState]);
 
   const toggleTheme = useCallback(() => {
     setThemeIdState((prev) => {
       const idx = THEME_LIST.findIndex((t) => t.id === prev);
       return THEME_LIST[(idx + 1) % THEME_LIST.length]!.id;
     });
-  }, []);
+  }, [setThemeIdState]);
 
   const updatePrefs = useCallback((patch: Partial<TablePreferences>) => {
     setPrefsState((prev) => ({ ...prev, ...patch }));

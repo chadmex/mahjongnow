@@ -12,7 +12,6 @@ export default defineConfig({
             return 'react-vendor';
           }
           if (id.includes('node_modules/lucide-react')) return 'icons-vendor';
-          if (id.includes('/components/three/')) return 'table-3d';
           return undefined;
         },
       },

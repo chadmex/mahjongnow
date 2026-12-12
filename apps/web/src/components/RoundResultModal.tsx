@@ -14,7 +14,6 @@ import { computeHandSuperlatives, computeSeatStandings } from '../lib/arcadeRank
 import { useLocale } from '../lib/i18n';
 import { soundEngine } from '../lib/sound';
 import { MahjongTile } from './MahjongTile';
-import { ShameReceiptModal } from './ShameReceiptModal';
 import {
   ChipStackGlyph,
   HankoStamp,
@@ -23,6 +22,8 @@ import {
 } from './icons/ParlorGlyphs';
 import type { ParlorLedgerTab } from './ParlorLedgerModal';
 import { ParlorSponsorSlot } from './ParlorSponsorSlot';
+
+const ShameReceiptModal = React.lazy(() => import('./ShameReceiptModal').then(m => ({ default: m.ShameReceiptModal })));
 
 interface RoundResultModalProps {
   room: ClientRoomState;
@@ -814,12 +815,16 @@ export function RoundResultModal({
         </div>
       </div>
 
-      <ShameReceiptModal
-        open={receiptOpen}
-        room={room}
-        onClose={() => setReceiptOpen(false)}
-        onReplaySeed={onReplaySeed}
-      />
+      {receiptOpen && (
+        <React.Suspense fallback={null}>
+          <ShameReceiptModal
+            open={receiptOpen}
+            room={room}
+            onClose={() => setReceiptOpen(false)}
+            onReplaySeed={onReplaySeed}
+          />
+        </React.Suspense>
+      )}
     </>
   );
 }

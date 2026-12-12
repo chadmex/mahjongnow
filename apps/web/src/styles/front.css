@@ -100,6 +100,8 @@
 }
 .front-clack:focus-visible { opacity: 1; }
 .front-clack:focus-visible span { visibility: hidden; }
+.front-practice { display: block; padding: 10px 0; margin: -4px 0 8px; font-size: 14px; color: var(--brass); }
+.front-practice:hover { text-decoration: underline; }
 .front-actions { gap: 14px; align-items: stretch; }
 .front-actions button {
   min-height: 58px;

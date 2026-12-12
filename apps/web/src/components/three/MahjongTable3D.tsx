@@ -1539,7 +1539,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.98;
+    renderer.toneMappingExposure = 0.88;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
@@ -1600,7 +1600,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     sharedMatsRef.current = sharedMats;
 
     // Warm Moody Parlor Lighting Rig (balanced so tile ink is vivid & never washed out!)
-    const hemiLight = new THREE.HemisphereLight(0xfff1dc, 0x41372d, 0.63);
+    const hemiLight = new THREE.HemisphereLight(0xfff1dc, 0x1c1410, 0.38);
     scene.add(hemiLight);
 
     const overheadSpot = new THREE.SpotLight(0xffe9c7, 22, 36, Math.PI / 3.2, 0.62, 1.45);
@@ -2596,13 +2596,11 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
 
       // Shift projection center upward on BOTH desktop & mobile so Bottom HUD NEVER clips near discards!
       const spotNow = freeroamSpotRef.current;
-      // On tall phones, leave space below the opponent badges and discard panel.
-      const portraitOffset = aspect < 0.6 ? 0.22 : 0.44;
       const targetOffsetY =
         !walkingNow && spotNow === 'seat' && bottomHudHeightRef.current > 0
           ? Math.round(
               bottomHudHeightRef.current *
-                (isCompactMobile ? (isPortrait ? portraitOffset : 0.46) : inChaos ? 0.28 : 0.18),
+                (isCompactMobile ? (isPortrait ? 0.44 : 0.46) : inChaos ? 0.28 : 0.18),
             )
           : 0;
       smoothViewOffsetY += (targetOffsetY - smoothViewOffsetY) * 0.16;
@@ -2624,7 +2622,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       const isBlackout = blackoutActiveRef.current;
       if (lightsRef.current) {
         const finalLapNow = isFinalLapRef.current && !isBlackout;
-        lightsRef.current.hemi.intensity += ((isBlackout ? 0.05 : 0.63) - lightsRef.current.hemi.intensity) * 0.14;
+        lightsRef.current.hemi.intensity += ((isBlackout ? 0.05 : 0.38) - lightsRef.current.hemi.intensity) * 0.14;
         lightsRef.current.spot.intensity += ((isBlackout ? 1.5 : 22) - lightsRef.current.spot.intensity) * 0.14;
         lightsRef.current.rim.intensity +=
           ((isBlackout ? 0.04 : finalLapNow ? 0.52 : 0.34) - lightsRef.current.rim.intensity) * 0.14;
@@ -5634,11 +5632,10 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
               soundEngine.playSelect();
               setDockCollapsed((c) => !c);
             }}
-            aria-expanded={!effectiveCollapsed}
-            title={effectiveCollapsed ? 'Expand VR Fun dock' : 'Collapse VR Fun dock'}
+            title={effectiveCollapsed ? 'Expand VR Fun dock' : 'Collapse VR Fun dock to icon rail'}
             aria-label={effectiveCollapsed ? 'Expand VR Fun dock' : 'Collapse VR Fun dock'}
           >
-            {effectiveCollapsed ? <><Zap size={14} /> Fun <ChevronRight size={14} /></> : <ChevronLeft size={14} />}
+            {effectiveCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
           </button>
         ) : (
           <button

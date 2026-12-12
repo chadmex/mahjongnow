@@ -86,7 +86,7 @@ import { ShotClock } from './ShotClock';
 import { DiceThrowDrawer } from './DiceThrowDrawer';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { RoundResultModal } from './RoundResultModal';
-import { MahjongTable3D } from './three/MahjongTable3D';
+
 import { ArcadeItemBox } from './ArcadeItemBox';
 import { AvatarVideoBubble } from './AvatarVideoBubble';
 import { ChipStackGlyph, HankoStamp, KowloonSealBadge, RankTabletBadge } from './icons/ParlorGlyphs';
@@ -94,6 +94,16 @@ import type { ParlorLedgerTab } from './ParlorLedgerModal';
 import { ParlorSponsorSlot } from './ParlorSponsorSlot';
 import { computeSeatStandings, formatRankOrdinal } from '../lib/arcadeRank';
 import type { ArcadeItemDef, RankOrdinal } from '../lib/arcadeRank';
+
+type TableRenderer = typeof import('./three/MahjongTable3D').MahjongTable3D;
+const MahjongTable3D = React.lazy<React.ComponentType<React.ComponentProps<TableRenderer>>>(() => import('./three/MahjongTable3D')
+  .then(module => ({ default: module.MahjongTable3D }))
+  .catch(() => ({ default: MissingTableRenderer })));
+
+function MissingTableRenderer({ onFallbackToClub }: { onFallbackToClub?: () => void }) {
+  useEffect(() => { onFallbackToClub?.(); }, [onFallbackToClub]);
+  return null;
+}
 
 interface GameTableProps {
   room: ClientRoomState;
@@ -167,6 +177,7 @@ interface GameTableProps {
     desiredDice?: number[];
   }) => void;
   onVoiceEffect?: (effect: 'normal' | 'helium' | 'demon', durationMs?: number) => void;
+  onStartSolo?: () => void;
   onReplaySeed?: (seed: string, rulesetId: RulesetId) => void;
   onToggleVoiceMute?: () => void;
   loadingNext: boolean;
@@ -288,6 +299,7 @@ export function GameTable({
   onExtendTurn,
   onThrowDice,
   onVoiceEffect,
+  onStartSolo,
   onReplaySeed,
   onToggleVoiceMute,
   loadingNext,
@@ -2366,16 +2378,22 @@ export function GameTable({
                     <strong>
                       {room.mode === 'cage'
                         ? 'AI Cage Match — Live Parlor Table'
-                        : `Railbird View · Table #${room.roomCode}`}
+                        : `Spectating · Table #${room.roomCode}`}
                     </strong>
                     <span>
                       {room.spectatorCount && room.spectatorCount > 1
                         ? `${room.spectatorCount} watching · `
                         : ''}
-                      Concealed hands stay hidden for fair play.
+                      {room.mode === 'solo'
+                        ? 'You’re watching another session’s solo game.'
+                        : 'You’re watching this table.'}
                     </span>
                   </div>
                   <div className="mj-spectator-bar__actions">
+                    {room.mode === 'solo' && onStartSolo && (
+                      <button type="button" className="mj-btn mj-btn--primary mj-btn--sm"
+                        disabled={takingSeat} onClick={onStartSolo}>Start my own game</button>
+                    )}
                     {onSendReaction && (
                       <button
                         type="button"
@@ -2421,6 +2439,7 @@ export function GameTable({
             <main className={`mj-table-viewport ${isWebGl3D ? 'is-full-room-stage' : ''}`}>
               {isWebGl3D ? (
                 <div className="mj-table-3d-wrap">
+                  <React.Suspense fallback={<div className="mj-fullroom-bottom-stack">{bottomHudContent}</div>}>
                   <MahjongTable3D
                     room={room}
                     selectedTileId={selectedTileId}
@@ -2533,6 +2552,7 @@ export function GameTable({
                       </>
                     }
                   />
+                  </React.Suspense>
 
                   {sceneVisible && scene === 'deal' && (
                     <div className="mj-deal-title" role="status">

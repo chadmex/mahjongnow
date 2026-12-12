@@ -63,7 +63,10 @@ export function isCrossOriginApi(): boolean {
   }
 }
 
+let volatileToken: string | null = null;
+
 export function getCrossOriginSessionToken(): string | null {
+  if (volatileToken) return volatileToken;
   try {
     return window.localStorage.getItem(FALLBACK_TOKEN_KEY);
   } catch {
@@ -75,8 +78,10 @@ function storeCrossOriginSessionToken(token: string | null): void {
   if (!token) return;
   try {
     window.localStorage.setItem(FALLBACK_TOKEN_KEY, token);
+    volatileToken = null;
   } catch {
-    // ignore storage errors
+    // Keep HTTP and WebSocket on one guest even when storage is blocked.
+    volatileToken = token;
   }
 }
 
@@ -184,15 +189,10 @@ export async function emailAccount(action: 'code' | 'verify' | 'logout', email?:
 }
 
 let sessionBootstrapPromise: Promise<GuestProfile> | null = null;
-let sessionReady = false;
 
 export function fetchSession(): Promise<GuestProfile> {
   if (!sessionBootstrapPromise) {
     sessionBootstrapPromise = requestJson<GuestProfile>('/api/session')
-      .then((profile) => {
-        sessionReady = true;
-        return profile;
-      })
       .catch((err) => {
         sessionBootstrapPromise = null;
         throw err;
@@ -203,12 +203,9 @@ export function fetchSession(): Promise<GuestProfile> {
 
 /** Ensures a single guest session cookie/token exists before parallel room fetches fire (fixes invite-link dual-session race!) */
 export async function ensureSession(): Promise<void> {
-  if (sessionReady || getCrossOriginSessionToken()) return;
-  try {
-    await fetchSession();
-  } catch {
-    // Allow subsequent request to surface network error naturally
-  }
+  // A stored token can be stale after a server restart. Validate it once before
+  // room creation and lobby polling can accidentally create different guests.
+  await fetchSession();
 }
 
 export function updateSessionName(name: string): Promise<GuestProfile> {
@@ -376,10 +373,10 @@ export function joinRoom(
   code: string,
   options?: { seat?: SeatIndex; name?: string },
 ): Promise<ClientRoomState> {
-  return requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/join`, {
+  return ensureSession().then(() => requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}/join`, {
     method: 'POST',
     body: JSON.stringify(options ?? {}),
-  });
+  }));
 }
 
 export function startPrivateRoom(code: string): Promise<ClientRoomState> {

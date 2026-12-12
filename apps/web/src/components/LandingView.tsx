@@ -55,6 +55,7 @@ interface LandingViewProps {
   onSelectStakeTier: (id: StakeTierId) => void;
   onSelectIntegrityMode: (mode: MatchIntegrityMode) => void;
   onUpdateGuestName: (name: string) => Promise<void>;
+  onPractice: () => void;
   onPlaySolo: () => Promise<void>;
   onCreatePrivate: () => Promise<void>;
   onStartCageMatch?: () => Promise<void>;
@@ -91,6 +92,7 @@ export function LandingView({
   onSelectStakeTier,
   onSelectIntegrityMode,
   onUpdateGuestName,
+  onPractice,
   onPlaySolo,
   onCreatePrivate,
   onStartCageMatch,
@@ -353,6 +355,9 @@ export function LandingView({
                   t('Base ', 'Dasar ', '底注 ') + activeStakeMeta.baseStake}</span>
                 <b>{t('Options','Opsi','選項')}<ChevronDown size={14} /></b>
               </button>
+              <button type="button" className="front-practice" disabled={busy} onClick={onPractice}>
+                {t('Instant practice · On this device, no stakes', 'Latihan instan · Tanpa taruhan', '即時練習 · 本機遊玩，不計積分')}
+              </button>
               <form className="front-join" onSubmit={handleJoinCodeSubmit}>
                 <Ticket size={20} aria-hidden="true" />
                 <input type="text" value={roomInput} autoComplete="off" spellCheck={false}
@@ -525,6 +530,11 @@ export function LandingView({
                   </div>
 
                   <div className="mj-options-switches">
+                    <button type="button"
+                      className={`mj-clock-chip ${themeId === 'club' ? 'is-active' : ''}`}
+                      onClick={() => setThemeId('club')}>
+                      {t('Lightweight 2D', '2D Ringan', '輕量 2D')}
+                    </button>
                     <button
                       type="button"
                       className={`mj-clock-chip ${themeId === 'table-3d' ? 'is-active' : ''}`}
