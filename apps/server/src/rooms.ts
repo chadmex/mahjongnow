@@ -2126,6 +2126,16 @@ export class RoomManager {
     return true;
   }
 
+  disconnectGuest(guestId: string): void {
+    for (const room of this.rooms.values()) {
+      for (const [socket, id] of room.sockets) {
+        if (id !== guestId) continue;
+        this.detachSocket(room.code, socket);
+        socket.close(1008, 'Session changed. Refresh to reconnect.');
+      }
+    }
+  }
+
   detachSocket(code: string, ws: WebSocket): void {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return;

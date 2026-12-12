@@ -34,9 +34,12 @@ import { soundEngine } from '../lib/sound';
 import { MahjongTile } from './MahjongTile';
 import { ChipStackGlyph, KowloonSealBadge } from './icons/ParlorGlyphs';
 import type { ParlorLedgerTab } from './ParlorLedgerModal';
+import { EmailAccount } from './EmailAccount';
 import { ParlorSponsorSlot } from './ParlorSponsorSlot';
 
 interface LandingViewProps {
+  accountEmail: string | null;
+  emailEnabled: boolean;
   resumeCard?: React.ReactNode;
   guestName: string;
   wallet: WalletSummary | null;
@@ -87,6 +90,8 @@ function extractRoomCode(raw: string): string | null {
 
 export function LandingView({
   resumeCard,
+  accountEmail,
+  emailEnabled,
   guestName,
   wallet,
   selectedRuleset,
@@ -262,6 +267,7 @@ export function LandingView({
                 </button>
               </div>
             )}
+            {(emailEnabled || accountEmail) && <EmailAccount email={accountEmail} />}
           </nav>
         </div>
       </header>

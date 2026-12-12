@@ -118,6 +118,15 @@ function MahjongNowApp() {
   const [selectedStakeTier, setSelectedStakeTier] = useState<StakeTierId>('mong_kok');
   const [selectedIntegrityMode, setSelectedIntegrityMode] =
     useState<MatchIntegrityMode>('parlor_stakes');
+  const [accountEmail, setAccountEmail] = useState<string | null>(null);
+  const [emailEnabled, setEmailEnabled] = useState(false);
+  useEffect(() => {
+    const changed = (event: StorageEvent) => {
+      if (event.key === 'mahjongnow.identity') window.location.reload();
+    };
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
+  }, []);
   const [guestName, setGuestName] = useState<string>('');
   const [wallet, setWallet] = useState<WalletSummary | null>(null);
   const [avatarStyle, setAvatarStyle] = useState<VrAvatarStyle>({
@@ -416,6 +425,8 @@ function MahjongNowApp() {
     void fetchSession()
       .then(async (profile) => {
         setGuestName(profile.name);
+        setAccountEmail(profile.email ?? null);
+        setEmailEnabled(Boolean(profile.emailLoginEnabled));
         if (profile.avatarStyle) {
           setAvatarStyle(profile.avatarStyle);
         }
@@ -864,6 +875,8 @@ function MahjongNowApp() {
     <div className="mj-app-root">
       {!roomCode ? (
         <LandingView
+          accountEmail={accountEmail}
+          emailEnabled={emailEnabled}
           resumeCard={resume && (
             <button type="button" className="mj-resume" disabled={busyMode !== null || checkingSeat}
               aria-busy={checkingSeat}

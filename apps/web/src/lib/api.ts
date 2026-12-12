@@ -28,6 +28,8 @@ export interface GuestProfile {
   name: string;
   avatarStyle?: VrAvatarStyle;
   wsToken?: string;
+  email?: string | null;
+  emailLoginEnabled?: boolean;
   wallet?: WalletSummary | null;
   detectedCountry?: string | null;
   suggestedLocale?: LocalePair;
@@ -132,7 +134,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   const returnedToken = res.headers.get(SESSION_HEADER);
-  if (returnedToken) {
+  if (returnedToken && getCrossOriginSessionToken() === fallbackToken) {
     storeCrossOriginSessionToken(returnedToken);
   }
 
@@ -151,7 +153,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     }
   }
 
-  if (typeof data.wsToken === 'string' && data.wsToken.length > 0) {
+  if (!returnedToken && getCrossOriginSessionToken() === fallbackToken && typeof data.wsToken === 'string' && data.wsToken.length > 0) {
     storeCrossOriginSessionToken(data.wsToken);
   }
 
@@ -165,6 +167,19 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   return data as T;
+}
+
+export async function emailAccount(action: 'code' | 'verify' | 'logout', email?: string, code?: string) {
+  await ensureSession();
+  if (!getCrossOriginSessionToken()) throw new Error('Allow site storage, then refresh to continue.');
+  await requestJson('/api/auth/' + action, {
+    method: 'POST', body: JSON.stringify({ email, code }),
+  });
+  if (action === 'code') return;
+  if (action === 'logout') localStorage.removeItem('mahjongnow.lastSeat');
+  // Invalidate cached wallets, socket state and guest profiles in every open tab.
+  localStorage.setItem('mahjongnow.identity', String(Date.now()));
+  window.location.reload();
 }
 
 let sessionBootstrapPromise: Promise<GuestProfile> | null = null;

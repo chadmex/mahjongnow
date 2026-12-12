@@ -55,3 +55,29 @@ recent changes. Tables expire after two hours idle. A seated player reconnecting
 same browser session resumes the hand with fresh timers. Spectators cannot start the clock.
 Voice, screen sharing, chat, drawings, temporary party events, rematch consent and AI-only
 cage games are intentionally transient. Older profile files load without saved games.
+
+## Passwordless accounts
+
+Guest play stays available without an email. The homepage shows **Sign in / Register**
+when the server has both email settings. First verification links the current guest.
+An existing email restores its original profile without merging a second guest's chips.
+Signing in elsewhere revokes the previous login. Sign-out creates a fresh guest.
+
+Use a single server process with a durable, private `PROFILE_STORE_PATH` as described above.
+Store these values in the game server's environment, outside Git and the Vite frontend.
+
+| Setting | Value |
+| --- | --- |
+| `RESEND_API_KEY` | A Resend sending-only key authorized for the sender domain |
+| `MAHJONG_EMAIL_FROM` | A sender on your verified domain, for example `MahjongNOW <login@example.com>` |
+| `CORS_ORIGIN` | Optional, comma-separated exact frontend origins. The default production site is `https://mahjongnow.vercel.app` |
+
+For a private delivery test, Resend's test sender `onboarding@resend.dev` can only
+deliver to the Resend account owner. Use a verified domain before inviting players.
+The server does not require a Render API key at runtime.
+
+Codes expire after ten minutes and allow five attempts. They are scoped to one
+browser session. A resend replaces that session's prior code. Requests are
+limited per address, session, IP and server. Pending codes and rate limits are
+in memory and reset on restart. Stored profiles include email addresses and
+session credentials. Restrict access to the storage directory and its backups.

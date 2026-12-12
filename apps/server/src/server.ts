@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { EmailCodes, normalizeEmail, resendSender, type CodeSender } from './emailAuth.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
@@ -47,6 +48,7 @@ export interface BuildServerOptions {
   sessionStoreOptions?: SessionStoreOptions;
   serveStaticDir?: string;
   corsOrigins?: string[];
+  sendEmailCode?: CodeSender;
 }
 
 function parseAllowedOrigins(explicit?: string[]): string[] {
@@ -60,15 +62,9 @@ function parseAllowedOrigins(explicit?: string[]): string[] {
 
 function isOriginAllowed(origin: string | undefined, allowed: string[]): boolean {
   if (!origin) return false;
-  if (allowed.length === 0) {
-    // Allow *.vercel.app and localhost by default when CORS_ORIGIN is not locked down
-    return (
-      origin.endsWith('.vercel.app') ||
-      origin.startsWith('http://localhost:') ||
-      origin.startsWith('http://127.0.0.1:')
-    );
-  }
-  return allowed.includes('*') || allowed.includes(origin);
+  if (allowed.length) return allowed.includes(origin);
+  return origin === 'https://mahjongnow.vercel.app' ||
+    (process.env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1):[0-9]+$/.test(origin));
 }
 
 function isHttpsRequest(request: FastifyRequest): boolean {
@@ -108,6 +104,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
   });
   rooms.restoreRooms(sessions.bindRooms(() => rooms.snapshotRooms()));
   const allowedOrigins = parseAllowedOrigins(options.corsOrigins);
+  const sender = options.sendEmailCode ?? resendSender();
+  const codes = sender ? new EmailCodes(sender) : null;
   // 30-day session retention so persistent chips, Kowloon Seals & Nemesis ledgers survive across weeks!
   const sessionGcTimer = setInterval(() => {
     sessions.pruneStale(30 * 24 * 60 * 60 * 1000);
@@ -120,6 +118,11 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
   // Clean CORS with credentials support for Vercel frontend -> Render/Railway game server
   app.addHook('onRequest', async (request, reply) => {
     const origin = request.headers.origin;
+    if (origin && (request.url.startsWith('/api/') || request.url.startsWith('/ws')) &&
+        origin !== `${request.protocol}://${request.host}` && !isOriginAllowed(origin, allowedOrigins)) {
+      return reply.code(403).send({ error: 'Origin not allowed.' });
+    }
+    if (request.url.startsWith('/api/')) reply.header('Cache-Control', 'private, no-store');
     if (origin && isOriginAllowed(origin, allowedOrigins)) {
       reply.header('Access-Control-Allow-Origin', origin);
       reply.header('Vary', 'Origin');
@@ -221,6 +224,56 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     };
   };
 
+  function publishIdentity(reply: FastifyReply, request: FastifyRequest, account: GuestSession) {
+    setSessionCookie(request, reply, account.token);
+    reply.header(SESSION_HEADER_NAME, account.token);
+    return { ok: true, guestId: account.guestId };
+  }
+
+  // Require the credential already issued to the browser, even when cookies are blocked.
+  function authSession(request: FastifyRequest) {
+    const token = request.headers[SESSION_HEADER_NAME];
+    return typeof token === 'string' ? sessions.getByToken(token) : null;
+  }
+
+  app.post<{ Body: { email?: unknown } }>('/api/auth/code', async (request, reply) => {
+    if (!codes) return reply.code(503).send({ error: 'Email sign-in is not configured.' });
+    const guest = authSession(request);
+    if (!guest || sessions.emailFor(guest.guestId)) return reply.code(401).send({ error: 'Refresh and try again.' });
+    const email = normalizeEmail(request.body?.email);
+    if (!email) return reply.code(400).send({ error: 'Enter a valid email address.' });
+    try {
+      if (!await codes.issue(guest.token, email, request.ip)) {
+        return reply.code(429).send({ error: 'Too many codes requested. Please wait before trying again.' });
+      }
+      return { ok: true };
+    } catch {
+      return reply.code(503).send({ error: 'Could not send the code. Try again in a minute.' });
+    }
+  });
+
+  app.post<{ Body: { email?: unknown; code?: unknown } }>('/api/auth/verify', async (request, reply) => {
+    const guest = authSession(request);
+    const email = normalizeEmail(request.body?.email);
+    if (!codes || !guest || !email || sessions.emailFor(guest.guestId) ||
+        !codes.consume(guest.token, email, request.body?.code)) {
+      return reply.code(400).send({ error: 'Code incorrect or expired. Check your latest email or request a new code.' });
+    }
+    const account = sessions.signInVerified(guest, email);
+    if (!account) return reply.code(503).send({ error: 'Could not save your account. Please try again later.' });
+    rooms.disconnectGuest(account.guestId);
+    return publishIdentity(reply, request, account);
+  });
+
+  app.post('/api/auth/logout', async (request, reply) => {
+    const account = authSession(request);
+    if (!account || !sessions.emailFor(account.guestId)) return reply.code(401).send({ error: 'Refresh and try again.' });
+    const guest = sessions.signOut(account);
+    if (!guest) return reply.code(503).send({ error: 'Sign-out failed. Please retry.' });
+    rooms.disconnectGuest(account.guestId);
+    return publishIdentity(reply, request, guest);
+  });
+
   // Guest session endpoints
   app.get('/api/session', async (request, reply) => {
     const session = resolveSession(request, reply);
@@ -231,6 +284,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       avatarStyle: session.avatarStyle,
       wsToken: session.token,
       wallet: sessions.getWalletSummary(session.guestId),
+      email: sessions.emailFor(session.guestId),
+      emailLoginEnabled: Boolean(codes),
       detectedCountry: geo.country,
       suggestedLocale: geo.suggestedLocale,
     };
@@ -866,7 +921,9 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
         return true;
       };
 
+      const socketToken = session.token;
       socket.on('message', (rawData: Buffer | ArrayBuffer | Buffer[]) => {
+        if (session.token !== socketToken) return;
         try {
           const parsed = JSON.parse(rawData.toString()) as {
             type?: string;

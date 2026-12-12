@@ -291,6 +291,8 @@ function hydrateSession(raw: Partial<GuestSession>): GuestSession | null {
 }
 
 export class SessionStore {
+  private readonly accounts = new Map<string, string>();
+  private readonly emails = new Map<string, string>();
   private readonly byToken = new Map<string, GuestSession>();
   private readonly byGuestId = new Map<string, GuestSession>();
   private readonly storePath: string | null;
@@ -323,6 +325,14 @@ export class SessionStore {
       const parsed = JSON.parse(raw) as unknown;
       const data = parsed as { version?: number; rooms?: unknown };
       if (data?.version === 3 && Array.isArray(data.rooms)) this.savedRooms = data.rooms;
+      const accounts = (parsed as { accounts?: unknown })?.accounts;
+      if (Array.isArray(accounts)) {
+        for (const pair of accounts) {
+          if (!Array.isArray(pair) || typeof pair[0] !== 'string' || typeof pair[1] !== 'string') continue;
+          this.accounts.set(pair[0], pair[1]);
+          this.emails.set(pair[1], pair[0]);
+        }
+      }
       const list = Array.isArray(parsed)
         ? parsed
         : parsed && typeof parsed === 'object' && Array.isArray((parsed as { sessions?: unknown }).sessions)
@@ -351,14 +361,15 @@ export class SessionStore {
     this.saveTimer.unref?.();
   }
 
-  flushToDisk(): void {
-    if (!this.storePath) return;
+  flushToDisk(): boolean {
+    if (!this.storePath) return true;
     try {
       const dir = path.dirname(this.storePath);
       fs.mkdirSync(dir, { recursive: true });
       const serialized = JSON.stringify(
         {
           version: 3,
+          accounts: [...this.accounts],
           rooms: this.snapshotRooms?.() ?? this.savedRooms,
           savedAt: Date.now(),
           sessions: Array.from(this.byToken.values()).map((s) => ({
@@ -372,8 +383,10 @@ export class SessionStore {
       const tmpPath = `${this.storePath}.tmp`;
       fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(tmpPath, this.storePath);
+      return true;
     } catch {
       console.warn('Could not save MahjongNOW profiles and games. Check storage access.');
+      return false;
     }
   }
 
@@ -383,6 +396,53 @@ export class SessionStore {
       this.saveTimer = null;
     }
     this.flushToDisk();
+  }
+
+  emailFor(guestId: string) {
+    return this.emails.get(guestId) ?? null;
+  }
+
+  // Issue a new credential on every identity change, including sign-out.
+  private rotate(session: GuestSession, token = crypto.randomBytes(24).toString('base64url')) {
+    this.byToken.delete(session.token);
+    session.token = token;
+    session.lastSeenAt = Date.now();
+    this.byToken.set(session.token, session);
+  }
+
+  signInVerified(guest: GuestSession, email: string) {
+    if (this.emailFor(guest.guestId)) throw new Error('Already signed in');
+    const id = this.accounts.get(email);
+    const account = id ? this.byGuestId.get(id) : guest;
+    if (!account) throw new Error('Account unavailable');
+    if (!id) {
+      this.accounts.set(email, guest.guestId);
+      this.emails.set(guest.guestId, email);
+    }
+    const oldToken = account.token;
+    this.rotate(account);
+    if (!this.flushToDisk()) {
+      this.rotate(account, oldToken);
+      if (!id) {
+        this.accounts.delete(email);
+        this.emails.delete(guest.guestId);
+      }
+      return null;
+    }
+    return account;
+  }
+
+  signOut(account: GuestSession) {
+    const oldToken = account.token;
+    this.rotate(account);
+    const guest = this.create();
+    if (!this.flushToDisk()) {
+      this.rotate(account, oldToken);
+      this.byToken.delete(guest.token);
+      this.byGuestId.delete(guest.guestId);
+      return null;
+    }
+    return guest;
   }
 
   getByToken(token: string | undefined): GuestSession | null {
@@ -935,8 +995,13 @@ export class SessionStore {
   pruneStale(maxIdleMs: number): number {
     const cutoff = Date.now() - maxIdleMs;
     let removed = 0;
-    for (const [token, s] of this.byToken.entries()) {
+    for (const [token, s] of [...this.byToken.entries()]) {
       if (s.lastSeenAt < cutoff) {
+        if (this.emails.has(s.guestId)) {
+          this.rotate(s);
+          this.scheduleSave();
+          continue;
+        }
         this.byToken.delete(token);
         this.byGuestId.delete(s.guestId);
         removed += 1;
