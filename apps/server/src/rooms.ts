@@ -1307,14 +1307,16 @@ export class RoomManager {
     if (!this.isRoomMemberOrSpectator(room, requester.guestId)) {
       return { ok: false, error: 'Join the table first to adjust settings.' };
     }
+    // Authorize the whole patch before mutating even a shared setting like bot pace.
+    if (room.hostGuestId !== requester.guestId && (input.turnTimerPreset !== undefined ||
+        input.oramaLevel !== undefined || input.partyModifiers !== undefined || input.isPublic !== undefined)) {
+      return { ok: false, error: 'Only the host can change the table rules or visibility.' };
+    }
     if (input.botSpeed === 'chill' || input.botSpeed === 'snappy' || input.botSpeed === 'turbo') {
       room.botSpeed = input.botSpeed;
     }
     let timerChanged = false;
     if (isValidTurnTimerPreset(input.turnTimerPreset)) {
-      if (room.mode === 'private' && room.hostGuestId !== requester.guestId) {
-        return { ok: false, error: 'Only the table host can change the shot clock.' };
-      }
       if (room.turnTimerPreset !== input.turnTimerPreset) {
         room.turnTimerPreset = input.turnTimerPreset;
         timerChanged = true;
@@ -1325,14 +1327,12 @@ export class RoomManager {
         return { ok: false, error: 'Only the table host can change ORAMA tier.' };
       }
       room.oramaLevel = input.oramaLevel;
-      if (room.hand && room.rulesetId === 'orama-18') {
+      if (room.hand && room.rulesetId === 'orama-18' && room.hand.oramaLevel !== input.oramaLevel) {
+        timerChanged = true;
         room.hand = { ...room.hand, oramaLevel: input.oramaLevel, version: room.hand.version + 1 };
       }
     }
     if (typeof input.isPublic === 'boolean') {
-      if (room.hostGuestId !== requester.guestId) {
-        return { ok: false, error: 'Only the table host can change table visibility.' };
-      }
       room.isPublic = input.isPublic;
     }
     if (input.partyModifiers && typeof input.partyModifiers === 'object') {
@@ -1622,11 +1622,15 @@ export class RoomManager {
       return { ok: true, duplicate: true, state: this.projectRoomForGuest(room, actor) };
     }
 
-    // Version guard against stale retries
-    if (
-      options?.expectedVersion !== undefined &&
-      options.expectedVersion !== room.hand.version
-    ) {
+    // Each outstanding claim response bumps the version once. Other eligible
+    // seats may still be acting on the snapshot that opened this same window.
+    const expected = options?.expectedVersion;
+    const claim = room.hand.phase === 'claim' ? room.hand.pendingClaim : null;
+    const concurrentClaim = claim && claim.eligibleSeats.includes(seat) &&
+      claim.responses[seat] === undefined && expected !== undefined &&
+      Number.isInteger(expected) && expected < room.hand.version &&
+      expected >= room.hand.version - Object.keys(claim.responses).length;
+    if (expected !== undefined && expected !== room.hand.version && !concurrentClaim) {
       return {
         ok: false,
         error: 'Table state has moved on. Synced to latest turn.',
@@ -2123,6 +2127,10 @@ export class RoomManager {
     if (room.sockets.delete(ws)) {
       if (room.sockets.size === 0) room.updatedAt = Date.now();
       if (guestId && !this.isGuestConnected(room, guestId)) {
+        if (room.mode === 'solo' && room.hostGuestId === guestId && room.status === 'playing') {
+          this.clearTimers(room);
+          this.paused.add(room.code);
+        }
         // A player who has left must opt in again before another match can start.
         if (room.matchComplete) {
           room.rematchReadyGuests.delete(guestId);

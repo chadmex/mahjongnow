@@ -82,3 +82,38 @@ it('never promotes spectators or auto-plays untimed turns for them', () => {
   rooms.attachSocket(code, socket(), peer);
   expect(rooms.getRoomState(code, peer)?.viewerIsHost).toBe(true);
 });
+
+it('pauses a solo hand on the last owner disconnect even with a spectator watching', () => {
+  const solo = rooms.createRoom(host, 'solo', 'hk-136-v1', { turnTimerPreset: 'standard' });
+  const tab = socket();
+  rooms.attachSocket(solo.roomCode, tab, host);
+  rooms.attachSocket(solo.roomCode, socket(), watcher);
+  rooms.detachSocket(solo.roomCode, tab);
+  vi.advanceTimersByTime(90000);
+  const state = rooms.getRoomState(solo.roomCode, host)!;
+  expect(state.hand?.version).toBe(solo.hand?.version);
+  expect(state.hand?.turnDeadlineAt).toBeNull();
+  rooms.attachSocket(solo.roomCode, socket(), host);
+  expect(rooms.getRoomState(solo.roomCode, host)?.hand?.turnDeadlineAt).toBeGreaterThan(Date.now());
+});
+
+it('rejects spectator rule changes before applying any part of a mixed patch', () => {
+  const solo = rooms.createRoom(host, 'solo');
+  rooms.attachSocket(solo.roomCode, socket(), watcher);
+  const patch = rooms.updateRoomSettings(solo.roomCode, watcher, {
+    turnTimerPreset: 'blitz', botSpeed: 'turbo', partyModifiers: { blitzClock: true },
+  });
+  expect(patch.ok).toBe(false);
+  const after = rooms.getRoomState(solo.roomCode, host)!;
+  expect(after.botSpeed).toBe(solo.botSpeed);
+  expect(after.turnTimerPreset).toBe(solo.turnTimerPreset);
+  expect(after.partyModifiers).toEqual(solo.partyModifiers);
+});
+
+it('keeps the shot clock running after an ORAMA tier update changes the hand version', () => {
+  const id = rooms.createRoom(host, 'private', 'orama-18', { turnTimerPreset: 'standard' }).roomCode;
+  const hand = rooms.startPrivateRoom(id, host).state!.hand!;
+  rooms.updateRoomSettings(id, host, { oramaLevel: 'pemula' });
+  vi.advanceTimersByTime(hand.turnDeadlineAt! - Date.now() + 151);
+  expect(rooms.getRoomState(id, host)?.hand?.version).toBeGreaterThan(hand.version + 1);
+});

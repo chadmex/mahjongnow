@@ -258,9 +258,14 @@ export function useRoomConnection(roomCode: string | null) {
     let attempt = 0;
     let connectSeq = 0;
     let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+    let snapshotTimeout: ReturnType<typeof setTimeout> | null = null;
     let pongTimeout: ReturnType<typeof setTimeout> | null = null;
 
     const clearHeartbeat = () => {
+      if (snapshotTimeout) {
+        clearTimeout(snapshotTimeout);
+        snapshotTimeout = null;
+      }
       if (heartbeatInterval) {
         clearInterval(heartbeatInterval);
         heartbeatInterval = null;
@@ -312,7 +317,7 @@ export function useRoomConnection(roomCode: string | null) {
         setConnectionState('reconnecting');
         connectSocket();
       };
-      pongTimeout = setTimeout(recover, 12000);
+      snapshotTimeout = setTimeout(recover, 12000);
 
       ws.onopen = () => {
         if (cancelled || mySeq !== connectSeq || wsRef.current !== ws) {
@@ -323,9 +328,7 @@ export function useRoomConnection(roomCode: string | null) {
           }
           return;
         }
-        attempt = 0;
-        setConnectionState('connected');
-        clearHeartbeat();
+        // The handshake alone does not mean the room or seat has been restored.
 
         // 20s keepalive heartbeat prevents Render proxy & mobile 4G NATs from silently killing idle sockets!
         heartbeatInterval = setInterval(() => {
@@ -383,6 +386,12 @@ export function useRoomConnection(roomCode: string | null) {
           }
 
           if (msg.type === 'room_state' && msg.state) {
+            if (snapshotTimeout) {
+              clearTimeout(snapshotTimeout);
+              snapshotTimeout = null;
+              attempt = 0;
+              setConnectionState('connected');
+            }
             const incoming = msg.state;
             setRoomState((prev) => mergeIncomingRoomState(incoming, prev));
             setLoadError(null);
@@ -577,11 +586,16 @@ export function useRoomConnection(roomCode: string | null) {
         }
       }
     };
+    const restorePage = (event: PageTransitionEvent) => {
+      if (event.persisted) handleWake();
+    };
+    window.addEventListener('pageshow', restorePage);
     document.addEventListener('visibilitychange', handleWake);
     window.addEventListener('online', handleWake);
 
     return () => {
       cancelled = true;
+      window.removeEventListener('pageshow', restorePage);
       document.removeEventListener('visibilitychange', handleWake);
       window.removeEventListener('online', handleWake);
       cleanupSocket();

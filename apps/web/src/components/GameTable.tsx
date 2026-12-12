@@ -2196,7 +2196,7 @@ export function GameTable({
                                     </div>
                                   </>
                                 )}
-                                {onChangeTurnTimer && (
+                                {room.viewerIsHost && onChangeTurnTimer && (
                                   <>
                                     <div className="mj-auto-popover__section">
                                       {pick('Shot Clock', 'Timer Giliran')}

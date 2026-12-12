@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X, Volume2, VolumeX, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from 'lucide-react';
 import { useTheme } from '../theme/ThemeContext';
 import { APP_LANGUAGE_OPTIONS, useLocale } from '../lib/i18n';
@@ -27,6 +27,21 @@ interface TableSettingsModalProps {
 export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
   const { theme, themeId, setThemeId, prefs, updatePrefs, resetPrefs } = useTheme();
   const { language, setLanguage, t } = useLocale();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const doneRef = useRef<HTMLButtonElement>(null);
+
+  // Keep the focus lifecycle independent of the parent's inline onClose callback.
+  useEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement;
+    closeRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -35,6 +50,15 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
         e.preventDefault();
         e.stopPropagation();
         onClose();
+        return;
+      }
+      if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
+      // Close and Done are always present, even as options appear or become disabled.
+      const active = document.activeElement;
+      const boundary = e.shiftKey ? closeRef.current : doneRef.current;
+      if (active === boundary || !panelRef.current?.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? doneRef.current : closeRef.current)?.focus();
       }
     };
     window.addEventListener('keydown', onKey, true);
@@ -63,7 +87,7 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="mj-modal mj-settings-modal">
+      <div ref={panelRef} className="mj-modal mj-settings-modal">
         <div className="mj-modal-header">
           <div className="mj-modal-title">
             <SlidersHorizontal size={18} />
@@ -78,7 +102,7 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
               </p>
             </div>
           </div>
-          <button type="button" className="mj-icon-btn" onClick={onClose} aria-label="Close settings">
+          <button ref={closeRef} type="button" className="mj-icon-btn" onClick={onClose} aria-label="Close settings">
             <X size={18} />
           </button>
         </div>
@@ -447,7 +471,7 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
               {prefs.soundEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
               Saved automatically
             </span>
-            <button type="button" className="mj-btn mj-btn--primary" onClick={onClose}>
+            <button ref={doneRef} type="button" className="mj-btn mj-btn--primary" onClick={onClose}>
               Done
             </button>
           </div>
