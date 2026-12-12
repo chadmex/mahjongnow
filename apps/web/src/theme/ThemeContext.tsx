@@ -9,7 +9,6 @@ import {
   THEME_LIST,
   TILE_BACK_PRESETS,
   clampTableZoom,
-  tableSurfaceTokens,
 } from './themes';
 import type { TablePreferences, ThemeConfig, ThemeId } from './themes';
 import { soundEngine } from '../lib/sound';
@@ -96,9 +95,17 @@ function applyThemeAndPrefsToDom(config: ThemeConfig, prefs: TablePreferences): 
   root.style.setProperty('--mj-text-scale', String(textScaleVar.scale));
   root.style.setProperty('--mj-table-zoom', String(clampTableZoom(prefs.tableZoom)));
 
-  const tokens = { ...config.tokens, ...tableSurfaceTokens(config.id, prefs.feltColor) };
-  for (const [key, value] of Object.entries(tokens)) {
+  for (const [key, value] of Object.entries(config.tokens)) {
     root.style.setProperty(key, value);
+  }
+
+  if (config.id === 'table-3d' || config.id === 'vr-chaos') {
+    const felt = FELT_PRESETS[prefs.feltColor];
+    root.style.setProperty('--table-felt-bg', felt.swatch);
+    root.style.setProperty(
+      '--table-felt-pattern',
+      `radial-gradient(ellipse at 50% 42%, ${felt.centerHex} 0%, ${felt.swatch} 58%, ${felt.edgeHex} 100%)`,
+    );
   }
 
   const backPreset = TILE_BACK_PRESETS[prefs.tileBack];
@@ -116,10 +123,8 @@ function applyThemeAndPrefsToDom(config: ThemeConfig, prefs: TablePreferences): 
   root.style.setProperty('--table-3d-tilt', depthVars.tiltDeg);
 }
 
-export function ThemeProvider({ children, practice }: { children: React.ReactNode; practice?: boolean }) {
-  const [savedTheme, setSavedTheme] = useState<ThemeId>(readInitialTheme);
-  const [practiceTheme, setPracticeTheme] = useState<ThemeId>('club');
-  const [themeId, setThemeIdState] = practice ? [practiceTheme, setPracticeTheme] : [savedTheme, setSavedTheme];
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const [themeId, setThemeIdState] = useState<ThemeId>(readInitialTheme);
   const [prefs, setPrefsState] = useState<TablePreferences>(readInitialPrefs);
   const theme = THEME_CONFIGS[themeId];
 
@@ -127,23 +132,23 @@ export function ThemeProvider({ children, practice }: { children: React.ReactNod
     applyThemeAndPrefsToDom(theme, prefs);
     soundEngine.setEnabled(prefs.soundEnabled);
     try {
-      if (!practice) window.localStorage.setItem(THEME_STORAGE_KEY, themeId);
+      window.localStorage.setItem(THEME_STORAGE_KEY, themeId);
       window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
     } catch {
       // ignore
     }
-  }, [theme, themeId, prefs, practice]);
+  }, [theme, themeId, prefs]);
 
   const setThemeId = useCallback((nextId: ThemeId) => {
     setThemeIdState(nextId);
-  }, [setThemeIdState]);
+  }, []);
 
   const toggleTheme = useCallback(() => {
     setThemeIdState((prev) => {
       const idx = THEME_LIST.findIndex((t) => t.id === prev);
       return THEME_LIST[(idx + 1) % THEME_LIST.length]!.id;
     });
-  }, [setThemeIdState]);
+  }, []);
 
   const updatePrefs = useCallback((patch: Partial<TablePreferences>) => {
     setPrefsState((prev) => ({ ...prev, ...patch }));

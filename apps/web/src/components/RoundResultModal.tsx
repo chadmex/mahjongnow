@@ -14,6 +14,7 @@ import { computeHandSuperlatives, computeSeatStandings } from '../lib/arcadeRank
 import { useLocale } from '../lib/i18n';
 import { soundEngine } from '../lib/sound';
 import { MahjongTile } from './MahjongTile';
+import { ShameReceiptModal } from './ShameReceiptModal';
 import {
   ChipStackGlyph,
   HankoStamp,
@@ -22,8 +23,6 @@ import {
 } from './icons/ParlorGlyphs';
 import type { ParlorLedgerTab } from './ParlorLedgerModal';
 import { ParlorSponsorSlot } from './ParlorSponsorSlot';
-
-const ShameReceiptModal = React.lazy(() => import('./ShameReceiptModal').then(m => ({ default: m.ShameReceiptModal })));
 
 interface RoundResultModalProps {
   room: ClientRoomState;
@@ -63,15 +62,6 @@ export function RoundResultModal({
 
   const result = room.hand?.result;
   const handNumber = room.hand?.handNumber ?? 0;
-  const rematch = room.rematchState;
-  const viewerVotedRematch = Boolean(rematch?.readyGuestIds.includes(room.viewerGuestId));
-  const multiHumanRematch = Boolean(room.matchComplete && rematch && rematch.humanCount >= 2);
-  const waitingForOfflinePlayer = multiHumanRematch && room.viewerSeat !== null &&
-    Object.values(room.seats).some(seat =>
-      seat.kind === 'human' && seat.seat !== room.viewerSeat && !seat.connected);
-  const doubleSelected = viewerVotedRematch
-    ? Boolean(rematch?.doubleStakesGuestIds.includes(room.viewerGuestId))
-    : doubleStakesOpt;
 
   const standings = useMemo(
     () => computeSeatStandings(room.seats, result?.scoreDeltas ?? null),
@@ -162,7 +152,7 @@ export function RoundResultModal({
 
   // Press Enter to deal next hand immediately
   useEffect(() => {
-    if (!result || peekingBoard || receiptOpen || loadingNext || room.viewerSeat === null || multiHumanRematch) {
+    if (!result || peekingBoard || receiptOpen || loadingNext || room.viewerSeat === null) {
       return;
     }
     const onKey = (e: KeyboardEvent) => {
@@ -175,7 +165,7 @@ export function RoundResultModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [result, peekingBoard, receiptOpen, loadingNext, room.viewerSeat, multiHumanRematch, onNextHand]);
+  }, [result, peekingBoard, receiptOpen, loadingNext, room.viewerSeat, onNextHand]);
 
   if (!result) return null;
 
@@ -189,6 +179,10 @@ export function RoundResultModal({
   const rabbitTiles = room.hand?.rabbitHuntTiles ?? [];
   const showRabbitOption =
     rabbitTiles.length > 0 && (!isWin || (isWin && result.winner !== room.viewerSeat));
+
+  const rematch = room.rematchState;
+  const viewerVotedRematch = Boolean(rematch?.readyGuestIds.includes(room.viewerGuestId));
+  const multiHumanRematch = Boolean(room.matchComplete && rematch && rematch.humanCount >= 2 && onVoteRematch);
 
   // Highlight winning-hand tiles matching the currently popping Fan row!
   const currentFanCode =
@@ -711,22 +705,13 @@ export function RoundResultModal({
 
           {/* Match-End 1-Click Rematch & Double Stakes (加底 ×2) Bar OR Next Hand Footer */}
           <div className="mj-ledger-footer">
-            {waitingForOfflinePlayer && (
-              <p className="mj-rematch-away" role="status">
-                {pick(
-                  'A player is offline. Wait for them or go home and choose Create Room to invite the others.',
-                  'Pemain sedang luring. Tunggu atau kembali ke beranda dan pilih Buat Meja untuk mengundang teman.',
-                  '有玩家離線。可等待對方回來，或回首頁選擇「開設牌桌」再邀請其他人。',
-                )}
-              </p>
-            )}
-            {room.viewerSeat !== null && multiHumanRematch && rematch && onVoteRematch ? (
+            {multiHumanRematch && rematch && onVoteRematch ? (
               <div className="mj-rematch-bar">
                 <button
                   type="button"
                   className={`mj-btn ${viewerVotedRematch ? 'mj-btn--secondary' : 'mj-btn--primary'} mj-btn--lg`}
                   disabled={loadingNext}
-                  onClick={() => onVoteRematch(!viewerVotedRematch, doubleSelected)}
+                  onClick={() => onVoteRematch(!viewerVotedRematch, doubleStakesOpt)}
                 >
                   <RefreshCw size={15} className={loadingNext ? 'mj-spin' : ''} />
                   <span>
@@ -738,8 +723,7 @@ export function RoundResultModal({
                 <label className="mj-rematch-double">
                   <input
                     type="checkbox"
-                    checked={doubleSelected}
-                    disabled={loadingNext}
+                    checked={doubleStakesOpt}
                     onChange={(e) => {
                       const next = e.target.checked;
                       setDoubleStakesOpt(next);
@@ -749,7 +733,7 @@ export function RoundResultModal({
                   <span>加底 ×2 Double Stakes</span>
                 </label>
               </div>
-            ) : room.viewerSeat !== null && !multiHumanRematch ? (
+            ) : room.viewerSeat !== null ? (
               <button
                 type="button"
                 className="mj-btn mj-btn--primary mj-btn--lg"
@@ -797,34 +781,21 @@ export function RoundResultModal({
                   <span>Flip Table</span>
                 </button>
               )}
-              <button type="button" className="mj-btn mj-btn--ghost mj-btn--sm"
-                disabled={loadingNext}
-                onClick={() => {
-                  onExit();
-                  if (waitingForOfflinePlayer) {
-                    requestAnimationFrame(() => document.getElementById('mj-create-room')?.focus());
-                  }
-                }}>
+              <button type="button" className="mj-btn mj-btn--ghost mj-btn--sm" onClick={onExit}>
                 <Home size={14} />
-                <span>{waitingForOfflinePlayer
-                  ? pick('Home to create a room', 'Beranda untuk buat meja', '回首頁開桌')
-                  : pick('Leave Parlor', 'Keluar', '離開牌桌')}</span>
+                <span>Leave Parlor</span>
               </button>
             </div>
           </div>
         </div>
       </div>
 
-      {receiptOpen && (
-        <React.Suspense fallback={null}>
-          <ShameReceiptModal
-            open={receiptOpen}
-            room={room}
-            onClose={() => setReceiptOpen(false)}
-            onReplaySeed={onReplaySeed}
-          />
-        </React.Suspense>
-      )}
+      <ShameReceiptModal
+        open={receiptOpen}
+        room={room}
+        onClose={() => setReceiptOpen(false)}
+        onReplaySeed={onReplaySeed}
+      />
     </>
   );
 }

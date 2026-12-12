@@ -20,8 +20,6 @@ import {
   ApiError,
   createRoom,
   fetchLiveRooms,
-  fetchResumeSeat,
-  type ResumeSeat,
   fetchSession,
   joinRoom,
   startNextHand,
@@ -48,7 +46,6 @@ import { TableMusicPanel } from './components/TableMusicPanel';
 import { TableVoicePanel } from './components/TableVoicePanel';
 import { TableWatchPanel } from './components/TableWatchPanel';
 
-const PracticeTable = lazy(() => import('./components/PracticeTable').then(m => ({ default: m.PracticeTable })));
 const loadGameTable = () => import('./components/GameTable');
 const GameTable = lazy(() => loadGameTable().then((m) => ({ default: m.GameTable })));
 const LobbyView = lazy(() =>
@@ -103,7 +100,7 @@ function readInitialRuleset(): RulesetId {
   return 'hk-136-v1';
 }
 
-function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPractice: (active: boolean) => void }) {
+function MahjongNowApp() {
   const { pick } = useLocale();
   const [roomCode, setRoomCode] = useState<string | null>(() =>
     parseRoomCodeFromPath(window.location.pathname),
@@ -119,16 +116,6 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
   const [selectedStakeTier, setSelectedStakeTier] = useState<StakeTierId>('mong_kok');
   const [selectedIntegrityMode, setSelectedIntegrityMode] =
     useState<MatchIntegrityMode>('parlor_stakes');
-  const [accountEmail, setAccountEmail] = useState<string | null>(null);
-  const [emailEnabled, setEmailEnabled] = useState(false);
-  const [emailPreview, setEmailPreview] = useState(false);
-  useEffect(() => {
-    const changed = (event: StorageEvent) => {
-      if (event.key === 'mahjongnow.identity') window.location.reload();
-    };
-    window.addEventListener('storage', changed);
-    return () => window.removeEventListener('storage', changed);
-  }, []);
   const [guestName, setGuestName] = useState<string>('');
   const [wallet, setWallet] = useState<WalletSummary | null>(null);
   const [avatarStyle, setAvatarStyle] = useState<VrAvatarStyle>({
@@ -153,12 +140,9 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
   const [chaosEvents, setChaosEvents] = useState<IncomingChaosEvent[]>([]);
   const [liveDiceRoll, setLiveDiceRoll] = useState<DiceRollEvent | null>(null);
 
-  // Prefetch the controls, without WebGL, right after Landing paints so clicking Sit & Deal opens instantly
+  // Idle-prefetch 3D GameTable chunk right after Landing paints so clicking Sit & Deal opens instantly
   useEffect(() => {
-    if (roomCode) {
-      void loadGameTable();
-      return;
-    }
+    if (roomCode) return;
     const win = window as unknown as {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
@@ -247,51 +231,6 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
     sendPresence,
     setMediaHandlers,
   } = useRoomConnection(roomCode);
-
-  const [resume, setResume] = useState<ResumeSeat | null>(null);
-  const [checkingSeat, setCheckingSeat] = useState(false);
-  useEffect(() => {
-    const key = 'mahjongnow.lastSeat';
-    let generation = 0;
-    setCheckingSeat(false);
-    try {
-      if (roomCode) {
-        setResume(null);
-        if (roomState?.roomCode === roomCode && roomState.viewerSeat !== null) {
-          localStorage.setItem(key, roomCode);
-        }
-        return;
-      }
-    } catch {
-      // Storage is optional in private browsing.
-    }
-    if (roomCode || !guestName) return;
-    const refresh = async (event?: Event) => {
-      if (event?.type === 'visibilitychange' && document.hidden) return;
-      const request = ++generation;
-      try {
-        const code = localStorage.getItem(key);
-        if (!code) return setResume(null);
-        const seat = await fetchResumeSeat(code);
-        if (request !== generation || localStorage.getItem(key) !== code) return;
-        setResume(seat);
-        if (!seat) localStorage.removeItem(key);
-      } catch {
-        // Keep the last seat through temporary network failures.
-      }
-    };
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === key || event.key === null) void refresh();
-    };
-    void refresh();
-    window.addEventListener('storage', onStorage);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      generation++;
-      window.removeEventListener('storage', onStorage);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [roomCode, roomState?.roomCode, roomState?.viewerSeat, guestName]);
 
   useEffect(() => {
     setChaosEvents([]);
@@ -398,16 +337,15 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
 
   useEffect(() => {
     const onPopState = () => {
-      setPractice(false);
       setRoomCode(parseRoomCodeFromPath(window.location.pathname));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [setPractice]);
+  }, []);
 
   // Keep Live Tables count fresh while on the Landing screen
   useEffect(() => {
-    if (roomCode || practice) return;
+    if (roomCode) return;
     let active = true;
     const poll = () => {
       void fetchLiveRooms()
@@ -424,17 +362,13 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
       active = false;
       window.clearInterval(id);
     };
-  }, [roomCode, practice]);
+  }, [roomCode]);
 
   // Initialize guest session & auto-verify Stripe checkout return (language defaults strictly to English unless chosen in Settings)
   useEffect(() => {
     void fetchSession()
       .then(async (profile) => {
         setGuestName(profile.name);
-        setAccountEmail(profile.email ?? null);
-        setEmailPreview(Boolean(profile.emailPreview));
-        const showPreview = new URLSearchParams(window.location.search).get('login') === 'preview';
-        setEmailEnabled(Boolean(profile.emailLoginEnabled && (!profile.emailPreview || showPreview)));
         if (profile.avatarStyle) {
           setAvatarStyle(profile.avatarStyle);
         }
@@ -471,12 +405,11 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
   }, [roomState?.viewerName]);
 
   const navigateToRoom = useCallback((code: string) => {
-    setPractice(false);
     const upper = code.toUpperCase();
     window.history.pushState({}, '', `/room/${upper}`);
     setRoomCode(upper);
     setRoomActionErr(null);
-  }, [setPractice]);
+  }, []);
 
   const navigateHome = useCallback(() => {
     window.history.pushState({}, '', '/');
@@ -512,7 +445,6 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
   );
 
   const handlePlaySolo = useCallback(async () => {
-    void loadGameTable();
     setBusyMode('solo');
     setLandingError(null);
     try {
@@ -673,7 +605,7 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
       setRoomActionErr(null);
       try {
         const created = await createRoom('solo', guestName, targetRuleset, {
-          seed: seed || undefined,
+          seed,
           stakeTier: 'street',
           integrityMode: 'parlor_stakes',
         });
@@ -883,43 +815,8 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
 
   return (
     <div className="mj-app-root">
-      {practice && !roomCode ? (
-        <Suspense fallback={<div className="mj-loading-screen">Dealing…</div>}>
-          <PracticeTable rulesetId={selectedRuleset} oramaLevel={selectedOramaLevel}
-            onGoHome={() => setPractice(false)} onOpenLearn={() => setLearnOpen(true)}
-            onOpenSettings={() => setSettingsOpen(true)} />
-        </Suspense>
-      ) : !roomCode ? (
+      {!roomCode ? (
         <LandingView
-          accountEmail={accountEmail}
-          emailEnabled={emailEnabled}
-          emailPreview={emailPreview}
-          resumeCard={resume && (
-            <button type="button" className="mj-resume" disabled={busyMode !== null || checkingSeat}
-              aria-busy={checkingSeat}
-              onClick={async event => {
-                const button = event.currentTarget;
-                setCheckingSeat(true);
-                try {
-                  const seat = await fetchResumeSeat(resume.code);
-                  if (!button.isConnected || localStorage.getItem('mahjongnow.lastSeat') !== resume.code) return;
-                  if (seat) navigateToRoom(seat.code);
-                  else {
-                    setResume(null);
-                    localStorage.removeItem('mahjongnow.lastSeat');
-                    setLandingError(pick('This table has expired.', 'Meja ini kedaluwarsa.', '牌桌已過期。'));
-                  }
-                } catch {
-                  if (button.isConnected) setLandingError(pick('Could not reconnect. Try again.', 'Coba lagi.', '連線失敗，請重試。'));
-                } finally {
-                  setCheckingSeat(false);
-                }
-              }}>
-              <span>{pick('Resume table', 'Kembali ke meja', '返回牌桌')} <strong>{resume.code}</strong></span>
-              <span>{resume.hand == null ? pick('Lobby', 'Lobi', '大廳') :
-                pick(`Hand ${resume.hand}`, `Ronde ${resume.hand}`, `第 ${resume.hand} 局`)} →</span>
-            </button>
-          )}
           guestName={guestName}
           wallet={wallet}
           selectedRuleset={selectedRuleset}
@@ -933,7 +830,6 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
           onSelectStakeTier={setSelectedStakeTier}
           onSelectIntegrityMode={setSelectedIntegrityMode}
           onUpdateGuestName={handleUpdateGuestName}
-          onPractice={() => setPractice(true)}
           onPlaySolo={handlePlaySolo}
           onCreatePrivate={handleCreatePrivate}
           onStartCageMatch={handleStartCageMatch}
@@ -1054,11 +950,10 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
             onExtendTurn={sendTurnExtend}
             onThrowDice={handleThrowDice}
             onVoiceEffect={voice.triggerVoiceEffect}
-            onStartSolo={() => void handleReplaySeed('', roomState.rulesetId)}
             onReplaySeed={handleReplaySeed}
             onToggleVoiceMute={voice.inVoice ? voice.toggleMute : undefined}
             loadingNext={loadingNext}
-            takingSeat={roomActionBusy || busyMode !== null}
+            takingSeat={roomActionBusy}
             hideSponsor={ledgerOpen || dailyPuzzleOpen}
           />
         </Suspense>
@@ -1110,11 +1005,10 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
 }
 
 export default function App() {
-  const [practice, setPractice] = useState(false);
   return (
     <LocaleProvider>
-      <ThemeProvider practice={practice}>
-        <MahjongNowApp practice={practice} setPractice={setPractice} />
+      <ThemeProvider>
+        <MahjongNowApp />
       </ThemeProvider>
     </LocaleProvider>
   );

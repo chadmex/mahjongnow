@@ -1,12 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect } from 'react';
 import { X, Volume2, VolumeX, RotateCcw, SlidersHorizontal, ZoomIn, ZoomOut } from 'lucide-react';
 import { useTheme } from '../theme/ThemeContext';
 import { APP_LANGUAGE_OPTIONS, useLocale } from '../lib/i18n';
 import {
   DEPTH_LEVEL_VARS,
   FELT_LIST,
-  SIGNATURE_TABLES,
-  TILE_BACK_PRESETS,
   MAX_TABLE_ZOOM,
   MIN_TABLE_ZOOM,
   TEXT_SCALE_VARS,
@@ -17,7 +15,6 @@ import {
 import type { DepthLevel, TextScaleId, TileStyleId } from '../theme/themes';
 import { soundEngine } from '../lib/sound';
 import { MahjongTile } from './MahjongTile';
-import '../theme/signature.css';
 
 interface TableSettingsModalProps {
   open: boolean;
@@ -25,23 +22,8 @@ interface TableSettingsModalProps {
 }
 
 export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
-  const { theme, themeId, setThemeId, prefs, updatePrefs, resetPrefs } = useTheme();
+  const { themeId, setThemeId, prefs, updatePrefs, resetPrefs } = useTheme();
   const { language, setLanguage, t } = useLocale();
-  const panelRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const doneRef = useRef<HTMLButtonElement>(null);
-
-  // Keep the focus lifecycle independent of the parent's inline onClose callback.
-  useEffect(() => {
-    if (!open) return;
-    const opener = document.activeElement;
-    closeRef.current?.focus({ preventScroll: true });
-    return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) {
-        opener.focus({ preventScroll: true });
-      }
-    };
-  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -50,15 +32,6 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
         e.preventDefault();
         e.stopPropagation();
         onClose();
-        return;
-      }
-      if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
-      // Close and Done are always present, even as options appear or become disabled.
-      const active = document.activeElement;
-      const boundary = e.shiftKey ? closeRef.current : doneRef.current;
-      if (active === boundary || !panelRef.current?.contains(active)) {
-        e.preventDefault();
-        (e.shiftKey ? doneRef.current : closeRef.current)?.focus();
       }
     };
     window.addEventListener('keydown', onKey, true);
@@ -87,7 +60,7 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div ref={panelRef} className="mj-modal mj-settings-modal">
+      <div className="mj-modal mj-settings-modal">
         <div className="mj-modal-header">
           <div className="mj-modal-title">
             <SlidersHorizontal size={18} />
@@ -102,7 +75,7 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
               </p>
             </div>
           </div>
-          <button ref={closeRef} type="button" className="mj-icon-btn" onClick={onClose} aria-label="Close settings">
+          <button type="button" className="mj-icon-btn" onClick={onClose} aria-label="Close settings">
             <X size={18} />
           </button>
         </div>
@@ -264,50 +237,21 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
             </div>
           </div>
 
-          {/* A finish can change without switching the player's view or camera. */}
+          {/* 2. 3D Table Felt Surface */}
           <div className="mj-setting-row">
             <div className="mj-setting-label">
-              <strong>{t('Signature tables', 'Meja pilihan', '精選牌桌')}</strong>
-              <span>{t(
-                'Pick a felt, frame and matching tile backs. Your view stays the same.',
-                'Pilih kain, bingkai dan warna belakang ubin tanpa mengubah tampilan.',
-                '一鍵搭配桌布、桌框與牌背，保留目前視角。',
-              )}</span>
+              <strong>3D Table Felt &amp; Wood</strong>
+              <span>Red Room crimson, Imperial Jade, Midnight Navy, or Obsidian</span>
             </div>
-            <div className="mj-signatures">
-              {Object.values(SIGNATURE_TABLES).map((table) => (
-                <button key={table.id} type="button"
-                  aria-pressed={prefs.feltColor === table.id}
-                  className="mj-signature"
-                  onClick={() => {
-                    updatePrefs({ feltColor: table.id, tileBack: table.tileBack });
-                    soundEngine.playSelect();
-                  }}>
-                  <span aria-hidden="true" className="mj-signature__sample" style={{
-                    background: `radial-gradient(ellipse, ${table.centerHex}, ${table.edgeHex})`,
-                    borderColor: table.woodHex,
-                    boxShadow: `inset 0 0 0 1px ${table.trimHex}`,
-                  }}>
-                    <span style={{ background: TILE_BACK_PRESETS[table.tileBack].backTop }} />
-                  </span>
-                  {table.label}
-                </button>
-              ))}
-            </div>
-            <div className="mj-swatch-group" role="group" aria-label="Standard surfaces">
-              {theme.perspective !== 'webgl-3d' ? (
-                <button type="button" className="mj-swatch-btn"
-                  aria-pressed={FELT_LIST.some(felt => felt.id === prefs.feltColor)}
-                  onClick={() => updatePrefs({ feltColor: 'crimson' })}>
-                  {t('Original surface', 'Permukaan asli', '原始桌面')}
-                </button>
-              ) : FELT_LIST.map((felt) => {
+            <div className="mj-swatch-group" role="radiogroup" aria-label="3D Table Felt">
+              {FELT_LIST.map((felt) => {
                 const active = prefs.feltColor === felt.id;
                 return (
                   <button
                     key={felt.id}
                     type="button"
-                    aria-pressed={active}
+                    role="radio"
+                    aria-checked={active}
                     className={`mj-swatch-btn ${active ? 'is-active' : ''}`}
                     onClick={() => {
                       updatePrefs({ feltColor: felt.id });
@@ -467,11 +411,11 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
             <span>Reset Defaults</span>
           </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="mj-muted-inline mj-saved-note">
+            <span className="mj-muted-inline" style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               {prefs.soundEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
               Saved automatically
             </span>
-            <button ref={doneRef} type="button" className="mj-btn mj-btn--primary" onClick={onClose}>
+            <button type="button" className="mj-btn mj-btn--primary" onClick={onClose}>
               Done
             </button>
           </div>

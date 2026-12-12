@@ -97,7 +97,6 @@ export function LobbyView({
 }: LobbyViewProps) {
   const { isIndo, t } = useLocale();
   const [copied, setCopied] = useState(false);
-  const [manualCopy, setManualCopy] = useState(false);
   const [nameInput, setNameInput] = useState(guestName);
   const nameDirtyRef = useRef(false);
   const [lobbyChatInput, setLobbyChatInput] = useState('');
@@ -139,10 +138,8 @@ export function LobbyView({
     try {
       await navigator.clipboard.writeText(inviteUrl);
     } catch {
-      setManualCopy(true);
-      return;
+      // ignore
     }
-    setManualCopy(false);
     setCopied(true);
     soundEngine.playSelect();
     window.setTimeout(() => setCopied(false), 2000);
@@ -188,7 +185,7 @@ export function LobbyView({
               <span>Take {wind.en} Seat</span>
             </button>
           ) : (
-            <span className="mj-parlor-seat__bot-hint">{t('Open seat', 'Kursi kosong', '空位')}</span>
+            <span className="mj-parlor-seat__bot-hint">House regular fills on deal</span>
           )
         ) : (
           <div className="mj-parlor-seat__occupant">
@@ -200,11 +197,6 @@ export function LobbyView({
               {p.seatWallet && <KowloonSealBadge tierId={p.seatWallet.tierId} size={18} />}
               <strong className="mj-parlor-seat__name">{p.name}</strong>
             </div>
-            {p.kind === 'human' && !p.connected && !isMe && (
-              <span className="mj-seat-reconnecting" role="status">
-                {t('Reconnecting…', 'Menyambungkan…', '重新連線中…')}
-              </span>
-            )}
             {p.seatWallet?.rivalWhisper && (
               <div className="mj-parlor-seat__whisper">{p.seatWallet.rivalWhisper}</div>
             )}
@@ -275,21 +267,11 @@ export function LobbyView({
                 </span>
                 <h1 className="mj-lobby-stage-title">
                   {room.viewerSeat !== null
-                    ? room.isPublic === false
-                      ? t('Invite-only table', 'Meja undangan', '私人牌桌')
-                      : t('Public table', 'Meja publik', '公開牌桌')
+                    ? 'Private Parlor Ready'
                     : room.canJoin
                       ? 'Choose Your Wind'
                       : 'Table Closed'}
                 </h1>
-                <div className="mj-seat-meter" role="status">
-                  <span aria-hidden="true">
-                    {Object.values(room.seats).map((seat, i) => (
-                      <i key={i} className={seat.kind !== 'empty' ? 'is-filled' : ''} />
-                    ))}
-                  </span>
-                  {t(`${4 - openCount} of 4 seated`, `${4 - openCount} dari 4 terisi`, `已入座 ${4 - openCount} / 4`)}
-                </div>
               </div>
 
               {/* Stamped Table Ticket with 1-Click Copy */}
@@ -302,19 +284,12 @@ export function LobbyView({
               >
                 <span className="mj-table-ticket__label">INVITE CODE</span>
                 <strong className="mj-tabular">{room.roomCode}</strong>
-                <span className="mj-table-ticket__copy" aria-live="polite">
+                <span className="mj-table-ticket__copy">
                   {copied ? <Check size={12} /> : <Copy size={12} />}
                   <span>{copied ? 'Link Copied' : 'Copy Link'}</span>
                 </span>
               </button>
             </div>
-
-            {manualCopy && (
-              <label className="mj-manual-invite">
-                {t('Select and copy this link', 'Pilih dan salin tautan ini', '請選取並複製此連結')}
-                <input className="mj-input" readOnly value={inviteUrl} autoFocus onFocus={e => e.target.select()} />
-              </label>
-            )}
 
             {room.viewerSeat === null && room.joinBlockedReason && (
               <div className="mj-banner mj-banner--warn" role="alert">
@@ -385,7 +360,7 @@ export function LobbyView({
                   </button>
                   <span className="mj-lobby-deal-caption">
                     {openCount > 0
-                      ? t(`Bots will fill ${openCount} open seat${openCount > 1 ? 's' : ''} when you deal.`, `Bot akan mengisi ${openCount} kursi kosong saat mulai.`, `開局時，電腦將補上 ${openCount} 個空位。`)
+                      ? `${openCount} open seat${openCount > 1 ? 's' : ''} will be filled by house regulars`
                       : 'All four wind seats filled — full human table (1.25× Seal RP)'}
                   </span>
                 </div>
