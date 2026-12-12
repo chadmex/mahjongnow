@@ -337,6 +337,19 @@ export function updateRoomRuleset(
   });
 }
 
+export interface ResumeSeat {
+  code: string;
+  hand?: number;
+}
+
+export async function fetchResumeSeat(code: string): Promise<ResumeSeat | null> {
+  await ensureSession();
+  const result = await requestJson<{ resume: ResumeSeat | null }>(
+    `/api/resume/${encodeURIComponent(code)}`,
+  );
+  return result.resume;
+}
+
 export function fetchRoom(code: string): Promise<ClientRoomState> {
   return ensureSession().then(() =>
     requestJson<ClientRoomState>(`/api/rooms/${encodeURIComponent(code)}`),

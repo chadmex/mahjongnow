@@ -639,6 +639,13 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     },
   );
 
+  // Missing rooms and seats owned by other guests have the same empty response.
+  app.get<{ Params: { code: string } }>('/api/resume/:code', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    reply.header('Cache-Control', 'private, no-store');
+    return { resume: rooms.getResumeSeat(request.params.code, session.guestId) };
+  });
+
   // Get room state
   app.get<{ Params: { code: string } }>('/api/rooms/:code', async (request, reply) => {
     const session = resolveSession(request, reply);

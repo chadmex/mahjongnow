@@ -987,6 +987,12 @@ export class RoomManager {
     return { ok: true, state: this.projectRoomForGuest(room, requester) };
   }
 
+  getResumeSeat(code: string, guestId: string) {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room || this.findSeatForGuest(room, guestId) === null) return null;
+    return { code: room.code, hand: room.hand?.handNumber };
+  }
+
   getRoomState(code: string, viewer: GuestSession): ClientRoomState | null {
     const room = this.rooms.get(code.toUpperCase());
     if (!room) return null;

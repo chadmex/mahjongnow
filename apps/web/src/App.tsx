@@ -20,7 +20,8 @@ import {
   ApiError,
   createRoom,
   fetchLiveRooms,
-  fetchRoom,
+  fetchResumeSeat,
+  type ResumeSeat,
   fetchSession,
   joinRoom,
   startNextHand,
@@ -233,10 +234,12 @@ function MahjongNowApp() {
     setMediaHandlers,
   } = useRoomConnection(roomCode);
 
-  const [resume, setResume] = useState<{ code: string; hand?: number } | null>(null);
+  const [resume, setResume] = useState<ResumeSeat | null>(null);
+  const [checkingSeat, setCheckingSeat] = useState(false);
   useEffect(() => {
     const key = 'mahjongnow.lastSeat';
-    let cancelled = false;
+    let generation = 0;
+    setCheckingSeat(false);
     try {
       if (roomCode) {
         setResume(null);
@@ -245,18 +248,35 @@ function MahjongNowApp() {
         }
         return;
       }
-      const code = localStorage.getItem(key);
-      if (!code || !guestName) return;
-      void fetchRoom(code).then(state => {
-        if (cancelled || state.viewerSeat === null) return;
-        setResume({ code: state.roomCode, hand: state.hand?.handNumber });
-      }).catch(() => {
-        // The last table may have expired. Keep normal play available.
-      });
     } catch {
       // Storage is optional in private browsing.
     }
-    return () => { cancelled = true; };
+    if (roomCode || !guestName) return;
+    const refresh = async () => {
+      if (document.hidden) return;
+      const request = ++generation;
+      try {
+        const code = localStorage.getItem(key);
+        if (!code) return setResume(null);
+        const seat = await fetchResumeSeat(code);
+        if (request !== generation || localStorage.getItem(key) !== code) return;
+        setResume(seat);
+        if (!seat) localStorage.removeItem(key);
+      } catch {
+        // Keep the last seat through temporary network failures.
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === key || event.key === null) void refresh();
+    };
+    void refresh();
+    window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      generation++;
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [roomCode, roomState?.roomCode, roomState?.viewerSeat, guestName]);
 
   useEffect(() => {
@@ -845,8 +865,26 @@ function MahjongNowApp() {
       {!roomCode ? (
         <LandingView
           resumeCard={resume && (
-            <button type="button" className="mj-resume" disabled={busyMode !== null}
-              onClick={() => navigateToRoom(resume.code)}>
+            <button type="button" className="mj-resume" disabled={busyMode !== null || checkingSeat}
+              aria-busy={checkingSeat}
+              onClick={async event => {
+                const button = event.currentTarget;
+                setCheckingSeat(true);
+                try {
+                  const seat = await fetchResumeSeat(resume.code);
+                  if (!button.isConnected || localStorage.getItem('mahjongnow.lastSeat') !== resume.code) return;
+                  if (seat) navigateToRoom(seat.code);
+                  else {
+                    setResume(null);
+                    localStorage.removeItem('mahjongnow.lastSeat');
+                    setLandingError(pick('This table has expired.', 'Meja ini kedaluwarsa.', '牌桌已過期。'));
+                  }
+                } catch {
+                  if (button.isConnected) setLandingError(pick('Could not reconnect. Try again.', 'Coba lagi.', '連線失敗，請重試。'));
+                } finally {
+                  setCheckingSeat(false);
+                }
+              }}>
               <span>{pick('Resume table', 'Kembali ke meja', '返回牌桌')} <strong>{resume.code}</strong></span>
               <span>{resume.hand == null ? pick('Lobby', 'Lobi', '大廳') :
                 pick(`Hand ${resume.hand}`, `Ronde ${resume.hand}`, `第 ${resume.hand} 局`)} →</span>

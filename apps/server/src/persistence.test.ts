@@ -95,3 +95,25 @@ it('resumes a paused table when a connected observer takes over a bot', async ()
   expect(result.state?.viewerSeat).toBe(1);
   expect(result.state?.hand?.turnDeadlineAt).toBeGreaterThan(Date.now());
 });
+
+it('returns only a saved seat summary and treats expired or unrelated rooms identically', async () => {
+  const { app, rooms, sessions } = await boot();
+  const guest = sessions.create('Owner');
+  const peer = sessions.create('Other');
+  const code = rooms.createRoom(guest, 'private', 'hk-136-v1', { isPublic: false }).roomCode;
+  async function resume(token: string) {
+    const result = await app.inject({
+      method: 'GET', url: '/api/resume/' + code,
+      headers: { 'x-mahjongnow-session': token },
+    });
+    expect(result.statusCode).toBe(200);
+    expect(result.headers['cache-control']).toBe('private, no-store');
+    return result.json();
+  }
+  expect(await resume(guest.token)).toEqual({ resume: { code } });
+  rooms.startPrivateRoom(code, guest);
+  expect(await resume(guest.token)).toEqual({ resume: { code, hand: 1 } });
+  expect(await resume(peer.token)).toEqual({ resume: null });
+  rooms.pruneIdleRooms(-1);
+  expect(await resume(guest.token)).toEqual({ resume: null });
+});
