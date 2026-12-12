@@ -4,7 +4,7 @@ import { emailAccount } from '../lib/api';
 import { useLocale } from '../lib/i18n';
 import './emailAccount.css';
 
-export function EmailAccount({ email }: { email: string | null }) {
+export function EmailAccount({ email, preview }: { email: string | null; preview?: boolean }) {
   const { t } = useLocale();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -55,6 +55,8 @@ export function EmailAccount({ email }: { email: string | null }) {
       <h2 id="email-heading">{email ? t('Your account', 'Akun Anda', '你的帳戶') :
         sent ? t('Check your inbox', 'Periksa email', '查看信箱') :
         t('Sign in or register', 'Masuk atau daftar', '登入或註冊')}</h2>
+      {preview && <p><strong>Private preview</strong> ? Only the test inbox can receive codes.
+        Accounts may reset when the server restarts.</p>}
       {email ? <p>{email}</p> : sent ?
         <p role="status">{t('We sent a 6-digit code to', 'Kode 6 digit dikirim ke', '六位數驗證碼已寄至')} <b>{address}</b>.
           {' '}{t('It expires in 10 minutes.', 'Berlaku 10 menit.', '有效期限為 10 分鐘。')}</p> :

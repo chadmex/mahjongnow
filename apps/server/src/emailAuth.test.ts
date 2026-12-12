@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -130,4 +131,17 @@ it('revokes the previous signed-in browser after a successful login elsewhere', 
   expect(response.statusCode).toBe(200);
   expect(sessions.getByToken(original)).toBeNull();
   expect(sessions.getByToken(response.headers[SESSION_HEADER_NAME] as string)).toBe(account);
+});
+
+it('limits preview delivery to the configured inbox even on a direct API request', async () => {
+  server = await buildServer({
+    previewInboxHash: createHash('sha256').update(email).digest('hex'),
+    sendEmailCode: async (_, code) => { delivered.push(code); },
+  });
+  const profile = (await server.app.inject({ url: '/api/session' })).json();
+  expect(profile.emailPreview).toBe(true);
+  expect((await post('code', profile.wsToken, undefined, 'other@example.com')).statusCode).toBe(403);
+  expect(delivered).toHaveLength(0);
+  expect((await post('code', profile.wsToken)).statusCode).toBe(200);
+  expect(delivered).toHaveLength(1);
 });

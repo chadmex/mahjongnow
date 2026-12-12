@@ -120,6 +120,7 @@ function MahjongNowApp() {
     useState<MatchIntegrityMode>('parlor_stakes');
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
   const [emailEnabled, setEmailEnabled] = useState(false);
+  const [emailPreview, setEmailPreview] = useState(false);
   useEffect(() => {
     const changed = (event: StorageEvent) => {
       if (event.key === 'mahjongnow.identity') window.location.reload();
@@ -426,7 +427,9 @@ function MahjongNowApp() {
       .then(async (profile) => {
         setGuestName(profile.name);
         setAccountEmail(profile.email ?? null);
-        setEmailEnabled(Boolean(profile.emailLoginEnabled));
+        setEmailPreview(Boolean(profile.emailPreview));
+        const showPreview = new URLSearchParams(window.location.search).get('login') === 'preview';
+        setEmailEnabled(Boolean(profile.emailLoginEnabled && (!profile.emailPreview || showPreview)));
         if (profile.avatarStyle) {
           setAvatarStyle(profile.avatarStyle);
         }
@@ -877,6 +880,7 @@ function MahjongNowApp() {
         <LandingView
           accountEmail={accountEmail}
           emailEnabled={emailEnabled}
+          emailPreview={emailPreview}
           resumeCard={resume && (
             <button type="button" className="mj-resume" disabled={busyMode !== null || checkingSeat}
               aria-busy={checkingSeat}

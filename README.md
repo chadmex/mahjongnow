@@ -81,3 +81,12 @@ browser session. A resend replaces that session's prior code. Requests are
 limited per address, session, IP and server. Pending codes and rate limits are
 in memory and reset on restart. Stored profiles include email addresses and
 session credentials. Restrict access to the storage directory and its backups.
+
+### Owner-only preview
+
+With the Resend test sender, set `MAHJONG_PREVIEW_INBOX_SHA256` to the lowercase hex
+SHA-256 digest of the trimmed, lowercased Resend account email address. The server
+checks that restriction before sending any code. Open `/?login=preview` and select
+**Sign in / Register**. The link alone grants no access. The test sender stays
+disabled without the restriction. For public launch, configure durable storage,
+switch to a verified sender, and remove the preview hash.

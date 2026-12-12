@@ -40,6 +40,7 @@ import { ParlorSponsorSlot } from './ParlorSponsorSlot';
 interface LandingViewProps {
   accountEmail: string | null;
   emailEnabled: boolean;
+  emailPreview: boolean;
   resumeCard?: React.ReactNode;
   guestName: string;
   wallet: WalletSummary | null;
@@ -92,6 +93,7 @@ export function LandingView({
   resumeCard,
   accountEmail,
   emailEnabled,
+  emailPreview,
   guestName,
   wallet,
   selectedRuleset,
@@ -267,7 +269,7 @@ export function LandingView({
                 </button>
               </div>
             )}
-            {(emailEnabled || accountEmail) && <EmailAccount email={accountEmail} />}
+            {(emailEnabled || accountEmail) && <EmailAccount email={accountEmail} preview={emailPreview} />}
           </nav>
         </div>
       </header>

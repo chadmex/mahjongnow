@@ -30,6 +30,7 @@ export interface GuestProfile {
   wsToken?: string;
   email?: string | null;
   emailLoginEnabled?: boolean;
+  emailPreview?: boolean;
   wallet?: WalletSummary | null;
   detectedCountry?: string | null;
   suggestedLocale?: LocalePair;

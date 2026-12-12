@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { EmailCodes, normalizeEmail, resendSender, type CodeSender } from './emailAuth.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,6 +50,7 @@ export interface BuildServerOptions {
   serveStaticDir?: string;
   corsOrigins?: string[];
   sendEmailCode?: CodeSender;
+  previewInboxHash?: string;
 }
 
 function parseAllowedOrigins(explicit?: string[]): string[] {
@@ -105,7 +107,10 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
   rooms.restoreRooms(sessions.bindRooms(() => rooms.snapshotRooms()));
   const allowedOrigins = parseAllowedOrigins(options.corsOrigins);
   const sender = options.sendEmailCode ?? resendSender();
-  const codes = sender ? new EmailCodes(sender) : null;
+  const previewHash = options.previewInboxHash ?? (options.sendEmailCode ? undefined :
+    process.env.MAHJONG_PREVIEW_INBOX_SHA256?.trim());
+  const testSender = !options.sendEmailCode && /@resend\.dev>?$/i.test(process.env.MAHJONG_EMAIL_FROM?.trim() ?? '');
+  const codes = sender && (!testSender || previewHash) ? new EmailCodes(sender) : null;
   // 30-day session retention so persistent chips, Kowloon Seals & Nemesis ledgers survive across weeks!
   const sessionGcTimer = setInterval(() => {
     sessions.pruneStale(30 * 24 * 60 * 60 * 1000);
@@ -242,6 +247,9 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     if (!guest || sessions.emailFor(guest.guestId)) return reply.code(401).send({ error: 'Refresh and try again.' });
     const email = normalizeEmail(request.body?.email);
     if (!email) return reply.code(400).send({ error: 'Enter a valid email address.' });
+    if (previewHash && createHash('sha256').update(email).digest('hex') !== previewHash) {
+      return reply.code(403).send({ error: 'This preview is limited to the registered test inbox.' });
+    }
     try {
       if (!await codes.issue(guest.token, email, request.ip)) {
         return reply.code(429).send({ error: 'Too many codes requested. Please wait before trying again.' });
@@ -286,6 +294,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       wallet: sessions.getWalletSummary(session.guestId),
       email: sessions.emailFor(session.guestId),
       emailLoginEnabled: Boolean(codes),
+      emailPreview: Boolean(codes && previewHash),
       detectedCountry: geo.country,
       suggestedLocale: geo.suggestedLocale,
     };
