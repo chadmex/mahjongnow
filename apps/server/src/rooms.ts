@@ -322,6 +322,8 @@ interface RoomRecord {
   raidTimer: ReturnType<typeof setTimeout> | null;
   raidBombBotTimer: ReturnType<typeof setTimeout> | null;
   rouletteTimer: ReturnType<typeof setTimeout> | null;
+  awayTimers: Map<string, ReturnType<typeof setTimeout> | null>;
+  awayTurn: { hand: HandState; timer: ReturnType<typeof setTimeout> } | null;
   disconnectGraceTimers: Map<string, ReturnType<typeof setTimeout>>;
   botSpeed: BotSpeedMode;
   partyModifiers: PartyModifiers;
@@ -571,6 +573,7 @@ export class RoomManager {
         this.clearRaidTimer(room);
         for (const t of room.disconnectGraceTimers.values()) clearTimeout(t);
         room.disconnectGraceTimers.clear();
+        this.clearAwayTimers(room);
         this.rooms.delete(code);
         removed += 1;
       }
@@ -585,6 +588,7 @@ export class RoomManager {
       this.clearRaidTimer(room);
       for (const t of room.disconnectGraceTimers.values()) clearTimeout(t);
       room.disconnectGraceTimers.clear();
+      this.clearAwayTimers(room);
       for (const ws of room.sockets.keys()) {
         try {
           ws.close();
@@ -754,6 +758,8 @@ export class RoomManager {
       raidTimer: null,
       raidBombBotTimer: null,
       rouletteTimer: null,
+      awayTimers: new Map(),
+      awayTurn: null,
       disconnectGraceTimers: new Map(),
       botSpeed: options?.botSpeed ?? 'snappy',
       partyModifiers: options?.partyModifiers ?? {},
@@ -2028,6 +2034,7 @@ export class RoomManager {
     if (!room) return;
     const guestId = room.sockets.get(ws);
     if (room.sockets.delete(ws)) {
+      if (room.sockets.size === 0) room.updatedAt = Date.now();
       if (guestId && !this.isGuestConnected(room, guestId)) {
         // Clear any stuck live presence (drawing/grabbing/typing) immediately on disconnect!
         const seatIdx = this.findSeatForGuest(room, guestId);
@@ -3571,7 +3578,58 @@ export class RoomManager {
     return true;
   }
 
+  private clearAwayTimers(room: RoomRecord): void {
+    for (const timer of room.awayTimers.values()) if (timer) clearTimeout(timer);
+    room.awayTimers.clear();
+    if (room.awayTurn) clearTimeout(room.awayTurn.timer);
+    room.awayTurn = null;
+  }
+
+  // A null timer marks a seat whose reconnect window has elapsed.
+  private reconcilePresence(room: RoomRecord): void {
+    if (room.mode !== 'private') return;
+    const humans = Object.values(room.seats).filter(slot => slot.kind === 'human');
+    let successor: SeatSlot | undefined;
+    for (const slot of humans) {
+      const id = slot.guestId!;
+      if (this.isGuestConnected(room, id)) {
+        successor ??= slot;
+        const timer = room.awayTimers.get(id);
+        if (timer) clearTimeout(timer);
+        room.awayTimers.delete(id);
+      } else if (!room.awayTimers.has(id)) {
+        room.awayTimers.set(id, setTimeout(() => {
+          room.awayTimers.set(id, null);
+          this.broadcastRoom(room);
+        }, 15_000));
+      }
+    }
+    if (successor && room.awayTimers.get(room.hostGuestId) === null) {
+      room.hostGuestId = successor.guestId!;
+      for (const slot of humans) slot.isHost = slot === successor;
+      room.updatedAt = Date.now();
+    }
+
+    // Leave timed tables to their normal shot clock. Never play for an empty room.
+    const hand = room.hand;
+    const id = hand && room.seats[hand.activeSeat].guestId;
+    const shouldDiscard = successor && hand?.phase === 'discard' && !room.turnDeadlineAt &&
+      id && room.awayTimers.get(id) === null;
+    if (room.awayTurn && (!shouldDiscard || room.awayTurn.hand !== hand)) {
+      clearTimeout(room.awayTurn.timer);
+      room.awayTurn = null;
+    }
+    if (hand && shouldDiscard && !room.awayTurn) {
+      const timer = setTimeout(() => {
+        room.awayTurn = null;
+        this.handleTurnTimeout(room.code, hand.handNumber, hand.version, hand.activeSeat);
+      }, 1500);
+      room.awayTurn = { hand, timer };
+    }
+  }
+
   private broadcastRoom(room: RoomRecord): void {
+    this.reconcilePresence(room);
     for (const [ws, guestId] of room.sockets.entries()) {
       if (ws.readyState !== 1) continue; // OPEN
       const guestSeat = this.findSeatForGuest(room, guestId);

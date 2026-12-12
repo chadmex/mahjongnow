@@ -1254,7 +1254,17 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
         }
       });
 
+      // Detect network loss even without a close frame from the browser.
+      let alive = true;
+      socket.on('pong', () => { alive = true; });
+      const heartbeat = setInterval(() => {
+        if (!alive) return socket.terminate();
+        alive = false;
+        if (socket.readyState === 1) socket.ping();
+      }, 15_000);
+      heartbeat.unref();
       socket.on('close', () => {
+        clearInterval(heartbeat);
         rooms.detachSocket(roomCode, socket);
       });
     },

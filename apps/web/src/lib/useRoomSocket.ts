@@ -197,6 +197,8 @@ export function useRoomConnection(roomCode: string | null) {
       if (
         prev?.hand &&
         fresh.hand &&
+        prev.roomCode === fresh.roomCode &&
+        prev.viewerGuestId === fresh.viewerGuestId &&
         prev.viewerSeat === fresh.viewerSeat &&
         prev.hand.version === fresh.hand.version &&
         prev.hand.handNumber === fresh.hand.handNumber &&
@@ -303,6 +305,15 @@ export function useRoomConnection(roomCode: string | null) {
       const ws = new WebSocket(url);
       wsRef.current = ws;
 
+      // A stalled TCP close can take minutes. Retire the old handlers immediately.
+      const recover = () => {
+        if (cancelled || wsRef.current !== ws) return;
+        cleanupSocket();
+        setConnectionState('reconnecting');
+        connectSocket();
+      };
+      pongTimeout = setTimeout(recover, 12000);
+
       ws.onopen = () => {
         if (cancelled || mySeq !== connectSeq || wsRef.current !== ws) {
           try {
@@ -322,16 +333,9 @@ export function useRoomConnection(roomCode: string | null) {
           try {
             ws.send(JSON.stringify({ type: 'ping' }));
             if (pongTimeout) clearTimeout(pongTimeout);
-            pongTimeout = setTimeout(() => {
-              // Half-open dead TCP socket detected -> force clean reconnect!
-              try {
-                ws.close();
-              } catch {
-                // ignore
-              }
-            }, 8500);
+            pongTimeout = setTimeout(recover, 8500);
           } catch {
-            // ignore
+            recover();
           }
         }, 20000);
       };
@@ -511,29 +515,8 @@ export function useRoomConnection(roomCode: string | null) {
         attempt += 1;
         const delay = Math.min(3500, 400 * Math.pow(1.6, attempt));
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
-        const closeSeq = ++connectSeq;
-        retryTimerRef.current = setTimeout(() => {
-          void fetchRoom(roomCode)
-            .then((fresh) => {
-              if (!cancelled && closeSeq === connectSeq) {
-                setRoomState((prev) => mergeIncomingRoomState(fresh, prev));
-                connectSocket();
-              }
-            })
-            .catch((err: unknown) => {
-              if (cancelled || closeSeq !== connectSeq) return;
-              if (err instanceof ApiError && err.status === 404) {
-                setLoadError({
-                  message:
-                    'This table is no longer active (server may have restarted). Start a new table!',
-                  reason: 'not_found',
-                });
-                setConnectionState('error');
-                return;
-              }
-              connectSocket();
-            });
-        }, delay);
+        // attachSocket sends the latest personalized snapshot on every connection.
+        retryTimerRef.current = setTimeout(connectSocket, delay);
       };
 
       ws.onerror = () => {
@@ -551,16 +534,18 @@ export function useRoomConnection(roomCode: string | null) {
     } else {
       void fetchRoom(roomCode)
         .then((initial) => {
-          if (cancelled) return;
+          if (cancelled || connectSeq !== 0) return;
           setRoomState((prev) => mergeIncomingRoomState(initial, prev));
           connectSocket();
         })
         .catch((err: unknown) => {
-          if (cancelled) return;
-          if (err instanceof ApiError) {
+          if (cancelled || connectSeq !== 0) return;
+          if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
             setLoadError({ message: err.message, reason: err.reason });
           } else {
-            setLoadError({ message: 'Unable to reach table. Please try again.' });
+            setConnectionState('reconnecting');
+            connectSocket();
+            return;
           }
           setConnectionState('error');
         });
@@ -573,44 +558,22 @@ export function useRoomConnection(roomCode: string | null) {
       if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
         setConnectionState('reconnecting');
         cleanupSocket();
-        const wakeSeq = ++connectSeq;
-        void fetchRoom(roomCode)
-          .then((fresh) => {
-            if (!cancelled && wakeSeq === connectSeq) {
-              setRoomState((prev) => mergeIncomingRoomState(fresh, prev));
-              connectSocket();
-            }
-          })
-          .catch((err: unknown) => {
-            if (cancelled || wakeSeq !== connectSeq) return;
-            if (err instanceof ApiError && err.status === 404) {
-              setLoadError({
-                message: 'This table is no longer active. Start a fresh table to play!',
-                reason: 'not_found',
-              });
-              setConnectionState('error');
-              return;
-            }
-            connectSocket();
-          });
+        connectSocket();
       } else if (ws.readyState === WebSocket.OPEN) {
         // Verify socket is genuinely alive with an instant ping
         try {
           ws.send(JSON.stringify({ type: 'ping' }));
           if (pongTimeout) clearTimeout(pongTimeout);
           pongTimeout = setTimeout(() => {
-            try {
-              ws.close();
-            } catch {
-              // ignore
-            }
+            if (cancelled || wsRef.current !== ws) return;
+            cleanupSocket();
+            setConnectionState('reconnecting');
+            connectSocket();
           }, 4500);
         } catch {
-          try {
-            ws.close();
-          } catch {
-            // ignore
-          }
+          cleanupSocket();
+          setConnectionState('reconnecting');
+          connectSocket();
         }
       }
     };

@@ -37,6 +37,7 @@ import type { ParlorLedgerTab } from './ParlorLedgerModal';
 import { ParlorSponsorSlot } from './ParlorSponsorSlot';
 
 interface LandingViewProps {
+  resumeCard?: React.ReactNode;
   guestName: string;
   wallet: WalletSummary | null;
   selectedRuleset: RulesetId;
@@ -85,6 +86,7 @@ function extractRoomCode(raw: string): string | null {
 }
 
 export function LandingView({
+  resumeCard,
   guestName,
   wallet,
   selectedRuleset,
@@ -298,23 +300,24 @@ export function LandingView({
 
         <section className="mj-poster-hero mj-poster-hero--clean" aria-label="Play MahjongNOW">
           {/* Interactive 3-Tile Porcelain Centerpiece */}
-          <div className="mj-poster-fan" role="group" aria-label="Interactive Mahjong tiles">
-            {FAN_TILES.map((tile, idx) => (
-              <button
-                key={tile.kind}
-                type="button"
-                className={`mj-poster-fan__tile mj-poster-fan__tile--${idx} ${
-                  clackedTile === tile.kind ? 'is-clacked' : ''
-                }`}
-                onClick={() => handleFanTileClick(tile.kind)}
-                aria-label={`${tile.label} tile — click to clack`}
-                title={`${tile.label} — click to clack`}
-              >
-                <MahjongTile kind={tile.kind} size="md" />
-              </button>
-            ))}
+          <div className="mj-wind-crest">
+            <div className="mj-poster-fan" role="group" aria-label="Interactive Mahjong tiles">
+              {FAN_TILES.map((tile, idx) => (
+                <button
+                  key={tile.kind}
+                  type="button"
+                  className={`mj-poster-fan__tile mj-poster-fan__tile--${idx} ${
+                    clackedTile === tile.kind ? 'is-clacked' : ''
+                  }`}
+                  onClick={() => handleFanTileClick(tile.kind)}
+                  aria-label={`${tile.label} tile — click to clack`}
+                  title={`${tile.label} — click to clack`}
+                >
+                  <MahjongTile kind={tile.kind} size="md" />
+                </button>
+              ))}
+            </div>
           </div>
-
           <h1 className="mj-poster-title">
             {t(
               'FOUR WINDS.',
@@ -325,11 +328,13 @@ export function LandingView({
           </h1>
           <p className="mj-poster-sub">
             {t(
-              'Play solo or invite friends in 3D. Seven regional rulesets, instant browser tables, zero sign-up.',
+              'Play a hand against bots or bring friends to your table. No sign-up needed.',
               'Main solo atau undang teman dalam 3D. 7 aturan mahjong dunia termasuk PB ORAMA 108, langsung di browser.',
               '免註冊即開即打 3D 麻雀：收錄 7 種各地玩法，支援語音開房、即時觀戰與好友同樂。',
             )}
           </p>
+
+          {resumeCard}
 
           {/* Primary 2-Button Play Actions */}
           <div className="mj-tile-actions">
@@ -380,7 +385,7 @@ export function LandingView({
                 </strong>
                 <span>
                   {t(
-                    'Play with friends or open public seats',
+                    'Invite friends or open seats',
                     'Main dengan teman atau buka kursi publik',
                     '邀請好友同桌或開放公開加入',
                   )}
@@ -612,6 +617,78 @@ export function LandingView({
             )}
           </div>
 
+          <div className="mj-landing-dock">
+            <div className="mj-landing-dock__inner">
+              <form className="mj-dock-join" onSubmit={handleJoinCodeSubmit}>
+                <span className="mj-dock-label">{t('Join code', 'Kode meja', '房號加入')}</span>
+                <input
+                  type="text"
+                  className="mj-dock-input"
+                  value={roomInput}
+                  onChange={(e) => {
+                    setRoomInput(e.target.value);
+                    if (roomInputErr) setRoomInputErr(null);
+                  }}
+                  placeholder={t(
+                    'Enter room code or invite link…',
+                    'Masukkan kode meja atau tautan…',
+                    '輸入房號或邀請連結…',
+                  )}
+                  aria-label="Join by room code or invite link"
+                  maxLength={2048}
+                  aria-invalid={Boolean(roomInputErr)}
+                />
+                <button
+                  type="submit"
+                  className="mj-dock-go"
+                  disabled={busyMode !== null || !roomInput.trim()}
+                  aria-label="Join room"
+                >
+                  <span>{t('Join', 'Gabung', '加入')}</span>
+                  <ArrowRight size={13} />
+                </button>
+              </form>
+
+              <div className="mj-dock-seat">
+                <span className="mj-dock-label">{t('Name', 'Nama', '暱稱')}</span>
+                {editingName ? (
+                  <form className="mj-dock-seat-form" onSubmit={commitName}>
+                    <input
+                      type="text"
+                      className="mj-dock-input mj-dock-input--seat"
+                      value={draftName}
+                      onChange={(e) => setDraftName(e.target.value)}
+                      onBlur={() => void commitName()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setEditingName(false);
+                          setDraftName(guestName);
+                        }
+                      }}
+                      maxLength={24}
+                      autoFocus
+                      aria-label="Guest display name"
+                    />
+                    <button type="submit" className="mj-dock-go" aria-label="Save guest name">
+                      <Check size={13} />
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    className="mj-dock-seat-btn"
+                    onClick={startEdit}
+                    title={t('Click to edit your name', 'Klik untuk ubah nama', '點擊修改暱稱')}
+                  >
+                    <strong>{guestName || 'Guest'}</strong>
+                    <Pencil size={11} />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
           {/* Quiet Secondary Links */}
           <div className="mj-poster-quick-links">
             <button
@@ -678,78 +755,6 @@ export function LandingView({
           {!hideSponsor && <ParlorSponsorSlot variant="banner" className="mj-poster-sponsor" />}
         </section>
       </main>
-
-      {/* Quiet Single-Line Bottom Dock: Join Room Code + Player Name */}
-      <footer className="mj-landing-dock">
-        <div className="mj-landing-dock__inner">
-          <form className="mj-dock-join" onSubmit={handleJoinCodeSubmit}>
-            <span className="mj-dock-label">{t('Join code', 'Kode meja', '房號加入')}</span>
-            <input
-              type="text"
-              className="mj-dock-input"
-              value={roomInput}
-              onChange={(e) => {
-                setRoomInput(e.target.value);
-                if (roomInputErr) setRoomInputErr(null);
-              }}
-              placeholder={t(
-                'Enter room code or invite link…',
-                'Masukkan kode meja atau tautan…',
-                '輸入房號或邀請連結…',
-              )}
-              aria-label="Join by room code or invite link"
-              maxLength={64}
-            />
-            <button
-              type="submit"
-              className="mj-dock-go"
-              disabled={!roomInput.trim()}
-              aria-label="Join room"
-            >
-              <span>{t('Join', 'Gabung', '加入')}</span>
-              <ArrowRight size={13} />
-            </button>
-          </form>
-
-          <div className="mj-dock-seat">
-            <span className="mj-dock-label">{t('Name', 'Nama', '暱稱')}</span>
-            {editingName ? (
-              <form className="mj-dock-seat-form" onSubmit={commitName}>
-                <input
-                  type="text"
-                  className="mj-dock-input mj-dock-input--seat"
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                  onBlur={() => void commitName()}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      e.preventDefault();
-                      setEditingName(false);
-                      setDraftName(guestName);
-                    }
-                  }}
-                  maxLength={24}
-                  autoFocus
-                  aria-label="Guest display name"
-                />
-                <button type="submit" className="mj-dock-go" aria-label="Save guest name">
-                  <Check size={13} />
-                </button>
-              </form>
-            ) : (
-              <button
-                type="button"
-                className="mj-dock-seat-btn"
-                onClick={startEdit}
-                title={t('Click to edit your name', 'Klik untuk ubah nama', '點擊修改暱稱')}
-              >
-                <strong>{guestName || 'Guest'}</strong>
-                <Pencil size={11} />
-              </button>
-            )}
-          </div>
-        </div>
-      </footer>
     </div>
   );
 }

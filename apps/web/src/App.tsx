@@ -20,6 +20,7 @@ import {
   ApiError,
   createRoom,
   fetchLiveRooms,
+  fetchRoom,
   fetchSession,
   joinRoom,
   startNextHand,
@@ -231,6 +232,32 @@ function MahjongNowApp() {
     sendPresence,
     setMediaHandlers,
   } = useRoomConnection(roomCode);
+
+  const [resume, setResume] = useState<{ code: string; hand?: number } | null>(null);
+  useEffect(() => {
+    const key = 'mahjongnow.lastSeat';
+    let cancelled = false;
+    try {
+      if (roomCode) {
+        setResume(null);
+        if (roomState?.roomCode === roomCode && roomState.viewerSeat !== null) {
+          localStorage.setItem(key, roomCode);
+        }
+        return;
+      }
+      const code = localStorage.getItem(key);
+      if (!code || !guestName) return;
+      void fetchRoom(code).then(state => {
+        if (cancelled || state.viewerSeat === null) return;
+        setResume({ code: state.roomCode, hand: state.hand?.handNumber });
+      }).catch(() => {
+        // The last table may have expired. Keep normal play available.
+      });
+    } catch {
+      // Storage is optional in private browsing.
+    }
+    return () => { cancelled = true; };
+  }, [roomCode, roomState?.roomCode, roomState?.viewerSeat, guestName]);
 
   useEffect(() => {
     setChaosEvents([]);
@@ -817,6 +844,14 @@ function MahjongNowApp() {
     <div className="mj-app-root">
       {!roomCode ? (
         <LandingView
+          resumeCard={resume && (
+            <button type="button" className="mj-resume" disabled={busyMode !== null}
+              onClick={() => navigateToRoom(resume.code)}>
+              <span>{pick('Resume table', 'Kembali ke meja', '返回牌桌')} <strong>{resume.code}</strong></span>
+              <span>{resume.hand == null ? pick('Lobby', 'Lobi', '大廳') :
+                pick(`Hand ${resume.hand}`, `Ronde ${resume.hand}`, `第 ${resume.hand} 局`)} →</span>
+            </button>
+          )}
           guestName={guestName}
           wallet={wallet}
           selectedRuleset={selectedRuleset}

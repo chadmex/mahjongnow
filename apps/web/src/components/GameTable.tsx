@@ -296,6 +296,7 @@ export function GameTable({
   const { theme, themeId, setThemeId, toggleTheme, prefs, updatePrefs } = useTheme();
   const { isIndo, pick, t } = useLocale();
   const hand = room.hand;
+  const activePlayer = hand?.phase === 'discard' ? room.seats[hand.activeSeat] : null;
   const rulesetMeta = getRulesetMeta(room.rulesetId);
   const [diceDrawerOpen, setDiceDrawerOpen] = useState(false);
   const diceMenuRef = useRef<HTMLDivElement | null>(null);
@@ -1697,8 +1698,18 @@ export function GameTable({
           )}
 
           {/* Only show connection pill when degraded so healthy tables stay clean */}
+          {connectionState === 'connected' && room.mode === 'private' &&
+            activePlayer?.kind === 'human' && !activePlayer.connected && (
+              <span className="mj-conn-pill is-reconnecting" role="status">
+                <WifiOff size={13} />
+                <span className="mj-conn-pill__text">
+                  {activePlayer.name} · {t('Offline', 'Luring', '離線')}
+                </span>
+              </span>
+            )}
           {connectionState !== 'connected' && (
             <span
+              role="status"
               className={`mj-conn-pill is-${connectionState}`}
               title={`Connection: ${connectionState}`}
             >
