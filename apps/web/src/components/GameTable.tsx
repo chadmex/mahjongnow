@@ -62,7 +62,8 @@ import type {
   WalletSummary,
   WhiteboardStroke,
 } from '@mahjongnow/engine';
-import { getStakeTier } from '@mahjongnow/engine';
+import { showVictory, tableScene } from './tableScene';
+import '../styles/table-scene.css';
 import { useTheme } from '../theme/ThemeContext';
 import { useLocale } from '../lib/i18n';
 import {
@@ -314,7 +315,6 @@ export function GameTable({
     kind: TileKind;
     startedAt: number;
   } | null>(null);
-  const [introRitualOpen, setIntroRitualOpen] = useState<boolean>(false);
   const [highlightedWaitKind, setHighlightedWaitKind] = useState<TileKind | null>(null);
   const [riichiArmed, setRiichiArmed] = useState(false);
   const [autoPassClaims, setAutoPassClaims] = useState(false);
@@ -327,7 +327,6 @@ export function GameTable({
   const [commentatorLine, setCommentatorLine] = useState<{ id: number; text: string } | null>(null);
   const [dismissedLoanId, setDismissedLoanId] = useState<string | null>(null);
   const [loanExpiredTick, setLoanExpiredTick] = useState(0);
-  const [celebratingHandNum, setCelebratingHandNum] = useState<number | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [tableSponsorMinimized, setTableSponsorMinimized] = useState(false);
   const [externalFlipNonce, setExternalFlipNonce] = useState(0);
@@ -348,13 +347,6 @@ export function GameTable({
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [callBanner, setCallBanner] = useState<CallBannerState | null>(null);
   const [itemCharge, setItemCharge] = useState<number>(2);
-  const [finalLapRibbon, setFinalLapRibbon] = useState<{ id: number; remaining: number } | null>(null);
-  const [roundRibbon, setRoundRibbon] = useState<{
-    id: number;
-    handNum: number;
-    windZh: string;
-    jokerLine: string | null;
-  } | null>(null);
   const [floatCallouts, setFloatCallouts] = useState<
     { id: number; text: string; tone: 'gold' | 'crimson' | 'emerald' | 'chaos' }[]
   >([]);
@@ -363,10 +355,7 @@ export function GameTable({
   const lastHistoryIdRef = useRef<number>(0);
   const sentPickingPresenceRef = useRef<boolean>(false);
   const lastAutoActionKeyRef = useRef<string>('');
-  const lastCelebratedHandRef = useRef<number>(0);
   const lastChaosFlipIdRef = useRef<number>(0);
-  const finalLapShownHandRef = useRef<number>(0);
-  const roundRibbonHandRef = useRef<number>(0);
   const prevViewerRankRef = useRef<RankOrdinal | null>(null);
   const externalChaosActionRef = useRef<
     ((kind: ChaosEventKind, targetSeat: SeatIndex | null) => void) | null
@@ -435,19 +424,48 @@ export function GameTable({
 
   const isWebGl3D = themeId === 'table-3d' || themeId === 'vr-chaos';
 
-  // 1.6s Celebration Beat + Anime Win Cut-In in 3D before popping RoundResultModal so confetti & reactions shine!
+  // Derive the scene before mounting the settlement dialog. A reconnect to an
+  // already finished hand goes straight to the ledger, without replaying the win.
+  const scene = tableScene(hand);
+  const sceneKey = scene ? `${hand?.handNumber}:${scene}` : null;
+  const [closedScene, setClosedScene] = useState(() => scene === 'win' ? sceneKey : null);
+  const [reducedMotion, setReducedMotion] = useState(
+    () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches),
+  );
   useEffect(() => {
-    if (!isWebGl3D || !hand || hand.phase !== 'finished' || !hand.result) {
-      setCelebratingHandNum(null);
+    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (!media) return;
+    const update = () => setReducedMotion(media.matches);
+    if (!media.addEventListener) {
+      media.addListener?.(update);
+      return () => media.removeListener?.(update);
+    }
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  const sceneVisible = sceneKey !== null && sceneKey !== closedScene;
+  const celebrating = sceneVisible && showVictory(scene, isWebGl3D, reducedMotion);
+  const soundedScene = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sceneKey || !scene) {
+      soundedScene.current = null;
+      setClosedScene(null);
       return;
     }
-    if (hand.result.type !== 'win') return;
-    if (lastCelebratedHandRef.current === hand.handNumber) return;
-    lastCelebratedHandRef.current = hand.handNumber;
-    setCelebratingHandNum(hand.handNumber);
-    const t = window.setTimeout(() => setCelebratingHandNum(null), 1600);
-    return () => window.clearTimeout(t);
-  }, [isWebGl3D, hand?.handNumber, hand?.phase, hand?.result]);
+    if (!sceneVisible) return;
+    if (scene === 'win' && !celebrating) {
+      setClosedScene(sceneKey);
+      return;
+    }
+    if (soundedScene.current !== sceneKey) {
+      soundedScene.current = sceneKey;
+      if (scene === 'deal' && (hand?.handNumber ?? 0) > 1) soundEngine.playRoundStartGong();
+      if (scene === 'lastTiles') soundEngine.playFinalLapFanfare();
+    }
+    const duration = scene === 'win' ? 1500 : scene === 'deal' ? 2200 : 2100;
+    const timer = window.setTimeout(() => setClosedScene(sceneKey), duration);
+    return () => window.clearTimeout(timer);
+  }, [scene, sceneKey, sceneVisible, celebrating, hand?.handNumber]);
 
   // Stephen Chow commentator reaction to VR table flips
   useEffect(() => {
@@ -554,13 +572,6 @@ export function GameTable({
     }
   }, [viewerRank, room.viewerSeat, standings.strictLeaderSeat]);
 
-  // Pre-Match 執位 & 打骰 1.1s crisp intro ritual auto-dismiss (tap anywhere to skip immediately!)
-  useEffect(() => {
-    if (!introRitualOpen) return;
-    const t = window.setTimeout(() => setIntroRitualOpen(false), 1100);
-    return () => window.clearTimeout(t);
-  }, [introRitualOpen]);
-
   // Clear optimistic discard once server confirms turn moved past it
   useEffect(() => {
     if (!optimisticDiscard) return;
@@ -579,44 +590,12 @@ export function GameTable({
     }
   }, [actionError]);
 
-  // Non-blocking Round-Start Broadcast Ribbon announcing Hand # + active Table Bounty
-  useEffect(() => {
-    if (!hand || hand.phase === 'finished') return;
-    if (roundRibbonHandRef.current === hand.handNumber) return;
-    roundRibbonHandRef.current = hand.handNumber;
-    if (hand.handNumber > 1) {
-      soundEngine.playRoundStartGong();
-    }
-    const joker = room.tableJoker;
-    setRoundRibbon({
-      id: Date.now() + hand.handNumber,
-      handNum: hand.handNumber,
-      windZh: WIND_LABELS[hand.prevalentWind].zh,
-      jokerLine: joker
-        ? `Table Bounty · ${joker.title}: ${joker.desc} (+${joker.bonusPoints})`
-        : null,
-    });
-    const t = window.setTimeout(() => setRoundRibbon(null), 2200);
-    return () => window.clearTimeout(t);
-  }, [hand?.handNumber, hand?.phase, hand?.prevalentWind, room.tableJoker]);
-
-  // Mario Kart "FINAL LAP" warning at <= 16 tiles remaining (once per hand!)
   const isFinalLap = Boolean(
     hand && hand.wallRemaining <= 16 && hand.wallRemaining > 0 && hand.phase !== 'finished',
   );
   const isLastFour = Boolean(
     hand && hand.wallRemaining <= 4 && hand.wallRemaining > 0 && hand.phase !== 'finished',
   );
-  useEffect(() => {
-    if (!isFinalLap || !hand) return;
-    if (finalLapShownHandRef.current === hand.handNumber) return;
-    finalLapShownHandRef.current = hand.handNumber;
-    soundEngine.playFinalLapFanfare();
-    setFinalLapRibbon({ id: Date.now(), remaining: hand.wallRemaining });
-    const t = window.setTimeout(() => setFinalLapRibbon(null), 2100);
-    return () => window.clearTimeout(t);
-  }, [isFinalLap, hand?.handNumber, hand?.wallRemaining]);
-
   const handleUseArcadeItem = (item: ArcadeItemDef) => {
     let targetSeat: SeatIndex | null = null;
     if (!item.selfBuff && item.id !== 'lightning_shrink') {
@@ -1075,9 +1054,9 @@ export function GameTable({
         return;
       }
 
-      if (celebratingHandNum !== null && (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape')) {
+      if (celebrating && (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape')) {
         e.preventDefault();
-        setCelebratingHandNum(null);
+        setClosedScene(sceneKey);
         return;
       }
 
@@ -1164,7 +1143,8 @@ export function GameTable({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     categorizedLegal,
-    celebratingHandNum,
+    celebrating,
+    sceneKey,
     onAction,
     onOpenSettings,
     mobileMenuOpen,
@@ -2554,48 +2534,22 @@ export function GameTable({
                     }
                   />
 
-                  {/* Non-blocking Round-Start Broadcast Ribbon + Table Joker Reveal */}
-                  {roundRibbon && !finalLapRibbon && (
-                    <div key={roundRibbon.id} className="mj-round-ribbon" aria-live="polite">
-                      <span className="mj-round-ribbon__hand">
-                        {roundRibbon.windZh} · HAND #{roundRibbon.handNum}
-                      </span>
-                      {roundRibbon.jokerLine && (
-                        <span className="mj-round-ribbon__joker">{roundRibbon.jokerLine}</span>
-                      )}
+                  {sceneVisible && scene === 'deal' && (
+                    <div className="mj-deal-title" role="status">
+                      <span className="mj-deal-wind">{WIND_LABELS[hand.prevalentWind].zh}</span>
+                      <div>
+                        <strong>{t('Hand', 'Ronde', '牌局')} {hand.handNumber} · {room.rulesetShortName}</strong>
+                        <span>{t('Dealer', 'Bandar', '莊家')} · {room.seats[hand.dealerSeat].name}</span>
+                        {room.tableJoker && (
+                          <span>{room.tableJoker.title} · {room.tableJoker.desc} (+{room.tableJoker.bonusPoints})</span>
+                        )}
+                      </div>
                     </div>
                   )}
 
-                  {/* Pre-Match 執位 & 打骰 Opening Ceremony (2.2s, tap to skip immediately) */}
-                  {introRitualOpen && hand.handNumber === 1 && (
-                    <button
-                      type="button"
-                      className="mj-intro-ritual"
-                      onClick={() => setIntroRitualOpen(false)}
-                      aria-label="Skip opening ceremony"
-                    >
-                      <div className="mj-intro-ritual__winds" aria-hidden="true">
-                        <span>東</span>
-                        <span>南</span>
-                        <span>西</span>
-                        <span>北</span>
-                      </div>
-                      <div className="mj-intro-ritual__title">
-                        {getStakeTier(room.stakeTier).chinese} · {room.rulesetShortName}
-                      </div>
-                      <div className="mj-intro-ritual__sub">
-                        East Dealer: <strong>{room.seats[hand.dealerSeat].name}</strong> ·{' '}
-                        {room.integrityMode === 'backroom_chaos'
-                          ? 'Backroom Chaos'
-                          : 'Parlor Stakes'}
-                      </div>
-                    </button>
-                  )}
-
-                  {/* Sea-Bottom Warning Ribbon (海底撈月 · Last 16 Tiles) */}
-                  {finalLapRibbon && (
-                    <div key={finalLapRibbon.id} className="mj-final-lap-ribbon" role="status">
-                      <span>海底撈月 · LAST {finalLapRibbon.remaining} TILES</span>
+                  {sceneVisible && scene === 'lastTiles' && !isClaimWindowForMe && (
+                    <div className="mj-final-lap-ribbon" role="status">
+                      <span>{t(`${hand.wallRemaining} tiles left`, `Sisa ${hand.wallRemaining} ubin`, `剩餘 ${hand.wallRemaining} 張`)}</span>
                     </div>
                   )}
 
@@ -2634,14 +2588,14 @@ export function GameTable({
                   )}
 
                   {/* Non-obscuring Kowloon Cinema Win Banner floating cleanly while 3D Taopai reveals below! */}
-                  {celebratingHandNum === hand.handNumber &&
+                  {celebrating &&
                     hand.phase === 'finished' &&
                     hand.result?.type === 'win' && (
                       <button
                         type="button"
-                        className="mj-win-cutin mj-win-cutin--cinema"
-                        onClick={() => setCelebratingHandNum(null)}
-                        aria-label="Continue to settlement ledger"
+                        className="mj-win-cutin mj-win-cutin--cinema mj-victory"
+                        onClick={() => setClosedScene(sceneKey)}
+                        aria-label={t('Continue to scores', 'Lihat skor', '查看結算')}
                       >
                         <div className="mj-win-cutin__badge">
                           {hand.result.winMethod === 'tsumo' ? '自摸 · SELF-DRAW' : '榮和 · RON'}
@@ -2653,7 +2607,7 @@ export function GameTable({
                           {hand.result.cappedFan} {hand.result.unitLabel} · {hand.result.basePoints} PTS
                           {hand.result.tierLabel ? ` · ${hand.result.tierLabel}` : ''}
                         </div>
-                        <span className="mj-win-cutin__skip">Tap or Space for full ledger</span>
+                        <span className="mj-win-cutin__skip">{t('Tap or press Space for scores', 'Ketuk atau tekan Spasi untuk skor', '點擊或按空白鍵查看結算')}</span>
                       </button>
                     )}
                 </div>
@@ -2963,7 +2917,7 @@ export function GameTable({
           {/* Dedicated Sidebar Sponsor Dock (zero overlap with 2D/3D table or player rack) */}
           {drawerOpen &&
             !hideSponsor &&
-            !(hand.phase === 'finished' && hand.result && celebratingHandNum !== hand.handNumber) && (
+            !(hand.phase === 'finished' && hand.result && !celebrating) && (
               <div className="mj-drawer-sponsor-dock">
                 {tableSponsorMinimized ? (
                   <button
@@ -2985,7 +2939,7 @@ export function GameTable({
         </aside>
       </div>
 
-      {hand.phase === 'finished' && hand.result && celebratingHandNum !== hand.handNumber && (
+      {hand.phase === 'finished' && hand.result && !celebrating && (
         <RoundResultModal
           room={room}
           wallet={wallet}

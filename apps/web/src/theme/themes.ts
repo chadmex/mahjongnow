@@ -2,7 +2,8 @@ export type ThemeId = 'table-3d' | 'vr-chaos' | 'club' | 'zen';
 
 export type TileStyleId = 'sculpted-3d' | 'classic-flat';
 export type TileBackMaterial = 'jade' | 'cobalt' | 'amber' | 'obsidian';
-export type FeltMaterial = 'crimson' | 'emerald' | 'navy' | 'charcoal';
+export type FeltMaterial = 'crimson' | 'emerald' | 'navy' | 'charcoal'
+  | 'jade-palace' | 'midnight-tokyo' | 'golden-macau';
 export type DepthLevel = 'subtle' | 'standard' | 'deep';
 export type TextScaleId = 'normal' | 'large' | 'xlarge';
 
@@ -53,7 +54,26 @@ export interface FeltPreset {
   woodHex: string;
 }
 
+export const SIGNATURE_TABLES = {
+  'jade-palace': {
+    id: 'jade-palace', label: 'Jade Palace', tileBack: 'jade',
+    swatch: '#11564c', centerHex: '#208273', edgeHex: '#062e2b',
+    woodHex: '#985837', trimHex: '#a1ead1',
+  },
+  'midnight-tokyo': {
+    id: 'midnight-tokyo', label: 'Midnight Tokyo', tileBack: 'cobalt',
+    swatch: '#282958', centerHex: '#454989', edgeHex: '#12132d',
+    woodHex: '#43415e', trimHex: '#f3afdf',
+  },
+  'golden-macau': {
+    id: 'golden-macau', label: 'Golden Macau', tileBack: 'obsidian',
+    swatch: '#682137', centerHex: '#912f49', edgeHex: '#390f24',
+    woodHex: '#d5a04e', trimHex: '#ffdb80',
+  },
+} as const satisfies Record<string, FeltPreset & { tileBack: TileBackMaterial; trimHex: string }>;
+
 export const FELT_PRESETS: Record<FeltMaterial, FeltPreset> = {
+  ...SIGNATURE_TABLES,
   crimson: {
     id: 'crimson',
     label: 'Red Room',
@@ -87,6 +107,25 @@ export const FELT_PRESETS: Record<FeltMaterial, FeltPreset> = {
     woodHex: '#a98253',
   },
 };
+
+export function tableSurfaceTokens(theme: ThemeId, material: FeltMaterial): Record<string, string> {
+  const felt = FELT_PRESETS[material];
+  const signature = Object.values(SIGNATURE_TABLES).find(table => table.id === material);
+  // Keep the original paper and baize surfaces for standard 2D boards.
+  if (!signature && (theme === 'zen' || theme === 'club')) return {};
+  const tokens: Record<string, string> = {
+    '--table-felt-bg': felt.swatch,
+    '--table-felt-pattern':
+      `radial-gradient(ellipse at 50% 42%, ${felt.centerHex} 0%, ${felt.swatch} 58%, ${felt.edgeHex} 100%)`,
+  };
+  if (signature) {
+    tokens['--table-frame-bg'] = `linear-gradient(135deg, ${felt.woodHex}, #211720 45%, ${felt.woodHex})`;
+    tokens['--table-frame-border'] = signature.trimHex;
+    tokens['--rack-border'] = signature.trimHex;
+    tokens['--table-center-border'] = signature.trimHex;
+  }
+  return tokens;
+}
 
 export const FELT_LIST: FeltPreset[] = [
   FELT_PRESETS.crimson,

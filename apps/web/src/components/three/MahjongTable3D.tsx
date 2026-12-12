@@ -1537,7 +1537,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarseDevice ? 1.75 : 2.0));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.88;
     container.innerHTML = '';

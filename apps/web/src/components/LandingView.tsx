@@ -367,6 +367,7 @@ export function LandingView({
             <button
               type="button"
               className="mj-tile-cta mj-tile-cta--private"
+              id="mj-create-room"
               disabled={busyMode !== null}
               onClick={() => {
                 void onCreatePrivate();

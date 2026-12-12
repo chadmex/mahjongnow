@@ -1,0 +1,113 @@
+.mj-settings-modal .mj-saved-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.mj-signatures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mj-signature {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  align-items: center;
+  position: relative;
+  padding: 5px 5px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 11px;
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.mj-signature:is(:hover, [aria-pressed='true']) {
+  border-color: var(--accent-gold);
+  background: var(--accent-gold-bg);
+}
+
+.mj-signature:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.mj-signature[aria-pressed='true']::after {
+  content: '✓';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  background: #fff7dd;
+  color: #153b33;
+  line-height: 20px;
+  width: 20px;
+  border-radius: 50%;
+}
+
+.mj-signature__sample {
+  display: grid;
+  place-items: center;
+  height: 58px;
+  width: 100%;
+  border: 4px solid;
+  border-radius: 7px;
+}
+
+.mj-signature__sample span {
+  width: 17px;
+  height: 23px;
+  border-radius: 3px;
+  border: 1px solid #fff6dc;
+  transform: rotate(12deg);
+  box-shadow: 0 3px #dfd0b3, 0 6px 7px #0006;
+}
+
+.mj-signatures + .mj-swatch-group .mj-swatch-btn:only-child {
+  grid-column: 1 / -1;
+}
+
+.mj-signatures + .mj-swatch-group [aria-pressed='true'] {
+  border-color: var(--accent-gold);
+  color: var(--text-primary);
+}
+
+:is([data-felt-color='jade-palace'], [data-felt-color='midnight-tokyo'], [data-felt-color='golden-macau'])
+  .mj-settings-preview__caption {
+  color: #fff9ec;
+}
+
+@media (max-width: 520px) {
+  .mj-settings-modal .mj-modal-footer .mj-saved-note { display: none; }
+  .mj-settings-modal .mj-zoom-slider { min-width: 0; }
+  .mj-settings-modal .mj-zoom-settings-bar .mj-btn,
+  .mj-settings-modal .mj-modal-footer .mj-btn,
+  .mj-settings-modal .mj-modal-header .mj-icon-btn,
+  .mj-settings-modal .mj-swatch-btn,
+  .mj-settings-modal .mj-seg-btn {
+    min-width: 44px;
+    min-height: 44px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .mj-settings-modal .mj-seg-control {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .mj-settings-modal .mj-seg-control:has(> :nth-child(even):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mj-settings-modal .mj-settings-preview__tiles { gap: 4px; }
+  .mj-settings-preview__tiles .mj-tile--md {
+    --tile-w: min(10vw, 46px);
+    --tile-h: min(13.5vw, 62px);
+  }
+  .mj-signatures { gap: 5px; }
+  .mj-signature { font-size: 0.75rem; }
+}

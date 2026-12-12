@@ -1973,6 +1973,7 @@
 
 .mj-ledger-footer__right {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -1984,8 +1985,23 @@
 
 .mj-rematch-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+}
+
+.mj-rematch-away {
+  flex-basis: 100%;
+  margin: 0;
+  color: #ffe0a0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+@media (max-width: 580px), (max-height: 600px) {
+  .mj-ledger-sheet:has(.mj-rematch-bar) { overflow-y: auto; }
+  .mj-ledger-sheet:has(.mj-rematch-bar) > * { flex-shrink: 0; }
+  .mj-ledger-sheet:has(.mj-rematch-bar) .mj-ledger-footer button { min-height: 44px; }
 }
 
 .mj-rematch-double {

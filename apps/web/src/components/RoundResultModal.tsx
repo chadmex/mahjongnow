@@ -62,6 +62,15 @@ export function RoundResultModal({
 
   const result = room.hand?.result;
   const handNumber = room.hand?.handNumber ?? 0;
+  const rematch = room.rematchState;
+  const viewerVotedRematch = Boolean(rematch?.readyGuestIds.includes(room.viewerGuestId));
+  const multiHumanRematch = Boolean(room.matchComplete && rematch && rematch.humanCount >= 2);
+  const waitingForOfflinePlayer = multiHumanRematch && room.viewerSeat !== null &&
+    Object.values(room.seats).some(seat =>
+      seat.kind === 'human' && seat.seat !== room.viewerSeat && !seat.connected);
+  const doubleSelected = viewerVotedRematch
+    ? Boolean(rematch?.doubleStakesGuestIds.includes(room.viewerGuestId))
+    : doubleStakesOpt;
 
   const standings = useMemo(
     () => computeSeatStandings(room.seats, result?.scoreDeltas ?? null),
@@ -152,7 +161,7 @@ export function RoundResultModal({
 
   // Press Enter to deal next hand immediately
   useEffect(() => {
-    if (!result || peekingBoard || receiptOpen || loadingNext || room.viewerSeat === null) {
+    if (!result || peekingBoard || receiptOpen || loadingNext || room.viewerSeat === null || multiHumanRematch) {
       return;
     }
     const onKey = (e: KeyboardEvent) => {
@@ -165,7 +174,7 @@ export function RoundResultModal({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [result, peekingBoard, receiptOpen, loadingNext, room.viewerSeat, onNextHand]);
+  }, [result, peekingBoard, receiptOpen, loadingNext, room.viewerSeat, multiHumanRematch, onNextHand]);
 
   if (!result) return null;
 
@@ -179,10 +188,6 @@ export function RoundResultModal({
   const rabbitTiles = room.hand?.rabbitHuntTiles ?? [];
   const showRabbitOption =
     rabbitTiles.length > 0 && (!isWin || (isWin && result.winner !== room.viewerSeat));
-
-  const rematch = room.rematchState;
-  const viewerVotedRematch = Boolean(rematch?.readyGuestIds.includes(room.viewerGuestId));
-  const multiHumanRematch = Boolean(room.matchComplete && rematch && rematch.humanCount >= 2 && onVoteRematch);
 
   // Highlight winning-hand tiles matching the currently popping Fan row!
   const currentFanCode =
@@ -705,13 +710,22 @@ export function RoundResultModal({
 
           {/* Match-End 1-Click Rematch & Double Stakes (加底 ×2) Bar OR Next Hand Footer */}
           <div className="mj-ledger-footer">
-            {multiHumanRematch && rematch && onVoteRematch ? (
+            {waitingForOfflinePlayer && (
+              <p className="mj-rematch-away" role="status">
+                {pick(
+                  'A player is offline. Wait for them or go home and choose Create Room to invite the others.',
+                  'Pemain sedang luring. Tunggu atau kembali ke beranda dan pilih Buat Meja untuk mengundang teman.',
+                  '有玩家離線。可等待對方回來，或回首頁選擇「開設牌桌」再邀請其他人。',
+                )}
+              </p>
+            )}
+            {room.viewerSeat !== null && multiHumanRematch && rematch && onVoteRematch ? (
               <div className="mj-rematch-bar">
                 <button
                   type="button"
                   className={`mj-btn ${viewerVotedRematch ? 'mj-btn--secondary' : 'mj-btn--primary'} mj-btn--lg`}
                   disabled={loadingNext}
-                  onClick={() => onVoteRematch(!viewerVotedRematch, doubleStakesOpt)}
+                  onClick={() => onVoteRematch(!viewerVotedRematch, doubleSelected)}
                 >
                   <RefreshCw size={15} className={loadingNext ? 'mj-spin' : ''} />
                   <span>
@@ -723,7 +737,8 @@ export function RoundResultModal({
                 <label className="mj-rematch-double">
                   <input
                     type="checkbox"
-                    checked={doubleStakesOpt}
+                    checked={doubleSelected}
+                    disabled={loadingNext}
                     onChange={(e) => {
                       const next = e.target.checked;
                       setDoubleStakesOpt(next);
@@ -733,7 +748,7 @@ export function RoundResultModal({
                   <span>加底 ×2 Double Stakes</span>
                 </label>
               </div>
-            ) : room.viewerSeat !== null ? (
+            ) : room.viewerSeat !== null && !multiHumanRematch ? (
               <button
                 type="button"
                 className="mj-btn mj-btn--primary mj-btn--lg"
@@ -781,9 +796,18 @@ export function RoundResultModal({
                   <span>Flip Table</span>
                 </button>
               )}
-              <button type="button" className="mj-btn mj-btn--ghost mj-btn--sm" onClick={onExit}>
+              <button type="button" className="mj-btn mj-btn--ghost mj-btn--sm"
+                disabled={loadingNext}
+                onClick={() => {
+                  onExit();
+                  if (waitingForOfflinePlayer) {
+                    requestAnimationFrame(() => document.getElementById('mj-create-room')?.focus());
+                  }
+                }}>
                 <Home size={14} />
-                <span>Leave Parlor</span>
+                <span>{waitingForOfflinePlayer
+                  ? pick('Home to create a room', 'Beranda untuk buat meja', '回首頁開桌')
+                  : pick('Leave Parlor', 'Keluar', '離開牌桌')}</span>
               </button>
             </div>
           </div>
