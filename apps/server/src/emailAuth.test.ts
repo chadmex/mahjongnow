@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { buildServer, SESSION_HEADER_NAME } from './server.js';
-import { EmailCodes } from './emailAuth.js';
+import { configuredSender, EmailCodes } from './emailAuth.js';
 
 const email = 'player@example.com';
 const delivered: string[] = [];
@@ -25,6 +25,8 @@ async function boot() {
 
 afterEach(async () => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   await server?.app.close();
   if (dir) rmSync(dir, { recursive: true, force: true });
   server = undefined;
@@ -144,4 +146,34 @@ it('limits preview delivery to the configured inbox even on a direct API request
   expect(delivered).toHaveLength(0);
   expect((await post('code', profile.wsToken)).statusCode).toBe(200);
   expect(delivered).toHaveLength(1);
+});
+
+it('uses only the configured Brevo sender and reports failed sends', async () => {
+  vi.stubEnv('MAHJONG_EMAIL_PROVIDER', 'brevo');
+  vi.stubEnv('MAHJONG_EMAIL_FROM', 'sender@example.com');
+  vi.stubEnv('BREVO_API_KEY', 'mock-key');
+  const send = vi.fn().mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false });
+  vi.stubGlobal('fetch', send);
+  const deliver = configuredSender()!;
+  await deliver(email, '012345');
+  const [endpoint, request] = send.mock.calls[0]!;
+  expect(endpoint).toBe('https://api.brevo.com/v3/smtp/email');
+  expect(request.headers['api-key']).toBe('mock-key');
+  expect(JSON.parse(request.body)).toMatchObject({
+    sender: { name: 'MahjongNOW', email: 'sender@example.com' },
+    to: [{ email }], textContent: expect.stringContaining('012345'),
+  });
+  await expect(deliver(email, '123456')).rejects.toThrow('Email delivery unavailable');
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('does not fall back to Resend when Brevo is incomplete', () => {
+  vi.stubEnv('MAHJONG_EMAIL_PROVIDER', 'brevo');
+  vi.stubEnv('RESEND_API_KEY', 'unused');
+  vi.stubEnv('MAHJONG_EMAIL_FROM', 'sender@example.com');
+  vi.stubEnv('BREVO_API_KEY', '');
+  expect(configuredSender()).toBeUndefined();
+  vi.stubEnv('BREVO_API_KEY', 'mock');
+  vi.stubEnv('MAHJONG_EMAIL_FROM', 'onboarding@resend.dev');
+  expect(configuredSender()).toBeUndefined();
 });

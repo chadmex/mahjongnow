@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
-import { EmailCodes, normalizeEmail, resendSender, type CodeSender } from './emailAuth.js';
+import { EmailCodes, normalizeEmail, configuredSender, type CodeSender } from './emailAuth.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
@@ -106,7 +106,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
   });
   rooms.restoreRooms(sessions.bindRooms(() => rooms.snapshotRooms()));
   const allowedOrigins = parseAllowedOrigins(options.corsOrigins);
-  const sender = options.sendEmailCode ?? resendSender();
+  const sender = options.sendEmailCode ?? configuredSender();
   const previewHash = options.previewInboxHash ?? (options.sendEmailCode ? undefined :
     process.env.MAHJONG_PREVIEW_INBOX_SHA256?.trim());
   const testSender = !options.sendEmailCode && /@resend\.dev>?$/i.test(process.env.MAHJONG_EMAIL_FROM?.trim() ?? '');
@@ -248,7 +248,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     const email = normalizeEmail(request.body?.email);
     if (!email) return reply.code(400).send({ error: 'Enter a valid email address.' });
     if (previewHash && createHash('sha256').update(email).digest('hex') !== previewHash) {
-      return reply.code(403).send({ error: 'This preview is limited to the registered test inbox.' });
+      return reply.code(403).send({ error: 'Use the Gmail address that received the first MahjongNOW test email. Other addresses are disabled in this preview.' });
     }
     try {
       if (!await codes.issue(guest.token, email, request.ip)) {

@@ -55,7 +55,8 @@ export function EmailAccount({ email, preview }: { email: string | null; preview
       <h2 id="email-heading">{email ? t('Your account', 'Akun Anda', '你的帳戶') :
         sent ? t('Check your inbox', 'Periksa email', '查看信箱') :
         t('Sign in or register', 'Masuk atau daftar', '登入或註冊')}</h2>
-      {preview && <p><strong>Private preview</strong> ? Only the test inbox can receive codes.
+      {preview && <p><strong>Private preview</strong>
+        <br />Use the email address that received the first MahjongNOW test code.
         Accounts may reset when the server restarts.</p>}
       {email ? <p>{email}</p> : sent ?
         <p role="status">{t('We sent a 6-digit code to', 'Kode 6 digit dikirim ke', '六位數驗證碼已寄至')} <b>{address}</b>.

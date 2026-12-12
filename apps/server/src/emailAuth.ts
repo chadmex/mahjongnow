@@ -2,6 +2,33 @@ import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 
 export type CodeSender = (email: string, code: string) => Promise<void>;
 
+function message(code: string) {
+  return `Your MahjongNOW code is ${code}. It expires in 10 minutes. Never share this code. If you did not request it, ignore this email.`;
+}
+
+export function configuredSender(): CodeSender | undefined {
+  const provider = process.env.MAHJONG_EMAIL_PROVIDER?.trim() || 'resend';
+  if (provider === 'resend') return resendSender();
+  if (provider !== 'brevo') return;
+  const key = process.env.BREVO_API_KEY?.trim();
+  const from = normalizeEmail(process.env.MAHJONG_EMAIL_FROM);
+  if (!key || !from || from.endsWith('@resend.dev')) return;
+  return async (email, code) => {
+    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': key, 'Content-Type': 'application/json', accept: 'application/json' },
+      signal: AbortSignal.timeout(10000),
+      body: JSON.stringify({
+        sender: { name: 'MahjongNOW', email: from },
+        to: [{ email }],
+        subject: 'Your MahjongNOW sign-in code',
+        textContent: message(code),
+      }),
+    });
+    if (!response.ok) throw new Error('Email delivery unavailable');
+  };
+}
+
 export function resendSender(): CodeSender | undefined {
   const key = process.env.RESEND_API_KEY?.trim();
   const from = process.env.MAHJONG_EMAIL_FROM?.trim();
@@ -13,7 +40,7 @@ export function resendSender(): CodeSender | undefined {
       signal: AbortSignal.timeout(10000),
       body: JSON.stringify({
         from, to: [email], subject: 'Your MahjongNOW sign-in code',
-        text: `Your MahjongNOW code is ${code}. It expires in 10 minutes. Never share this code. If you did not request it, ignore this email.`,
+        text: message(code),
       }),
     });
     if (!response.ok) throw new Error('Email delivery unavailable');

@@ -90,3 +90,12 @@ checks that restriction before sending any code. Open `/?login=preview` and sele
 **Sign in / Register**. The link alone grants no access. The test sender stays
 disabled without the restriction. For public launch, configure durable storage,
 switch to a verified sender, and remove the preview hash.
+
+### Optional Brevo delivery
+
+The default provider is Resend. To switch, verify the sender in Brevo and enable
+transactional email. Set server variables `MAHJONG_EMAIL_PROVIDER=brevo`,
+`BREVO_API_KEY` and `MAHJONG_EMAIL_FROM` (a plain verified address).
+Keep the preview hash while testing. Remove it only when public delivery and
+durable account storage are ready. The provider does not automatically fail
+over to another service. Brevo may rewrite a free sender address.
