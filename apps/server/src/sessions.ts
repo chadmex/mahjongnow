@@ -295,6 +295,16 @@ export class SessionStore {
   private readonly byGuestId = new Map<string, GuestSession>();
   private readonly storePath: string | null;
   private readonly minAdWatchMs: number;
+  private savedRooms: unknown[] = [];
+  private snapshotRooms?: () => unknown[];
+
+  bindRooms(snapshot: () => unknown[]): unknown[] {
+    this.snapshotRooms = snapshot;
+    const saved = this.savedRooms;
+    this.savedRooms = [];
+    return saved;
+  }
+
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: SessionStoreOptions = {}) {
@@ -311,6 +321,8 @@ export class SessionStore {
       if (!fs.existsSync(this.storePath)) return;
       const raw = fs.readFileSync(this.storePath, 'utf8');
       const parsed = JSON.parse(raw) as unknown;
+      const data = parsed as { version?: number; rooms?: unknown };
+      if (data?.version === 3 && Array.isArray(data.rooms)) this.savedRooms = data.rooms;
       const list = Array.isArray(parsed)
         ? parsed
         : parsed && typeof parsed === 'object' && Array.isArray((parsed as { sessions?: unknown }).sessions)
@@ -329,7 +341,7 @@ export class SessionStore {
     }
   }
 
-  private scheduleSave(): void {
+  scheduleSave(): void {
     if (!this.storePath) return;
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
@@ -346,7 +358,8 @@ export class SessionStore {
       fs.mkdirSync(dir, { recursive: true });
       const serialized = JSON.stringify(
         {
-          version: 2,
+          version: 3,
+          rooms: this.snapshotRooms?.() ?? this.savedRooms,
           savedAt: Date.now(),
           sessions: Array.from(this.byToken.values()).map((s) => ({
             ...s,
@@ -357,10 +370,10 @@ export class SessionStore {
         2,
       );
       const tmpPath = `${this.storePath}.tmp`;
-      fs.writeFileSync(tmpPath, serialized, 'utf8');
+      fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(tmpPath, this.storePath);
     } catch {
-      // Ignore transient disk write failures
+      console.warn('Could not save MahjongNOW profiles and games. Check storage access.');
     }
   }
 

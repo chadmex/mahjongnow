@@ -99,12 +99,14 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
   const sessions = new SessionStore(options.sessionStoreOptions);
   const rooms = new RoomManager({
     ...options.roomManagerOptions,
+    onRoomChange: () => sessions.scheduleSave(),
     lookupGuestName: (guestId) => sessions.getByGuestId(guestId)?.name ?? null,
     lookupPlayerWallet: (guestId) => sessions.getWalletSummary(guestId),
     lookupSeatWalletBadge: (targetGuestId, viewerGuestId) =>
       sessions.getSeatWalletBadge(targetGuestId, viewerGuestId),
     settlePlayerHand: (guestId, input) => sessions.settleHandForPlayer(guestId, input),
   });
+  rooms.restoreRooms(sessions.bindRooms(() => rooms.snapshotRooms()));
   const allowedOrigins = parseAllowedOrigins(options.corsOrigins);
   // 30-day session retention so persistent chips, Kowloon Seals & Nemesis ledgers survive across weeks!
   const sessionGcTimer = setInterval(() => {

@@ -41,3 +41,17 @@ pnpm typecheck
 pnpm test
 pnpm build
 ```
+
+## Restart recovery
+
+The production server stores private and solo tables together with guest profiles in
+`PROFILE_STORE_PATH` (default `data/mahjongnow-profiles.json` under the server working directory).
+Use a single server writer and mount persistent storage there for recovery across container replacement.
+Keep the file outside the public web directory. It contains session credentials and hidden tiles.
+The checked-in free Render configuration has no persistent disk.
+
+Snapshots are batched for 800 ms and flushed on graceful shutdown. An abrupt crash can lose
+recent changes. Tables expire after two hours idle. A seated player reconnecting with the
+same browser session resumes the hand with fresh timers. Spectators cannot start the clock.
+Voice, screen sharing, chat, drawings, temporary party events, rematch consent and AI-only
+cage games are intentionally transient. Older profile files load without saved games.

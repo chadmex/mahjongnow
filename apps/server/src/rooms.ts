@@ -20,6 +20,7 @@ import {
   getStakeTier,
   getTimeoutDiscardAction,
   getWaitingTiles,
+  isValidRulesetId,
   isValidStakeTierId,
   isValidTurnTimerPreset,
   projectClientHandState,
@@ -359,6 +360,7 @@ export interface RoomActionResult {
 }
 
 export interface RoomManagerOptions {
+  onRoomChange?: () => void;
   botDelayMs?: number;
   claimTimeoutMs?: number;
   turnTimeoutMs?: number;
@@ -480,6 +482,8 @@ function generateRoomCode(): string {
 }
 
 export class RoomManager {
+  private readonly paused = new Set<string>();
+  private readonly onRoomChange?: () => void;
   private readonly rooms = new Map<string, RoomRecord>();
   private readonly botDelayMs: number | undefined;
   private readonly claimTimeoutMs: number | undefined;
@@ -494,6 +498,7 @@ export class RoomManager {
   private readonly gcTimer: ReturnType<typeof setInterval>;
 
   constructor(options: RoomManagerOptions = {}) {
+    this.onRoomChange = options.onRoomChange;
     this.botDelayMs = options.botDelayMs;
     this.claimTimeoutMs = options.claimTimeoutMs;
     this.turnTimeoutMs = options.turnTimeoutMs;
@@ -505,8 +510,76 @@ export class RoomManager {
     // Periodically evict idle rooms (2h TTL) so Render memory stays bounded!
     this.gcTimer = setInterval(() => {
       this.pruneIdleRooms(2 * 60 * 60 * 1000);
+      if ([...this.rooms.values()].some(r => r.sockets.size && r.mode !== 'cage')) this.onRoomChange?.();
     }, 10 * 60 * 1000);
     this.gcTimer.unref?.();
+  }
+
+  // Save game state alongside the wallets it affects. Never persist streams, chat,
+  // whiteboards, observer permissions, timers or open network connections.
+  snapshotRooms() {
+    return Array.from(this.rooms.values()).filter(r => r.mode !== 'cage').map(r => ({
+      code: r.code, mode: r.mode, isPublic: r.isPublic, rulesetId: r.rulesetId,
+      status: r.status, hostGuestId: r.hostGuestId, seats: r.seats, hand: r.hand,
+      handCount: r.handCount, dealerRotations: r.dealerRotations,
+      prevalentWindIndex: r.prevalentWindIndex, carryoverRiichiSticks: r.carryoverRiichiSticks,
+      honbaCount: r.honbaCount, matchComplete: r.matchComplete, handLedger: r.handLedger,
+      turnTimerPreset: r.turnTimerPreset, oramaLevel: r.oramaLevel, lastDiceRoll: r.lastDiceRoll,
+      botSpeed: r.botSpeed, partyModifiers: r.partyModifiers, tableJoker: r.tableJoker,
+      bluffCalledSeats: r.bluffCalledSeats, stakeTier: r.stakeTier, integrityMode: r.integrityMode,
+      stakeMultiplier: r.stakeMultiplier, initialSeed: r.initialSeed, createdAt: r.createdAt,
+      updatedAt: r.sockets.size ? Date.now() : r.updatedAt,
+      appliedActionIds: [...r.appliedActionIds], matchDealInsByGuest: [...r.matchDealInsByGuest],
+      lastHandSettlementByGuest: [...r.lastHandSettlementByGuest],
+      chaosStatsByKey: [...r.chaosStatsByKey], lastItemChipBonusAt: [...r.lastItemChipBonusAt],
+    }));
+  }
+
+  restoreRooms(snapshots: unknown[]): void {
+    const now = Date.now();
+    for (const raw of snapshots) {
+      try {
+        const saved = raw as ReturnType<RoomManager['snapshotRooms']>[number];
+        if (!saved || !/^[A-Z2-9]{6}$/.test(saved.code) || this.rooms.has(saved.code) ||
+            !Number.isFinite(saved.updatedAt) || saved.updatedAt < now - 7200000 ||
+            !['private', 'solo'].includes(saved.mode) || !isValidRulesetId(saved.rulesetId) ||
+            !isValidTurnTimerPreset(saved.turnTimerPreset) || !Array.isArray(saved.handLedger) ||
+            ![0, 1, 2, 3].every(i => saved.seats[i as SeatIndex]?.seat === i) ||
+            !Object.values(saved.seats).some(s => s.isHost && s.guestId === saved.hostGuestId) ||
+            (this.lookupGuestName && !this.lookupGuestName(saved.hostGuestId))) continue;
+        const h = saved.hand;
+        if (saved.status === 'lobby' ? h !== null :
+            !h || h.rulesetId !== saved.rulesetId || !Array.isArray(h.wall) ||
+            !['discard', 'claim', 'finished'].includes(h.phase) ||
+            (h.phase === 'claim' && !h.pendingClaim) || !h.players[h.activeSeat]) continue;
+
+        const room: RoomRecord = {
+          ...saved,
+          appliedActionIds: new Set(saved.appliedActionIds),
+          matchDealInsByGuest: new Map(saved.matchDealInsByGuest),
+          lastHandSettlementByGuest: new Map(saved.lastHandSettlementByGuest),
+          // Consent to another paid hand must be renewed after a restart.
+          rematchReadyGuests: new Set(), rematchDoubleGuests: new Set(),
+          chaosStatsByKey: new Map(saved.chaosStatsByKey),
+          lastItemChipBonusAt: new Map(saved.lastItemChipBonusAt),
+          sockets: new Map(), knownSpectators: new Set(), voicePeers: new Map(),
+          music: createDefaultRoomMusicState(now), watch: createEmptyWatchState(),
+          chatMessages: [], nextChatId: 1, whiteboardStrokes: [],
+          lastBotBanterAt: {}, lastBotBanterText: {},
+          botTimer: null, claimTimer: null, turnTimer: null, turnDeadlineAt: null, turnDurationMs: null,
+          raidTimer: null, raidBombBotTimer: null, rouletteTimer: null, awayTimers: new Map(),
+          awayTurn: null, disconnectGraceTimers: new Map(), activeRaid: null, roulette: null,
+          rouletteLiveIndex: 0, rouletteSeq: 0, lastRaidAt: 0, loanSharkOffer: null,
+          chaosCooldownByKey: new Map(), chaosRecentByGuest: new Map(), lastReactionByGuest: new Map(),
+        };
+        // Exercise the projection before exposing a restored record to any client.
+        this.projectRoomForGuest(room, { guestId: room.hostGuestId, name: 'Host' });
+        this.rooms.set(room.code, room);
+        this.paused.add(room.code);
+      } catch {
+        console.warn('Skipped an unreadable MahjongNOW table snapshot.');
+      }
+    }
   }
 
   private getEffectiveBotDelayMs(room: RoomRecord): number {
@@ -575,6 +648,8 @@ export class RoomManager {
         room.disconnectGraceTimers.clear();
         this.clearAwayTimers(room);
         this.rooms.delete(code);
+        this.paused.delete(code);
+        this.onRoomChange?.();
         removed += 1;
       }
     }
@@ -801,6 +876,7 @@ export class RoomManager {
       }
     }
 
+    if (mode !== 'cage') this.onRoomChange?.();
     return this.projectRoomForGuest(room, host);
   }
 
@@ -883,7 +959,8 @@ export class RoomManager {
     if (humanIds.length > 0 && humanIds.every((id) => room.rematchReadyGuests.has(id))) {
       const allDouble = humanIds.every((id) => room.rematchDoubleGuests.has(id));
       room.stakeMultiplier = allDouble ? 2 : 1;
-      return this.startNextHand(code, requester);
+      this.advanceToNextHand(room);
+      return { ok: true, state: this.projectRoomForGuest(room, requester) };
     }
 
     room.updatedAt = Date.now();
@@ -1407,9 +1484,18 @@ export class RoomManager {
     if (!canDealNext) {
       return { ok: false, error: 'Only seated players can deal the next hand.' };
     }
+    if (!room.hand || room.status === 'lobby') {
+      return { ok: false, error: 'The host must start the table first.' };
+    }
     // Idempotent guard: if another player already clicked Deal Next Hand a split-second earlier, return fresh state!
-    if (room.hand && room.hand.phase !== 'finished') {
+    if (room.hand.phase !== 'finished') {
       return { ok: true, duplicate: true, state: this.projectRoomForGuest(room, requester) };
+    }
+    if (room.matchComplete) {
+      if (Object.values(room.seats).filter(slot => slot.kind === 'human').length > 1) {
+        return { ok: false, error: 'All seated players must agree to a rematch.' };
+      }
+      room.stakeMultiplier = 1;
     }
 
     this.advanceToNextHand(room);
@@ -1847,6 +1933,7 @@ export class RoomManager {
   }
 
   private scheduleAutomation(room: RoomRecord): void {
+    if (this.paused.has(room.code)) return;
     const hand = room.hand;
     if (!hand || hand.phase === 'finished') return;
 
@@ -2036,6 +2123,11 @@ export class RoomManager {
     if (room.sockets.delete(ws)) {
       if (room.sockets.size === 0) room.updatedAt = Date.now();
       if (guestId && !this.isGuestConnected(room, guestId)) {
+        // A player who has left must opt in again before another match can start.
+        if (room.matchComplete) {
+          room.rematchReadyGuests.delete(guestId);
+          room.rematchDoubleGuests.delete(guestId);
+        }
         // Clear any stuck live presence (drawing/grabbing/typing) immediately on disconnect!
         const seatIdx = this.findSeatForGuest(room, guestId);
         this.broadcastJson(room, {
@@ -3629,7 +3721,19 @@ export class RoomManager {
   }
 
   private broadcastRoom(room: RoomRecord): void {
-    this.reconcilePresence(room);
+    // A connected observer can also take a seat over HTTP without reopening the socket.
+    if (this.paused.has(room.code) &&
+        Object.values(room.seats).some(slot => slot.guestId && this.isGuestConnected(room, slot.guestId))) {
+      this.paused.delete(room.code);
+      const claim = room.hand?.pendingClaim;
+      if (claim) {
+        claim.openedAt = Date.now();
+        claim.deadlineAt = claim.openedAt + this.getEffectiveClaimWindowMs(room);
+      }
+      this.scheduleAutomation(room);
+    }
+    if (!this.paused.has(room.code)) this.reconcilePresence(room);
+    if (room.mode !== 'cage') this.onRoomChange?.();
     for (const [ws, guestId] of room.sockets.entries()) {
       if (ws.readyState !== 1) continue; // OPEN
       const guestSeat = this.findSeatForGuest(room, guestId);

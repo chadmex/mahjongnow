@@ -14,6 +14,14 @@ async function main() {
       storePath: PROFILE_STORE_PATH,
     },
   });
+  const shutdown = () => {
+    void app.close().catch((err) => {
+      console.error(err);
+      process.exitCode = 1;
+    });
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
   await app.listen({ port: PORT, host: HOST });
   console.log(`MahjongNOW server listening on http://${HOST}:${PORT}`);
 }
