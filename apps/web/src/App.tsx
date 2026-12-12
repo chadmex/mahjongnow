@@ -262,8 +262,8 @@ function MahjongNowApp() {
       // Storage is optional in private browsing.
     }
     if (roomCode || !guestName) return;
-    const refresh = async () => {
-      if (document.hidden) return;
+    const refresh = async (event?: Event) => {
+      if (event?.type === 'visibilitychange' && document.hidden) return;
       const request = ++generation;
       try {
         const code = localStorage.getItem(key);

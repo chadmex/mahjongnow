@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
-  ChevronDown,
+  ChevronDown, BookOpen, Settings2, Users, Play, Puzzle, Tv, Ticket, UserRound,
   Pencil,
   Plus,
   Radio,
@@ -24,14 +24,15 @@ import type {
   OramaSkillLevel,
   RulesetId,
   StakeTierId,
-  TileKind,
   TurnTimerPreset,
   WalletSummary,
 } from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
 import { getRegionalRulesetOrder, useLocale } from '../lib/i18n';
 import { soundEngine } from '../lib/sound';
-import { MahjongTile } from './MahjongTile';
+import heroArt from '../assets/parlor/winds.webp';
+import heroSmall from '../assets/parlor/winds-small.webp';
+import { extractRoomCode } from '../lib/roomCode';
 import { ChipStackGlyph, KowloonSealBadge } from './icons/ParlorGlyphs';
 import type { ParlorLedgerTab } from './ParlorLedgerModal';
 import { EmailAccount } from './EmailAccount';
@@ -73,22 +74,6 @@ interface LandingViewProps {
   hideSponsor?: boolean;
 }
 
-const FAN_TILES: ReadonlyArray<{ kind: TileKind; label: string }> = [
-  { kind: 'E', label: 'East Wind' },
-  { kind: 'C', label: 'Red Dragon' },
-  { kind: 'F', label: 'Green Dragon' },
-];
-
-function extractRoomCode(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const urlMatch = /\/room\/([A-Za-z0-9_-]{3,16})/i.exec(trimmed);
-  if (urlMatch?.[1]) return urlMatch[1].toUpperCase();
-  const clean = trimmed.replace(/[^A-Za-z0-9_-]/g, '');
-  if (clean.length >= 3 && clean.length <= 16) return clean.toUpperCase();
-  return null;
-}
-
 export function LandingView({
   resumeCard,
   accountEmail,
@@ -126,13 +111,11 @@ export function LandingView({
 }: LandingViewProps) {
   const { themeId, setThemeId } = useTheme();
   const { isIndo, t } = useLocale();
-  const [optionsOpen, setOptionsOpen] = useState(false);
+  const options = useRef<HTMLDialogElement>(null);
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(guestName);
   const [roomInput, setRoomInput] = useState('');
   const [roomInputErr, setRoomInputErr] = useState<string | null>(null);
-  const [clackedTile, setClackedTile] = useState<TileKind | null>(null);
-  const clackTimerRef = useRef<number | null>(null);
 
   const activeRulesetMeta = getRulesetMeta(selectedRuleset);
   const activeStakeMeta = getStakeTier(selectedStakeTier);
@@ -168,10 +151,11 @@ export function LandingView({
   const handleJoinCodeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const code = extractRoomCode(roomInput);
+    if (busyMode) return;
     if (!code) {
       setRoomInputErr(
         t(
-          'Enter a valid table code or invite link.',
+          'Enter a six-character table code or paste an invite link.',
           'Masukkan kode meja atau tautan undangan yang valid.',
           '請輸入有效的房號或邀請連結。',
         ),
@@ -183,65 +167,49 @@ export function LandingView({
     onJoinRoomCode(code);
   };
 
-  const handleFanTileClick = (kind: TileKind) => {
-    soundEngine.playDiscard();
-    setClackedTile(kind);
-    if (clackTimerRef.current) window.clearTimeout(clackTimerRef.current);
-    clackTimerRef.current = window.setTimeout(() => setClackedTile(null), 220);
+  const tap = (action: () => void) => {
+    soundEngine.playSelect();
+    action();
   };
+  const view = isChaos ? t('VR Parlor', 'VR Parlor', 'VR 雀館') :
+    themeId === 'table-3d' ? t('Classic 3D', '3D Klasik', '經典 3D') :
+    themeId === 'zen' ? 'Zen 2D' : 'Club 2D';
+  const busy = busyMode !== null;
+  const shortcuts = [
+    { id: 'live', icon: Radio, label: t('Live Tables','Meja Aktif','即時牌桌'),
+      detail: t('Join or spectate','Gabung atau tonton','入座或觀戰'), action: onOpenLiveTables },
+    { id: 'puzzle', icon: Puzzle, label: t('Daily Puzzle','Teka-Teki Harian','每日何切'),
+      detail: t('Pick your discard','Pilih ubin buangan','選出最佳捨牌'), action: onOpenDailyPuzzle },
+    { id: 'watch', icon: Tv, label: t('Watch AI','Tonton AI','觀賞 AI 對戰'),
+      detail: t('Watch four bots play','Tonton empat bot','觀看四位電腦對戰'),
+      action: onStartCageMatch && (() => { setThemeId('vr-chaos'); void onStartCageMatch(); }) },
+  ];
 
   return (
-    <div className={`mj-landing ${isChaos ? 'is-chaos' : ''}`}>
-      {/* Ultra-Clean 4-Item Top Navigation */}
-      <header className="mj-landing-nav">
-        <div className="mj-landing-nav__inner">
-          <div className="mj-landing-brand">
-            <span className="mj-landing-brand__tile" aria-hidden="true">中</span>
-            <span className="mj-landing-brand__word">MAHJONGNOW</span>
+    <div className="front">
+      <header className="front-head">
+        <div className="front-width front-bar">
+          <div className="front-logo" aria-label="MahjongNOW">
+            <span aria-hidden="true">中</span><b>Mahjong<em>NOW</em></b>
           </div>
-
-          <nav className="mj-landing-nav__links" aria-label="Primary links">
-            <button
-              type="button"
-              className="mj-nav-live-pill"
-              onClick={() => {
-                soundEngine.playSelect();
-                onOpenLiveTables();
-              }}
-            >
-              <span className={`mj-live-dot ${liveRoomCount > 0 ? 'is-active' : ''}`} aria-hidden="true" />
-              <span>{t('Live Tables', 'Meja Aktif', '進行中牌桌')}</span>
-              {liveRoomCount > 0 && (
-                <strong className="mj-nav-live-pill__count mj-tabular">{liveRoomCount}</strong>
-              )}
+          <nav className="front-nav" aria-label={t('Main menu','Menu utama','主選單')}>
+            <button type="button" onClick={() => tap(onOpenLiveTables)}>
+              <i className="front-dot" />{t('Live Tables','Meja Aktif','即時牌桌')}
+              {liveRoomCount > 0 && <small>{liveRoomCount}</small>}
             </button>
-
-            <button
-              type="button"
-              className="mj-nav-link"
-              onClick={() => {
-                soundEngine.playSelect();
-                onOpenLearn();
-              }}
-            >
-              {t('Rules', 'Aturan', '規則')}
+            <button type="button" onClick={() => tap(onOpenLearn)} aria-label={t('Rules','Aturan','規則')}>
+              <BookOpen size={17} /><span>{t('Rules','Aturan','規則')}</span>
             </button>
-            <button
-              type="button"
-              className="mj-nav-link"
-              onClick={() => {
-                soundEngine.playSelect();
-                onOpenSettings();
-              }}
-            >
-              {t('Settings', 'Pengaturan', '設定')}
+            <button type="button" onClick={() => tap(onOpenSettings)} aria-label={t('Settings','Pengaturan','設定')}>
+              <Settings2 size={18} /><span>{t('Settings','Pengaturan','設定')}</span>
             </button>
-
+          </nav>
+          <div className="front-account">
             {wallet && (
-              <div className="mj-brass-wallet-counter">
+              <div className="front-wallet">
                 <button
                   type="button"
-                  className={`mj-brass-wallet-counter__main ${
+                  className={`front-wallet__main ${
                     wallet.isLowChips && wallet.canClaimAdReplenish ? 'is-low-ready' : ''
                   }`}
                   onClick={() => {
@@ -251,13 +219,13 @@ export function LandingView({
                   title={`${wallet.tier.label} · ${wallet.rankPoints.toLocaleString()} RP · Open Bankroll & Tea Break`}
                 >
                   <KowloonSealBadge tierId={wallet.tier.id} size={18} />
-                  <span className="mj-brass-wallet-counter__sep" aria-hidden="true" />
+                  <span className="front-wallet__sep" aria-hidden="true" />
                   <ChipStackGlyph size={14} />
                   <strong className="mj-tabular">{wallet.balance.toLocaleString()}</strong>
                 </button>
                 <button
                   type="button"
-                  className="mj-brass-wallet-counter__add"
+                  className="front-wallet__add"
                   onClick={() => {
                     soundEngine.playSelect();
                     onOpenLedger('cashier');
@@ -270,12 +238,46 @@ export function LandingView({
               </div>
             )}
             {(emailEnabled || accountEmail) && <EmailAccount email={accountEmail} preview={emailPreview} />}
-          </nav>
+              <div className="front-seat">
+                {editingName ? (
+                  <form className="front-seat-form" onSubmit={commitName}
+                    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) void commitName(); }}>
+                    <input
+                      type="text"
+                      className="front-input front-input--seat"
+                      value={draftName}
+                      onChange={(e) => setDraftName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setEditingName(false);
+                          setDraftName(guestName);
+                        }
+                      }}
+                      maxLength={24}
+                      autoFocus
+                      aria-label={t('Guest display name','Nama pemain','玩家暱稱')}
+                    />
+                    <button type="submit" className="front-go" aria-label={t('Save guest name','Simpan nama','儲存暱稱')}>
+                      <Check size={13} />
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    className="front-seat-btn"
+                    onClick={startEdit}
+                    title={t('Click to edit your name', 'Klik untuk ubah nama', '點擊修改暱稱')}
+                  >
+                    <UserRound size={16} /><strong>{guestName || 'Guest'}</strong>
+                    <Pencil size={11} />
+                  </button>
+                )}
+              </div>
+          </div>
         </div>
       </header>
-
-      {/* Focused, Uncluttered Center Stage */}
-      <main className="mj-landing-stage">
+      <main>
         {initialSeed && onReplaySeed && (
           <div className="mj-seed-strip">
             <span>
@@ -306,145 +308,88 @@ export function LandingView({
           </div>
         )}
 
-        <section className="mj-poster-hero mj-poster-hero--clean" aria-label="Play MahjongNOW">
-          {/* Interactive 3-Tile Porcelain Centerpiece */}
-          <div className="mj-wind-crest">
-            <div className="mj-poster-fan" role="group" aria-label="Interactive Mahjong tiles">
-              {FAN_TILES.map((tile, idx) => (
-                <button
-                  key={tile.kind}
-                  type="button"
-                  className={`mj-poster-fan__tile mj-poster-fan__tile--${idx} ${
-                    clackedTile === tile.kind ? 'is-clacked' : ''
-                  }`}
-                  onClick={() => handleFanTileClick(tile.kind)}
-                  aria-label={`${tile.label} tile — click to clack`}
-                  title={`${tile.label} — click to clack`}
-                >
-                  <MahjongTile kind={tile.kind} size="md" />
+
+        <section className="front-hero" aria-labelledby="front-title">
+          <picture className="front-art">
+            <source media="(max-width: 700px)" srcSet={heroSmall} />
+            <img src={heroArt} alt="" fetchPriority="high" />
+          </picture>
+          <div className="front-width front-stage">
+            <div className="front-copy">
+              <div className="front-kicker"><span aria-hidden="true">✦</span> {t('Kowloon Parlor','Kowloon Parlor','九龍雀館')}</div>
+              <h1 id="front-title" lang={isIndo ? 'id' : undefined}>
+                {t('Four winds.', 'Empat angin.', '四風齊聚')}<br />
+                <em>{t('Zero wait.', 'Tanpa jeda.', '即時開局')}</em>
+              </h1>
+              <p>{t('Play solo or with friends. No sign-up needed.',
+                'Main sendiri atau ajak teman. Tanpa registrasi.',
+                '獨自練習或邀好友同桌，免註冊即可開局。')}</p>
+            </div>
+            <button type="button" className="front-clack" aria-label={t('Tap the tiles','Ketuk ubin','輕敲牌面')}
+              onClick={e => {
+                soundEngine.playDiscard();
+                if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                  e.currentTarget.animate([{ opacity: 1, transform: 'scale(.75)' }, { opacity: 0, transform: 'scale(1.1)' }], 450);
+                }
+              }}><span aria-hidden="true">✦</span></button>
+            <div className="front-play">
+              {resumeCard}
+              <div className="front-actions">
+                <button className="front-solo" type="button" disabled={busy}
+                  onClick={() => { soundEngine.playDiscard(); void onPlaySolo(); }}>
+                  <Play size={18} fill="currentColor" />
+                  {busyMode === 'solo' ? t('Dealing…','Membagi…','發牌中…') : t('Play Solo','Main Solo','單人開局')}
                 </button>
-              ))}
+                <button className="front-create" type="button" id="mj-create-room" disabled={busy}
+                  onClick={() => { soundEngine.playDiscard(); void onCreatePrivate(); }}>
+                  <Users size={21} />
+                  {busyMode === 'private' ? t('Opening…','Membuka…','開房中…') : t('Create Room','Buat Meja','開設牌桌')}
+                </button>
+              </div>
+              <button type="button" className="front-options" aria-haspopup="dialog"
+                onClick={() => tap(() => options.current?.showModal())}>
+                <SlidersHorizontal size={15} />
+                <span>{activeRulesetMeta.shortName}</span><i>·</i>
+                <span>{isIndo ? activeTimerMeta.labelId : activeTimerMeta.label}</span><i>·</i>
+                <span className="front-stake">{activeStakeMeta.id === 'street' ? t('Free','Gratis','免費') :
+                  t('Base ', 'Dasar ', '底注 ') + activeStakeMeta.baseStake}</span>
+                <b>{t('Options','Opsi','選項')}<ChevronDown size={14} /></b>
+              </button>
+              <form className="front-join" onSubmit={handleJoinCodeSubmit}>
+                <Ticket size={20} aria-hidden="true" />
+                <input type="text" value={roomInput} autoComplete="off" spellCheck={false}
+                  onChange={e => { setRoomInput(e.target.value); setRoomInputErr(null); }}
+                  placeholder={t('Room code or link','Kode atau tautan','輸入房號或邀請連結')}
+                  aria-label={t('Room code or invite link','Kode meja atau tautan','輸入房號或邀請連結')}
+                  maxLength={2048} aria-invalid={Boolean(roomInputErr)}
+                  aria-describedby={roomInputErr ? 'front-error' : undefined} />
+                <button type="submit" disabled={busy || !roomInput.trim()}>
+                  {t('Join','Gabung','加入')}<ArrowRight size={17} />
+                </button>
+              </form>
+              {(roomInputErr || error) && <div id="front-error" role="alert">{roomInputErr || error}</div>}
             </div>
           </div>
-          <h1 className="mj-poster-title">
-            {t(
-              'FOUR WINDS.',
-              'EMPAT ANGIN.',
-              '四風齊聚，',
-            )}{' '}
-            <em>{t('ZERO WAIT.', 'TANPA TUNGGU.', '即時開局。')}</em>
-          </h1>
-          <p className="mj-poster-sub">
-            {t(
-              'Play a hand against bots or bring friends to your table. No sign-up needed.',
-              'Main solo atau undang teman dalam 3D. 7 aturan mahjong dunia termasuk PB ORAMA 108, langsung di browser.',
-              '免註冊即開即打 3D 麻雀：收錄 7 種各地玩法，支援語音開房、即時觀戰與好友同樂。',
-            )}
-          </p>
-
-          {resumeCard}
-
-          {/* Primary 2-Button Play Actions */}
-          <div className="mj-tile-actions">
-            <button
-              type="button"
-              className="mj-tile-cta mj-tile-cta--solo"
-              disabled={busyMode !== null}
-              onClick={() => {
-                void onPlaySolo();
-                soundEngine.playDiscard();
-              }}
-            >
-              <span className="mj-tile-cta__glyph" aria-hidden="true">
-                <span className="mj-tile-cta__corner">{isChaos ? '亂' : '單'}</span>
-                <strong>中</strong>
-              </span>
-              <span className="mj-tile-cta__copy">
-                <strong>
-                  {busyMode === 'solo'
-                    ? t('Dealing…', 'Membagi…', '發牌中…')
-                    : t('Play Solo', 'Main Solo', '單人開局')}
-                </strong>
-                <span>
-                  {activeRulesetMeta.shortName} ·{' '}
-                  {activeStakeMeta.id === 'street' ? t('Free', 'Gratis', '免費') : activeStakeMeta.name}
-                </span>
-              </span>
+        </section>
+        <div className="front-width front-more">
+          {shortcuts.map(({ id, label, detail, icon: Icon, action }) => action && (
+            <button type="button" className={'front-card is-' + id} key={id} disabled={busy}
+              onClick={() => tap(action)}>
+              <Icon size={19} />
+              <strong>{id === 'watch' && busyMode === 'cage' ? t('Opening…','Membuka…','開啟中…') : label}</strong>
+              <span>{detail}<ArrowRight size={15} /></span>
             </button>
-
-            <button
-              type="button"
-              className="mj-tile-cta mj-tile-cta--private"
-              id="mj-create-room"
-              disabled={busyMode !== null}
-              onClick={() => {
-                void onCreatePrivate();
-                soundEngine.playDiscard();
-              }}
-            >
-              <span className="mj-tile-cta__glyph" aria-hidden="true">
-                <span className="mj-tile-cta__corner">友</span>
-                <strong>發</strong>
-              </span>
-              <span className="mj-tile-cta__copy">
-                <strong>
-                  {busyMode === 'private'
-                    ? t('Opening…', 'Membuka…', '開房中…')
-                    : t('Create Room', 'Buat Meja', '開設牌桌')}
-                </strong>
-                <span>
-                  {t(
-                    'Invite friends or open seats',
-                    'Main dengan teman atau buka kursi publik',
-                    '邀請好友同桌或開放公開加入',
-                  )}
-                </span>
-              </span>
-            </button>
-          </div>
-
-          {/* Single Sleek Collapsible Table Options Pill + Drawer */}
-          <div className="mj-options-shell">
-            <button
-              type="button"
-              className={`mj-options-toggle ${optionsOpen ? 'is-open' : ''}`}
-              aria-expanded={optionsOpen}
-              onClick={() => {
-                soundEngine.playSelect();
-                setOptionsOpen((v) => !v);
-              }}
-            >
-              <SlidersHorizontal size={13} />
-              <span className="mj-options-toggle__summary">
-                <strong>{activeRulesetMeta.shortName}</strong>
-                <span aria-hidden="true">·</span>
-                <span>{isIndo ? activeTimerMeta.labelId : activeTimerMeta.label}</span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {activeStakeMeta.id === 'street'
-                    ? t('Free', 'Gratis', '免費')
-                    : activeStakeMeta.name}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {isChaos
-                    ? t('VR Parlor', 'VR Parlor', 'VR 雀館')
-                    : t('Classic 3D', '3D Klasik', '經典 3D')}
-                </span>
-              </span>
-              <span className="mj-options-toggle__cta">
-                <span>{t('Options', 'Opsi', '選項')}</span>
-                <ChevronDown
-                  size={13}
-                  style={{
-                    transform: optionsOpen ? 'rotate(180deg)' : undefined,
-                    transition: 'transform 160ms ease',
-                  }}
-                />
-              </span>
-            </button>
-
-            {optionsOpen && (
+          ))}
+        </div>
+        {!hideSponsor && <ParlorSponsorSlot variant="banner" className="front-ad" />}
+      </main>
+      <dialog ref={options} className="front-dialog" aria-labelledby="options-title"
+        onClick={e => { if (e.target === e.currentTarget) options.current?.close(); }}>
+        <div>
+          <header>
+            <h2 id="options-title">{t('Table options','Opsi meja','牌桌選項')}</h2>
+            <button type="button" onClick={() => options.current?.close()} aria-label={t('Close','Tutup','關閉')}><X size={20} /></button>
+          </header>
               <div className="mj-options-drawer">
                 {/* 1. Ruleset */}
                 <div className="mj-options-group">
@@ -562,6 +507,7 @@ export function LandingView({
                           onClick={() => {
                             soundEngine.playSelect();
                             if (!eligible.allowed) {
+                              options.current?.close();
                               onOpenLedger(
                                 wallet && wallet.balance < tier.minBankroll ? 'passbook' : 'seals',
                               );
@@ -584,7 +530,7 @@ export function LandingView({
                   <div className="mj-options-switches">
                     <button
                       type="button"
-                      className={`mj-clock-chip ${!isChaos ? 'is-active' : ''}`}
+                      className={`mj-clock-chip ${themeId === 'table-3d' ? 'is-active' : ''}`}
                       onClick={() => {
                         setThemeId('table-3d');
                         soundEngine.playSelect();
@@ -623,147 +569,12 @@ export function LandingView({
                   </div>
                 </div>
               </div>
-            )}
-          </div>
-
-          <div className="mj-landing-dock">
-            <div className="mj-landing-dock__inner">
-              <form className="mj-dock-join" onSubmit={handleJoinCodeSubmit}>
-                <span className="mj-dock-label">{t('Join code', 'Kode meja', '房號加入')}</span>
-                <input
-                  type="text"
-                  className="mj-dock-input"
-                  value={roomInput}
-                  onChange={(e) => {
-                    setRoomInput(e.target.value);
-                    if (roomInputErr) setRoomInputErr(null);
-                  }}
-                  placeholder={t(
-                    'Enter room code or invite link…',
-                    'Masukkan kode meja atau tautan…',
-                    '輸入房號或邀請連結…',
-                  )}
-                  aria-label="Join by room code or invite link"
-                  maxLength={2048}
-                  aria-invalid={Boolean(roomInputErr)}
-                />
-                <button
-                  type="submit"
-                  className="mj-dock-go"
-                  disabled={busyMode !== null || !roomInput.trim()}
-                  aria-label="Join room"
-                >
-                  <span>{t('Join', 'Gabung', '加入')}</span>
-                  <ArrowRight size={13} />
-                </button>
-              </form>
-
-              <div className="mj-dock-seat">
-                <span className="mj-dock-label">{t('Name', 'Nama', '暱稱')}</span>
-                {editingName ? (
-                  <form className="mj-dock-seat-form" onSubmit={commitName}>
-                    <input
-                      type="text"
-                      className="mj-dock-input mj-dock-input--seat"
-                      value={draftName}
-                      onChange={(e) => setDraftName(e.target.value)}
-                      onBlur={() => void commitName()}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') {
-                          e.preventDefault();
-                          setEditingName(false);
-                          setDraftName(guestName);
-                        }
-                      }}
-                      maxLength={24}
-                      autoFocus
-                      aria-label="Guest display name"
-                    />
-                    <button type="submit" className="mj-dock-go" aria-label="Save guest name">
-                      <Check size={13} />
-                    </button>
-                  </form>
-                ) : (
-                  <button
-                    type="button"
-                    className="mj-dock-seat-btn"
-                    onClick={startEdit}
-                    title={t('Click to edit your name', 'Klik untuk ubah nama', '點擊修改暱稱')}
-                  >
-                    <strong>{guestName || 'Guest'}</strong>
-                    <Pencil size={11} />
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Quiet Secondary Links */}
-          <div className="mj-poster-quick-links">
-            <button
-              type="button"
-              className="mj-poster-quick-link is-live"
-              onClick={() => {
-                soundEngine.playSelect();
-                onOpenLiveTables();
-              }}
-            >
-              <Radio size={12} />
-              <span>
-                {liveRoomCount > 0
-                  ? t(
-                      `Spectate or Join Live (${liveRoomCount})`,
-                      `Tonton / Gabung Meja Aktif (${liveRoomCount})`,
-                      `觀戰或加入牌桌 (${liveRoomCount})`,
-                    )
-                  : t('Browse Live Tables', 'Lihat Meja Aktif', '瀏覽進行中牌桌')}
-              </span>
-            </button>
-            {onOpenDailyPuzzle && (
-              <>
-                <span className="mj-poster-quick-sep" aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  className="mj-poster-quick-link"
-                  onClick={() => {
-                    soundEngine.playSelect();
-                    onOpenDailyPuzzle();
-                  }}
-                >
-                  {t('Daily Discard Puzzle', 'Teka-Teki Harian', '每日何切練習')}
-                </button>
-              </>
-            )}
-            {onStartCageMatch && (
-              <>
-                <span className="mj-poster-quick-sep" aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  className="mj-poster-quick-link"
-                  disabled={busyMode !== null}
-                  onClick={() => {
-                    setThemeId('vr-chaos');
-                    soundEngine.playSelect();
-                    void onStartCageMatch();
-                  }}
-                >
-                  {busyMode === 'cage'
-                    ? t('Opening…', 'Membuka…', '開啟中…')
-                    : t('Watch AI Match', 'Tonton Laga AI', '觀看 AI 對戰')}
-                </button>
-              </>
-            )}
-          </div>
-
-          {(error || roomInputErr) && (
-            <div className="mj-banner mj-banner--error mj-poster-error" role="alert">
-              {error ?? roomInputErr}
-            </div>
-          )}
-
-          {!hideSponsor && <ParlorSponsorSlot variant="banner" className="mj-poster-sponsor" />}
-        </section>
-      </main>
+          <footer>
+            <span>{activeStakeMeta.name} · {view}</span>
+            <button type="button" onClick={() => options.current?.close()}>{t('Done','Selesai','完成')}</button>
+          </footer>
+        </div>
+      </dialog>
     </div>
   );
 }
