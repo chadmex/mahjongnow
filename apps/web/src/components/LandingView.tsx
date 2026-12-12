@@ -2,10 +2,9 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
-  ChevronDown, BookOpen, Settings2, Users, Play, Puzzle, Tv, Ticket, UserRound,
+  ChevronDown, BookOpen, Settings2, Users, Play, Ticket, UserRound,
   Pencil,
   Plus,
-  Radio,
   RotateCcw,
   SlidersHorizontal,
   Timer,
@@ -176,11 +175,11 @@ export function LandingView({
     themeId === 'zen' ? 'Zen 2D' : 'Club 2D';
   const busy = busyMode !== null;
   const shortcuts = [
-    { id: 'live', icon: Radio, label: t('Live Tables','Meja Aktif','即時牌桌'),
+    { id: 'live', label: t('Live Tables','Meja Aktif','即時牌桌'),
       detail: t('Join or spectate','Gabung atau tonton','入座或觀戰'), action: onOpenLiveTables },
-    { id: 'puzzle', icon: Puzzle, label: t('Daily Puzzle','Teka-Teki Harian','每日何切'),
+    { id: 'puzzle', label: t('Daily Puzzle','Teka-Teki Harian','每日何切'),
       detail: t('Pick your discard','Pilih ubin buangan','選出最佳捨牌'), action: onOpenDailyPuzzle },
-    { id: 'watch', icon: Tv, label: t('Watch AI','Tonton AI','觀賞 AI 對戰'),
+    { id: 'watch', label: t('Watch AI','Tonton AI','觀賞 AI 對戰'),
       detail: t('Watch four bots play','Tonton empat bot','觀看四位電腦對戰'),
       action: onStartCageMatch && (() => { setThemeId('vr-chaos'); void onStartCageMatch(); }) },
   ];
@@ -316,10 +315,9 @@ export function LandingView({
           </picture>
           <div className="front-width front-stage">
             <div className="front-copy">
-              <div className="front-kicker"><span aria-hidden="true">✦</span> {t('Kowloon Parlor','Kowloon Parlor','九龍雀館')}</div>
               <h1 id="front-title" lang={isIndo ? 'id' : undefined}>
-                {t('Four winds.', 'Empat angin.', '四風齊聚')}<br />
-                <em>{t('Zero wait.', 'Tanpa jeda.', '即時開局')}</em>
+                {t('Kowloon', 'Kowloon', '九龍')}<br />
+                {t('Parlor', 'Parlor', '雀館')}<span aria-hidden="true">麻將</span>
               </h1>
               <p>{t('Play solo or with friends. No sign-up needed.',
                 'Main sendiri atau ajak teman. Tanpa registrasi.',
@@ -331,7 +329,7 @@ export function LandingView({
                 if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
                   e.currentTarget.animate([{ opacity: 1, transform: 'scale(.75)' }, { opacity: 0, transform: 'scale(1.1)' }], 450);
                 }
-              }}><span aria-hidden="true">✦</span></button>
+              }}><span aria-hidden="true">◯</span></button>
             <div className="front-play">
               {resumeCard}
               <div className="front-actions">
@@ -372,12 +370,11 @@ export function LandingView({
           </div>
         </section>
         <div className="front-width front-more">
-          {shortcuts.map(({ id, label, detail, icon: Icon, action }) => action && (
+          {shortcuts.map(({ id, label, detail, action }) => action && (
             <button type="button" className={'front-card is-' + id} key={id} disabled={busy}
               onClick={() => tap(action)}>
-              <Icon size={19} />
               <strong>{id === 'watch' && busyMode === 'cage' ? t('Opening…','Membuka…','開啟中…') : label}</strong>
-              <span>{detail}<ArrowRight size={15} /></span>
+              <span>{detail}</span>
             </button>
           ))}
         </div>
