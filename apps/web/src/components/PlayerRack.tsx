@@ -95,24 +95,34 @@ export const PlayerRack = React.memo(function PlayerRack({
     [orderedTiles],
   );
 
-  // Smooth FLIP horizontal slide whenever hand re-sorts after discard or draw insertion!
+  // Ignore fresh snapshots with the same tile order. Read positions in one
+  // batch before starting animations, including moves across phone rack rows.
+  const orderKey = flatIds.join(',');
+  const previousRow = useRef(new Map<number, number>());
   useLayoutEffect(() => {
     const reduced =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
     const nextPositions = new Map<number, number>();
+    const rows = new Map<number, number>();
     for (const [id, el] of buttonRefs.current.entries()) {
       const rect = el.getBoundingClientRect();
       nextPositions.set(id, rect.left);
-      if (!reduced) {
+      rows.set(id, rect.top);
+    }
+    for (const [id, left] of nextPositions) {
+      const el = buttonRefs.current.get(id);
+      if (el && typeof el.animate === 'function') {
         const prevLeft = prevPositionsRef.current.get(id);
         if (prevLeft !== undefined) {
-          const deltaX = prevLeft - rect.left;
-          if (Math.abs(deltaX) > 3 && Math.abs(deltaX) < 620) {
+          const deltaX = prevLeft - left;
+          const deltaY = (previousRow.current.get(id) ?? 0) - rows.get(id)!;
+          if (Math.abs(deltaX) > 3 && Math.abs(deltaX) < 620 && Math.abs(deltaY) < 100) {
             el.animate(
               [
-                { transform: `translate3d(${deltaX}px, 0, 0)` },
+                { transform: `translate3d(${deltaX}px, ${deltaY}px, 0)` },
                 { transform: 'translate3d(0, 0, 0)' },
               ],
               { duration: 210, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
@@ -122,7 +132,8 @@ export const PlayerRack = React.memo(function PlayerRack({
       }
     }
     prevPositionsRef.current = nextPositions;
-  }, [flatIds]);
+    previousRow.current = rows;
+  }, [orderKey]);
 
   useEffect(() => {
     if (launchingTileId !== null && !tiles.some((t) => t.id === launchingTileId)) {
@@ -168,7 +179,7 @@ export const PlayerRack = React.memo(function PlayerRack({
   );
 
   const handlePointerDown = (tile: TileInstance, e: React.PointerEvent<HTMLButtonElement>) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (!e.isPrimary || e.button !== 0) return;
     if (!canDiscard || isTileBlocked(tile.id)) return;
 
     try {
@@ -434,7 +445,8 @@ export const PlayerRack = React.memo(function PlayerRack({
         onPointerUp={(e) => handlePointerEnd(tile, e, false)}
         onPointerCancel={(e) => handlePointerEnd(tile, e, true)}
         onLostPointerCapture={() => setDrag((cur) => (cur?.tileId === tile.id ? null : cur))}
-        onMouseEnter={(e) => {
+        onPointerEnter={(e) => {
+          if (e.pointerType !== 'mouse') return;
           hoverRectRef.current = { tileId: tile.id, rect: e.currentTarget.getBoundingClientRect() };
           setHoveredIdx(flatIndex);
           onHoverTile?.(tile.id);
@@ -442,7 +454,8 @@ export const PlayerRack = React.memo(function PlayerRack({
             soundEngine.playRackHoverTick(flatIndex, flatIds.length);
           }
         }}
-        onMouseLeave={(e) => {
+        onPointerLeave={(e) => {
+          if (e.pointerType !== 'mouse') return;
           if (hoverRectRef.current?.tileId === tile.id) hoverRectRef.current = null;
           setHoveredIdx((prev) => (prev === flatIndex ? null : prev));
           e.currentTarget.style.removeProperty('--tile-tilt-x');

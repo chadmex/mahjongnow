@@ -56,3 +56,18 @@ it('offers local practice while waking, then ignores a late session after switch
   expect(slow).toHaveBeenCalledOnce();
   expect(request).toHaveBeenCalledOnce();
 });
+
+it('recovers the same seat on reload in a tab without persistent storage', async () => {
+  let saved = '';
+  vi.stubGlobal('window', {
+    get localStorage() { throw new Error('blocked'); },
+    sessionStorage: {
+      setItem: (_key: string, value: string) => { saved = value; },
+      getItem: () => saved,
+    },
+  });
+  vi.stubGlobal('fetch', async () => new Response('{}', { headers: { 'x-mahjongnow-session': 'same-tab' } }));
+  await (await import('./api')).fetchSession();
+  vi.resetModules();
+  expect((await import('./api')).getCrossOriginSessionToken()).toBe('same-tab');
+});

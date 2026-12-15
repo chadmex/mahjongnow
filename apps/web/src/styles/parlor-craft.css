@@ -3362,3 +3362,10 @@
     justify-content: flex-end;
   }
 }
+
+/* Keep the seat action above the compass on phone invitations. */
+@media (max-width: 760px), (max-height: 500px) {
+  .mj-lobby-table-stage > .mj-lobby-stage-head { order: -2; flex-wrap: wrap; }
+  .mj-lobby-table-stage > .mj-lobby-footer.is-joining { order: -1; }
+  .mj-lobby-footer.is-joining > button { width: 100%; min-height: 46px; }
+}

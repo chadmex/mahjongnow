@@ -117,3 +117,23 @@ it('keeps the shot clock running after an ORAMA tier update changes the hand ver
   vi.advanceTimersByTime(hand.turnDeadlineAt! - Date.now() + 151);
   expect(rooms.getRoomState(id, host)?.hand?.version).toBeGreaterThan(hand.version + 1);
 });
+
+it('shows a late guest their own rack after taking a bot seat and reconnecting', () => {
+  rooms.startPrivateRoom(code, host);
+  const tab = socket();
+  rooms.attachSocket(code, tab, watcher);
+  const watching = rooms.getRoomState(code, watcher)!;
+  expect(watching.viewerSeat).toBeNull();
+  expect(watching.canTakeOverBotSeats).toContain(2);
+  expect(watching.hand!.players[2].concealed).toBeNull();
+  rooms.takeOverBotSeat(code, watcher, 2);
+  const tiles = rooms.getRoomState(code, watcher)!.hand!.players[2].concealed;
+  expect(tiles).toHaveLength(13);
+  rooms.detachSocket(code, tab);
+  rooms.attachSocket(code, socket(), watcher);
+  const resumed = rooms.getRoomState(code, watcher)!;
+  expect(resumed.viewerSeat).toBe(2);
+  expect(resumed.hand!.players[2].concealed).toEqual(tiles);
+  expect(resumed.hand!.players[1].concealed).toBeNull();
+  expect(rooms.getRoomState(code, peer)!.hand!.players[2].concealed).toBeNull();
+});

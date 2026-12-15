@@ -693,12 +693,18 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   rightColumnExtra,
 }: MahjongTable3DProps) {
   const { prefs, updatePrefs } = useTheme();
-  const tableZoomRef = useRef<number>(prefs.tableZoom);
-  tableZoomRef.current = clampTableZoom(prefs.tableZoom);
+  const tableZoomRef = useRef(clampTableZoom(prefs.tableZoom));
+  useEffect(() => {
+    tableZoomRef.current = clampTableZoom(prefs.tableZoom);
+  }, [prefs.tableZoom]);
   const updatePrefsRef = useRef(updatePrefs);
   updatePrefsRef.current = updatePrefs;
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [webglError, setWebglError] = useState(false);
+  useEffect(() => {
+    // A lost GPU context must not strand a player while the turn clock runs.
+    if (webglError) onFallbackToClub?.();
+  }, [webglError, onFallbackToClub]);
   const [discardInspectorOpen, setDiscardInspectorOpen] = useState(false);
   const [chaosTargetSide, setChaosTargetSide] = useState<ChaosSide>('top');
   const [armedWeapon, setArmedWeapon] = useState<ArmedChaosWeapon>('slap');
@@ -862,6 +868,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       shellEl.style.setProperty('--mj-bottom-hud-h', `${h}px`);
     };
     syncHeight();
+    if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(syncHeight);
     ro.observe(stackEl);
     return () => ro.disconnect();
@@ -1519,6 +1526,10 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
+    if (typeof ResizeObserver === 'undefined') {
+      setWebglError(true);
+      return;
+    }
 
     const coarse = window.matchMedia?.('(pointer: coarse)').matches;
     const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
@@ -1545,6 +1556,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
+    const handleContextLoss = () => setWebglError(true);
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLoss);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x140f0c);
@@ -1554,17 +1567,21 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     let envTarget: THREE.WebGLRenderTarget | null = null;
     let envCancelled = false;
     const envTimer = window.setTimeout(() => {
-      if (envCancelled || rendererRef.current !== renderer) return;
+      if (envCancelled || rendererRef.current !== renderer || renderer.getContext().isContextLost()) return;
+      let pmrem: THREE.PMREMGenerator | undefined;
+      let roomEnv: RoomEnvironment | undefined;
       try {
-        const pmrem = new THREE.PMREMGenerator(renderer);
-        const roomEnv = new RoomEnvironment();
-        envTarget = pmrem.fromScene(roomEnv, 0.04);
+        pmrem = new THREE.PMREMGenerator(renderer);
+        roomEnv = new RoomEnvironment();
+        // Smaller reflection maps keep GPU memory available for tile faces on phones.
+        envTarget = pmrem.fromScene(roomEnv, 0.04, 0.1, 100, { size: coarse ? (limited ? 64 : 128) : 256 });
         scene.environment = envTarget.texture;
         scene.environmentIntensity = 0.45;
-        roomEnv.dispose();
-        pmrem.dispose();
       } catch {
-        // ignore if context lost
+        // The direct lights still illuminate the table if reflections are unavailable.
+      } finally {
+        roomEnv?.dispose();
+        pmrem?.dispose();
       }
     }, 60);
 
@@ -2058,6 +2075,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     };
 
     const handlePointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' && !e.isPrimary) return;
       if ((e.pointerType === 'mouse' && e.button !== 0) || !chaosModeRef.current || !parlorWorldRef.current) return;
       if (!isFreeWalkingRef.current && pickPlayerTileId(e) !== null) return;
 
@@ -2306,7 +2324,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     };
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (grabRef.current || lookDragRef.current) return;
+      if (e.pointerType === 'touch' || grabRef.current || lookDragRef.current) return;
       pendingHoverEv = { clientX: e.clientX, clientY: e.clientY };
       if (!hoverRafId) {
         hoverRafId = window.requestAnimationFrame(processHoverMove);
@@ -2468,30 +2486,35 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     let pinchStartZoom = 1;
     const handleTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 2) {
+        cancelActiveGrabOrLook();
         const dx = e.touches[0]!.clientX - e.touches[1]!.clientX;
         const dy = e.touches[0]!.clientY - e.touches[1]!.clientY;
         pinchStartDist = Math.hypot(dx, dy);
         pinchStartZoom = tableZoomRef.current;
-      } else {
+      } else if (e.touches.length < 2) {
         pinchStartDist = null;
       }
     };
     const handleTouchMove = (e: TouchEvent) => {
       if (e.touches.length !== 2 || pinchStartDist === null) return;
-      e.preventDefault();
+      if (e.cancelable) e.preventDefault();
       const dx = e.touches[0]!.clientX - e.touches[1]!.clientX;
       const dy = e.touches[0]!.clientY - e.touches[1]!.clientY;
       const dist = Math.hypot(dx, dy);
       if (pinchStartDist > 12) {
         const next = clampTableZoom(pinchStartZoom * (dist / pinchStartDist));
-        if (Math.abs(next - tableZoomRef.current) >= 0.02) {
-          tableZoomRef.current = next;
-          updatePrefsRef.current({ tableZoom: next });
-        }
+        // The render loop reads this ref. Persist once, without rerendering the
+        // entire game and writing localStorage on every touchmove.
+        tableZoomRef.current = next;
       }
     };
     const handleTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length < 2) pinchStartDist = null;
+      if (e.touches.length >= 2 || pinchStartDist === null) return;
+      pinchStartDist = null;
+      suppressClickUntilRef.current = performance.now() + 260;
+      if (pinchStartZoom !== tableZoomRef.current) {
+        updatePrefsRef.current({ tableZoom: tableZoomRef.current });
+      }
     };
 
     container.addEventListener('pointermove', handlePointerMove);
@@ -2502,16 +2525,23 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     renderer.domElement.addEventListener('touchstart', handleTouchStart, { passive: true });
     renderer.domElement.addEventListener('touchmove', handleTouchMove, { passive: false });
     renderer.domElement.addEventListener('touchend', handleTouchEnd, { passive: true });
+    renderer.domElement.addEventListener('touchcancel', handleTouchEnd, { passive: true });
     window.addEventListener('pointermove', handleWindowPointerMove);
     window.addEventListener('pointerup', handleWindowPointerUp);
     window.addEventListener('pointercancel', cancelActiveGrabOrLook);
     window.addEventListener('blur', cancelActiveGrabOrLook);
 
     let appliedViewOffsetY = 0;
+    let snapFraming = true;
     const updateSize = () => {
       const rect = container.getBoundingClientRect();
       const w = Math.max(240, Math.floor(rect.width));
       const h = Math.max(160, Math.floor(rect.height));
+      if (cachedCanvasRect && canvasSizeRef.current.w === w && canvasSizeRef.current.h === h) {
+        cachedCanvasRect = renderer.domElement.getBoundingClientRect();
+        return;
+      }
+      snapFraming = true;
       canvasSizeRef.current = { w, h };
       renderer.setSize(w, h, false);
       cachedCanvasRect = renderer.domElement.getBoundingClientRect();
@@ -2574,6 +2604,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       const aspect = camera.aspect;
       const isCompactMobile = window.innerWidth <= 820 || window.innerHeight <= 500;
       const isPortrait = aspect < 0.96;
+      const snapMobile = snapFraming && isCompactMobile;
+      snapFraming = false;
       const walkingNow = inChaos && isFreeWalkingRef.current;
       const focusNow = inChaos && vrTableFocusRef.current;
       // Tighter VR FOV (40° desktop / 49° portrait, 35° in Table Focus) boosts discard pixel area ~2.3x!
@@ -2594,20 +2626,23 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
               : 34;
       let projDirty = false;
       if (Math.abs(camera.fov - desiredFov) > 0.15) {
-        camera.fov += (desiredFov - camera.fov) * 0.12;
+        camera.fov += (desiredFov - camera.fov) * (snapMobile ? 1 : 0.12);
         projDirty = true;
       }
 
       // Shift projection center upward on BOTH desktop & mobile so Bottom HUD NEVER clips near discards!
       const spotNow = freeroamSpotRef.current;
+      // On tall phones there is more room above the rack. Keep central discards
+      // out from under the opponent labels and last-discard panel.
+      const portraitShift = THREE.MathUtils.smoothstep(aspect, 0.5, 0.75) * 0.22 + 0.22;
       const targetOffsetY =
         !walkingNow && spotNow === 'seat' && bottomHudHeightRef.current > 0
           ? Math.round(
               bottomHudHeightRef.current *
-                (isCompactMobile ? (isPortrait ? 0.44 : 0.46) : inChaos ? 0.28 : 0.18),
+                (isCompactMobile ? (isPortrait ? portraitShift : 0.46) : inChaos ? 0.28 : 0.18),
             )
           : 0;
-      smoothViewOffsetY += (targetOffsetY - smoothViewOffsetY) * 0.16;
+      smoothViewOffsetY += (targetOffsetY - smoothViewOffsetY) * (snapMobile ? 1 : 0.16);
       const nextOffsetY = Math.abs(smoothViewOffsetY) > 1 ? Math.round(smoothViewOffsetY) : 0;
       if (nextOffsetY !== appliedViewOffsetY || (projDirty && nextOffsetY !== 0)) {
         appliedViewOffsetY = nextOffsetY;
@@ -2743,8 +2778,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
           : isPortrait
             ? 0.15
             : 0.42;
-      smoothLookY += (desiredLookY - smoothLookY) * 0.1;
-      smoothLookZ += (desiredLookZ - smoothLookZ) * 0.1;
+      smoothLookY += (desiredLookY - smoothLookY) * (snapMobile ? 1 : 0.1);
+      smoothLookZ += (desiredLookZ - smoothLookZ) * (snapMobile ? 1 : 0.1);
 
       const desktopBaseDist = focusNow ? 15.2 : inChaos ? 17.0 : 16.4;
       const tanHalfV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
@@ -3085,6 +3120,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       renderer.domElement.removeEventListener('touchstart', handleTouchStart);
       renderer.domElement.removeEventListener('touchmove', handleTouchMove);
       renderer.domElement.removeEventListener('touchend', handleTouchEnd);
+      renderer.domElement.removeEventListener('touchcancel', handleTouchEnd);
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLoss);
       window.removeEventListener('pointermove', handleWindowPointerMove);
       window.removeEventListener('pointerup', handleWindowPointerUp);
       window.removeEventListener('pointercancel', cancelActiveGrabOrLook);
@@ -5391,13 +5428,11 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
 
   if (webglError) {
     return (
-      <div className="mj-webgl-fallback">
-        <p>3D WebGL view is unavailable in this browser context.</p>
-        {onFallbackToClub && (
-          <button type="button" className="mj-btn mj-btn--secondary" onClick={onFallbackToClub}>
-            Switch to Club Parlor View
-          </button>
-        )}
+      <div className="mj-3d-shell">
+        <div className="mj-webgl-fallback" role="status">
+          {onFallbackToClub ? 'Switching to 2D…' : '3D is unavailable in this browser.'}
+        </div>
+        {bottomHud && <div className="mj-fullroom-bottom-stack">{bottomHud}</div>}
       </div>
     );
   }

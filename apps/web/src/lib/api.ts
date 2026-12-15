@@ -68,7 +68,13 @@ let volatileToken: string | null = null;
 export function getCrossOriginSessionToken(): string | null {
   if (volatileToken) return volatileToken;
   try {
-    return window.localStorage.getItem(FALLBACK_TOKEN_KEY);
+    const saved = window.localStorage.getItem(FALLBACK_TOKEN_KEY);
+    if (saved) return saved;
+  } catch {
+    // Some embedded browsers allow tab storage only.
+  }
+  try {
+    return window.sessionStorage.getItem(FALLBACK_TOKEN_KEY);
   } catch {
     return null;
   }
@@ -82,6 +88,7 @@ function storeCrossOriginSessionToken(token: string | null): void {
   } catch {
     // Keep HTTP and WebSocket on one guest even when storage is blocked.
     volatileToken = token;
+    try { window.sessionStorage.setItem(FALLBACK_TOKEN_KEY, token); } catch { /* memory only */ }
   }
 }
 

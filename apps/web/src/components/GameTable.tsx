@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -1238,20 +1238,7 @@ export function GameTable({
     }
   }, [preDiscardTileId, myTiles]);
 
-  if (!hand) return null;
-
-  const isClaimWindowForMe = Boolean(hand.pendingClaim?.canViewerAct);
-  const canControlDice =
-    room.stakeTier === 'street' || (room.integrityMode ?? 'parlor_stakes') === 'backroom_chaos';
-  const activeParticipant = room.seats[hand.activeSeat];
-  const isMyTurn = hand.phase === 'discard' && hand.activeSeat === room.viewerSeat;
-  const isRiichiLocked = Boolean(myHandView?.isRiichi);
-  const lockedTileId =
-    isRiichiLocked && isMyTurn
-      ? (myHandView?.drawnTileId ?? myTiles[myTiles.length - 1]?.id ?? null)
-      : null;
-
-  const handleDiscardOrRiichi = (tileId: number) => {
+  const handleDiscardOrRiichi = useCallback((tileId: number) => {
     setSelectedTileId(null);
     setPreDiscardTileId(null);
     const tileObj = myTiles.find((t) => t.id === tileId);
@@ -1272,7 +1259,25 @@ export function GameTable({
       soundEngine.playDiscard();
     }
     void onAction({ type: 'discard', tileId });
-  };
+  }, [myTiles, riichiArmed, riichiAllowedTileIds, theme.perspective, onAction]);
+
+  const togglePreDiscard = useCallback((tileId: number) => {
+    soundEngine.playSelect();
+    setPreDiscardTileId(prev => prev === tileId ? null : tileId);
+  }, []);
+
+  if (!hand) return null;
+
+  const isClaimWindowForMe = Boolean(hand.pendingClaim?.canViewerAct);
+  const canControlDice =
+    room.stakeTier === 'street' || (room.integrityMode ?? 'parlor_stakes') === 'backroom_chaos';
+  const activeParticipant = room.seats[hand.activeSeat];
+  const isMyTurn = hand.phase === 'discard' && hand.activeSeat === room.viewerSeat;
+  const isRiichiLocked = Boolean(myHandView?.isRiichi);
+  const lockedTileId =
+    isRiichiLocked && isMyTurn
+      ? (myHandView?.drawnTileId ?? myTiles[myTiles.length - 1]?.id ?? null)
+      : null;
 
   const handleCopyInvite = async () => {
     const url = `${window.location.origin}${room.invitePath}`;
@@ -1902,7 +1907,7 @@ export function GameTable({
           const bottomHudContent = (
             <>
               {/* Contextual Legal Action Bar */}
-              <div className="mj-action-dock">
+              {room.viewerSeat !== null && <div className="mj-action-dock">
                 {isClaimWindowForMe && hand.pendingClaim ? (
                   <div className="mj-claim-bar" role="region" aria-label="Claim discard actions">
                     <div className="mj-claim-bar__info">
@@ -2319,7 +2324,7 @@ export function GameTable({
                     </div>
                   </div>
                 )}
-              </div>
+              </div>}
 
               {/* Local AI Hand Coach Floating Advice Bar ("Pro Sensei" vs "Shoulder Devil") */}
               {coachSuggestion && room.viewerSeat !== null && (
@@ -2368,14 +2373,7 @@ export function GameTable({
                   isSixteenTile={room.rulesetId === 'tw-16'}
                   onSelectTile={setSelectedTileId}
                   onHoverTile={setHoveredTileId}
-                  onTogglePreDiscard={
-                    isRiichiLocked
-                      ? undefined
-                      : (tileId) => {
-                          soundEngine.playSelect();
-                          setPreDiscardTileId((prev) => (prev === tileId ? null : tileId));
-                        }
-                  }
+                  onTogglePreDiscard={isRiichiLocked ? undefined : togglePreDiscard}
                   onDiscardTile={handleDiscardOrRiichi}
                 />
               ) : (
@@ -2384,17 +2382,21 @@ export function GameTable({
                     <strong>
                       {room.mode === 'cage'
                         ? 'AI Cage Match — Live Parlor Table'
-                        : `Railbird View · Table #${room.roomCode}`}
+                        : `Watching table #${room.roomCode}`}
                     </strong>
                     <span>
                       {room.spectatorCount && room.spectatorCount > 1
                         ? `${room.spectatorCount} watching · `
                         : ''}
-                      Concealed hands stay hidden for fair play.
+                      {room.canTakeOverBotSeats?.length
+                        ? t('Take a bot seat to see your tiles and play.', 'Ambil kursi bot untuk bermain.', '接手電腦座位即可看牌並遊玩。')
+                        : room.mode === 'solo'
+                          ? t('Solo game. Ask for a private table invite.', 'Meja solo. Minta undangan meja privat.', '這是單人牌局，請好友開設私人牌桌。')
+                          : t('All seats are taken. Reopen the invite in the browser you joined with.', 'Meja penuh. Buka kembali di browser semula.', '座位已滿。請用原本入座的瀏覽器重新開啟。')}
                     </span>
                   </div>
                   <div className="mj-spectator-bar__actions">
-                    {onSendReaction && (
+                    {onSendReaction && !room.canTakeOverBotSeats?.length && (
                       <button
                         type="button"
                         className="mj-btn mj-btn--secondary mj-btn--sm"
@@ -2426,7 +2428,7 @@ export function GameTable({
                           title={`Hot-swap into ${room.seats[botSeat].name}'s seat mid-hand!`}
                         >
                           <UserPlus size={13} />
-                          <span>Take Over {room.seats[botSeat].name.split(' ')[0]}</span>
+                          <span>{takingSeat ? 'Joining…' : `Take ${WIND_LABELS[SEAT_WINDS[botSeat]].en} seat`}</span>
                         </button>
                       ))}
                   </div>

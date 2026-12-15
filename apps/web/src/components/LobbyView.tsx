@@ -334,7 +334,7 @@ export function LobbyView({
             </div>
 
             {/* Primary Deal / Join Footer */}
-            <div className="mj-lobby-footer">
+            <div className={room.canJoin ? "mj-lobby-footer is-joining" : "mj-lobby-footer"}>
               {room.canJoin && (
                 <button
                   type="button"
