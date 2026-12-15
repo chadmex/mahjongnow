@@ -50,6 +50,7 @@ interface LandingViewProps {
   onSelectStakeTier: (id: StakeTierId) => void;
   onSelectIntegrityMode: (mode: MatchIntegrityMode) => void;
   onUpdateGuestName: (name: string) => Promise<void>;
+  onPractice?: () => void;
   onPlaySolo: () => Promise<void>;
   onCreatePrivate: () => Promise<void>;
   onStartCageMatch?: () => Promise<void>;
@@ -98,6 +99,7 @@ export function LandingView({
   onSelectStakeTier,
   onSelectIntegrityMode,
   onUpdateGuestName,
+  onPractice,
   onPlaySolo,
   onCreatePrivate,
   onStartCageMatch,
@@ -388,6 +390,15 @@ export function LandingView({
               </span>
             </button>
           </div>
+
+          {onPractice && (busyMode === 'solo' || !busyMode) && (
+            <div role="status">
+              {busyMode && <p>{t('Waiting for the game server…', 'Menunggu server…', '正在等候遊戲伺服器…')}</p>}
+              <button type="button" className="mj-btn mj-btn--secondary" onClick={onPractice}>
+                {t('Play now · Local practice, no stakes', 'Main sekarang · Latihan tanpa taruhan', '立即開始 · 本機練習，不計積分')}
+              </button>
+            </div>
+          )}
 
           {/* Single Sleek Collapsible Table Options Pill + Drawer */}
           <div className="mj-options-shell">

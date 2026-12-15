@@ -85,7 +85,6 @@ import { ShotClock } from './ShotClock';
 import { DiceThrowDrawer } from './DiceThrowDrawer';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { RoundResultModal } from './RoundResultModal';
-import { MahjongTable3D } from './three/MahjongTable3D';
 import { ArcadeItemBox } from './ArcadeItemBox';
 import { AvatarVideoBubble } from './AvatarVideoBubble';
 import { ChipStackGlyph, HankoStamp, KowloonSealBadge, RankTabletBadge } from './icons/ParlorGlyphs';
@@ -93,6 +92,16 @@ import type { ParlorLedgerTab } from './ParlorLedgerModal';
 import { ParlorSponsorSlot } from './ParlorSponsorSlot';
 import { computeSeatStandings, formatRankOrdinal } from '../lib/arcadeRank';
 import type { ArcadeItemDef, RankOrdinal } from '../lib/arcadeRank';
+
+type Renderer = typeof import('./three/MahjongTable3D').MahjongTable3D;
+const MahjongTable3D = React.lazy<React.ComponentType<React.ComponentProps<Renderer>>>(() =>
+  import('./three/MahjongTable3D').then(m => ({ default: m.MahjongTable3D }))
+    .catch(() => ({ default: RendererFallback })));
+
+function RendererFallback({ onFallbackToClub }: { onFallbackToClub?: () => void }) {
+  useEffect(() => { onFallbackToClub?.(); }, [onFallbackToClub]);
+  return null;
+}
 
 interface GameTableProps {
   room: ClientRoomState;
@@ -2430,6 +2439,7 @@ export function GameTable({
             <main className={`mj-table-viewport ${isWebGl3D ? 'is-full-room-stage' : ''}`}>
               {isWebGl3D ? (
                 <div className="mj-table-3d-wrap">
+                  <React.Suspense fallback={<div className="mj-fullroom-bottom-stack">{bottomHudContent}</div>}>
                   <MahjongTable3D
                     room={room}
                     selectedTileId={selectedTileId}
@@ -2542,6 +2552,7 @@ export function GameTable({
                       </>
                     }
                   />
+                  </React.Suspense>
 
                   {/* Non-blocking Round-Start Broadcast Ribbon + Table Joker Reveal */}
                   {roundRibbon && !finalLapRibbon && (

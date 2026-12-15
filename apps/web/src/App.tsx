@@ -21,6 +21,7 @@ import {
   createRoom,
   fetchLiveRooms,
   fetchSession,
+  waitForSoloSession,
   joinRoom,
   startNextHand,
   startPrivateRoom,
@@ -39,13 +40,14 @@ import type { IncomingChaosEvent, IncomingTableReaction } from './lib/useRoomSoc
 import { useVoiceChat } from './lib/useVoiceChat';
 import { useTabMusicStream } from './lib/useTabMusicStream';
 import { useWatchTogether } from './lib/useWatchTogether';
-import { ThemeProvider } from './theme/ThemeContext';
+import { ThemeProvider, useTheme } from './theme/ThemeContext';
 import { LandingView } from './components/LandingView';
 import type { ParlorLedgerTab } from './components/ParlorLedgerModal';
 import { TableMusicPanel } from './components/TableMusicPanel';
 import { TableVoicePanel } from './components/TableVoicePanel';
 import { TableWatchPanel } from './components/TableWatchPanel';
 
+const PracticeTable = lazy(() => import('./components/PracticeTable').then(m => ({ default: m.PracticeTable })));
 const loadGameTable = () => import('./components/GameTable');
 const GameTable = lazy(() => loadGameTable().then((m) => ({ default: m.GameTable })));
 const LobbyView = lazy(() =>
@@ -100,7 +102,22 @@ function readInitialRuleset(): RulesetId {
   return 'hk-136-v1';
 }
 
-function MahjongNowApp() {
+function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPractice: (active: boolean) => void }) {
+  const { theme } = useTheme();
+  const pendingSolo = React.useRef<AbortController | null>(null);
+  const [showPractice, setShowPractice] = useState(false);
+  const beginPractice = () => {
+    // Only switch before submitting a room request. A late session response
+    // must never start an online hand behind a local one.
+    if (pendingSolo.current) {
+      pendingSolo.current.abort();
+      pendingSolo.current = null;
+    } else if (busyMode) return;
+    setBusyMode(null);
+    setShowPractice(false);
+    setLandingError(null);
+    setPractice(true);
+  };
   const { pick } = useLocale();
   const [roomCode, setRoomCode] = useState<string | null>(() =>
     parseRoomCodeFromPath(window.location.pathname),
@@ -140,18 +157,21 @@ function MahjongNowApp() {
   const [chaosEvents, setChaosEvents] = useState<IncomingChaosEvent[]>([]);
   const [liveDiceRoll, setLiveDiceRoll] = useState<DiceRollEvent | null>(null);
 
-  // Idle-prefetch 3D GameTable chunk right after Landing paints so clicking Sit & Deal opens instantly
+  // Fetch controls separately so 2D tables never need the WebGL renderer.
   useEffect(() => {
-    if (roomCode) return;
+    if (roomCode) {
+      void loadGameTable().catch(() => {});
+      return;
+    }
     const win = window as unknown as {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof win.requestIdleCallback === 'function') {
-      const id = win.requestIdleCallback(() => void loadGameTable(), { timeout: 1800 });
+      const id = win.requestIdleCallback(() => void loadGameTable().catch(() => {}), { timeout: 1800 });
       return () => win.cancelIdleCallback?.(id);
     }
-    const timer = window.setTimeout(() => void loadGameTable(), 1200);
+    const timer = window.setTimeout(() => void loadGameTable().catch(() => {}), 1200);
     return () => window.clearTimeout(timer);
   }, [roomCode]);
 
@@ -337,15 +357,20 @@ function MahjongNowApp() {
 
   useEffect(() => {
     const onPopState = () => {
+      pendingSolo.current?.abort();
+      pendingSolo.current = null;
+      setBusyMode(null);
+      setShowPractice(false);
+      setPractice(false);
       setRoomCode(parseRoomCodeFromPath(window.location.pathname));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [setPractice]);
 
   // Keep Live Tables count fresh while on the Landing screen
   useEffect(() => {
-    if (roomCode) return;
+    if (roomCode || practice) return;
     let active = true;
     const poll = () => {
       void fetchLiveRooms()
@@ -362,7 +387,7 @@ function MahjongNowApp() {
       active = false;
       window.clearInterval(id);
     };
-  }, [roomCode]);
+  }, [roomCode, practice]);
 
   // Initialize guest session & auto-verify Stripe checkout return (language defaults strictly to English unless chosen in Settings)
   useEffect(() => {
@@ -405,11 +430,18 @@ function MahjongNowApp() {
   }, [roomState?.viewerName]);
 
   const navigateToRoom = useCallback((code: string) => {
+    setPractice(false);
+    if (pendingSolo.current) {
+      pendingSolo.current.abort();
+      pendingSolo.current = null;
+      setBusyMode(null);
+    }
+    setShowPractice(false);
     const upper = code.toUpperCase();
     window.history.pushState({}, '', `/room/${upper}`);
     setRoomCode(upper);
     setRoomActionErr(null);
-  }, []);
+  }, [setPractice]);
 
   const navigateHome = useCallback(() => {
     window.history.pushState({}, '', '/');
@@ -445,9 +477,19 @@ function MahjongNowApp() {
   );
 
   const handlePlaySolo = useCallback(async () => {
+    if (pendingSolo.current) return;
+    const attempt = new AbortController();
+    pendingSolo.current = attempt;
     setBusyMode('solo');
     setLandingError(null);
+    void loadGameTable().catch(() => {});
     try {
+      if (!(await waitForSoloSession(attempt.signal, () => setShowPractice(true)))) return;
+      pendingSolo.current = null;
+      setShowPractice(false);
+      if (theme.perspective === 'webgl-3d') {
+        void import('./components/three/MahjongTable3D').catch(() => {});
+      }
       const created = await createRoom('solo', guestName, selectedRuleset, {
         stakeTier: selectedStakeTier,
         integrityMode: selectedIntegrityMode,
@@ -457,11 +499,17 @@ function MahjongNowApp() {
       setRoomState(created);
       navigateToRoom(created.roomCode);
     } catch (err: unknown) {
+      if (attempt.signal.aborted) return;
+      setShowPractice(true);
       setLandingError(err instanceof Error ? err.message : 'Unable to start solo table.');
     } finally {
-      setBusyMode(null);
+      if (!attempt.signal.aborted) {
+        pendingSolo.current = null;
+        setBusyMode(null);
+      }
     }
   }, [
+    theme.perspective,
     guestName,
     selectedRuleset,
     selectedStakeTier,
@@ -815,7 +863,13 @@ function MahjongNowApp() {
 
   return (
     <div className="mj-app-root">
-      {!roomCode ? (
+      {practice && !roomCode ? (
+        <Suspense fallback={<div className="mj-loading-screen">Dealing…</div>}>
+          <PracticeTable rulesetId={selectedRuleset} oramaLevel={selectedOramaLevel}
+            onGoHome={() => setPractice(false)} onOpenLearn={() => setLearnOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)} />
+        </Suspense>
+      ) : !roomCode ? (
         <LandingView
           guestName={guestName}
           wallet={wallet}
@@ -830,6 +884,7 @@ function MahjongNowApp() {
           onSelectStakeTier={setSelectedStakeTier}
           onSelectIntegrityMode={setSelectedIntegrityMode}
           onUpdateGuestName={handleUpdateGuestName}
+          onPractice={showPractice ? beginPractice : undefined}
           onPlaySolo={handlePlaySolo}
           onCreatePrivate={handleCreatePrivate}
           onStartCageMatch={handleStartCageMatch}
@@ -1005,10 +1060,11 @@ function MahjongNowApp() {
 }
 
 export default function App() {
+  const [practice, setPractice] = useState(false);
   return (
     <LocaleProvider>
-      <ThemeProvider>
-        <MahjongNowApp />
+      <ThemeProvider practice={practice}>
+        <MahjongNowApp practice={practice} setPractice={setPractice} />
       </ThemeProvider>
     </LocaleProvider>
   );

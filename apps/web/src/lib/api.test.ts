@@ -1,6 +1,7 @@
 ﻿import { afterEach, describe, expect, it, vi } from 'vitest';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.resetModules();
 });
@@ -32,4 +33,26 @@ describe('room identity', () => {
       expect(new URL(api.buildWsUrl('ABCDEF')).searchParams.get('wsToken')).toBe('seated');
     });
   }
+});
+
+it('offers local practice while waking, then ignores a late session after switching', async () => {
+  vi.useFakeTimers();
+  let finish!: (response: Response) => void;
+  const request = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal('fetch', request);
+  const { waitForSoloSession } = await import('./api');
+  const attempt = new AbortController();
+  const slow = vi.fn();
+  const ready = waitForSoloSession(attempt.signal, slow);
+  await vi.advanceTimersByTimeAsync(1199);
+  expect(slow).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(slow).toHaveBeenCalledOnce();
+  attempt.abort();
+  finish(new Response('{}'));
+  expect(await ready).toBe(false);
+  expect(await waitForSoloSession(new AbortController().signal, slow)).toBe(true);
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(slow).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledOnce();
 });

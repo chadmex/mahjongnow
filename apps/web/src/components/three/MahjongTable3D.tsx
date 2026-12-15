@@ -1520,10 +1520,13 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     const container = mountRef.current;
     if (!container) return;
 
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+    const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+    const limited = (memory ?? 8) <= 4 || (navigator.hardwareConcurrency || 8) <= 4;
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: !limited,
         alpha: false,
         powerPreference: 'high-performance',
         preserveDrawingBuffer: false,
@@ -1533,11 +1536,10 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       return;
     }
 
-    const isCoarseDevice =
-      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarseDevice ? 1.75 : 2.0));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Avoid supersampling a full-screen canvas on high-DPI mobile displays.
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, limited ? 1 : coarse ? 1.25 : 2));
+    renderer.shadowMap.enabled = !limited;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.88;
     container.innerHTML = '';
@@ -1607,7 +1609,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     overheadSpot.position.set(1.0, 14.5, 2.2);
     overheadSpot.target.position.set(0, 0, 0.2);
     overheadSpot.castShadow = true;
-    overheadSpot.shadow.mapSize.set(1024, 1024);
+    const shadowSize = coarse ? 512 : 1024;
+    overheadSpot.shadow.mapSize.set(shadowSize, shadowSize);
     overheadSpot.shadow.camera.near = 6;
     overheadSpot.shadow.camera.far = 22;
     overheadSpot.shadow.bias = -0.0004;
@@ -2563,6 +2566,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         lastNow = now;
         return;
       }
+      if (limited && now - lastNow < 32) return;
       const dtSec = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
       lastNow = now;
 

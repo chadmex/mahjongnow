@@ -208,6 +208,22 @@ export async function ensureSession(): Promise<void> {
   await fetchSession();
 }
 
+/** Only offer a local hand before submitting the online room request. */
+export async function waitForSoloSession(signal: AbortSignal, onSlow: () => void): Promise<boolean> {
+  if (signal.aborted) return false;
+  const timer = setTimeout(onSlow, 1200);
+  const cancel = () => clearTimeout(timer);
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    // Keep the shared session alive for other requests if this attempt is abandoned.
+    await ensureSession();
+    return !signal.aborted;
+  } finally {
+    cancel();
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
 export function updateSessionName(name: string): Promise<GuestProfile> {
   return requestJson<GuestProfile>('/api/session', {
     method: 'PATCH',
