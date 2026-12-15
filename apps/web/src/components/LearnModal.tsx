@@ -456,7 +456,7 @@ export function LearnModal({ open, onClose, activeRuleset = 'hk-136-v1' }: Learn
                 <ul className="mj-guide-list">
                   <li><strong>Tap or Flick-Up:</strong> Tap a tile to lift it &amp; see live Tenpai waits, or swipe upward to discard immediately!</li>
                   <li><strong>3D Dice Tray (Dadu):</strong> Click the topbar <strong>Dice / Dadu</strong> pill or click the 3D dice on the center compass to hold-charge power, adjust aim/spin, and throw 2 or 3 dice!</li>
-                  <li><strong>Language Toggle:</strong> Tap <strong>ID · EN</strong> / <strong>EN · 中文</strong> in the topbar anytime to switch between Bahasa Indonesia/English and English/中文.</li>
+                  <li><strong>Language:</strong> Open <strong>Settings</strong> anytime to switch between English, Bahasa Indonesia, and 中文.</li>
                 </ul>
               </div>
               <div className="mj-guide-card">

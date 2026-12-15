@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_TABLE_PREFERENCES,
   DEFAULT_THEME_ID,
@@ -19,7 +19,7 @@ const PREFS_STORAGE_KEY = 'mahjongnow:table-prefs-v2';
 interface ThemeContextValue {
   themeId: ThemeId;
   theme: ThemeConfig;
-  setThemeId: (id: ThemeId) => void;
+  setThemeId: (id: ThemeId, opts?: { persist?: boolean }) => void;
   toggleTheme: () => void;
   prefs: TablePreferences;
   updatePrefs: (patch: Partial<TablePreferences>) => void;
@@ -121,27 +121,35 @@ function applyThemeAndPrefsToDom(config: ThemeConfig, prefs: TablePreferences): 
   root.style.setProperty('--tile-3d-rack-depth', depthVars.rackDepth);
   root.style.setProperty('--tile-3d-table-depth', depthVars.tableDepth);
   root.style.setProperty('--table-3d-tilt', depthVars.tiltDeg);
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', config.id === 'zen' ? '#f2ede3' : config.id === 'club' ? '#121614' : '#0c0907');
+  }
 }
 
 export function ThemeProvider({ children, practice }: { children: React.ReactNode; practice?: boolean }) {
   const [savedTheme, setSavedTheme] = useState<ThemeId>(readInitialTheme);
   const [practiceTheme, setPracticeTheme] = useState<ThemeId>('club');
   const [themeId, setThemeIdState] = practice ? [practiceTheme, setPracticeTheme] : [savedTheme, setSavedTheme];
+  const skipNextThemePersistRef = useRef(false);
   const [prefs, setPrefsState] = useState<TablePreferences>(readInitialPrefs);
   const theme = THEME_CONFIGS[themeId];
 
   useEffect(() => {
     applyThemeAndPrefsToDom(theme, prefs);
     soundEngine.setEnabled(prefs.soundEnabled);
+    const shouldPersistTheme = !practice && !skipNextThemePersistRef.current;
+    skipNextThemePersistRef.current = false;
     try {
-      if (!practice) window.localStorage.setItem(THEME_STORAGE_KEY, themeId);
+      if (shouldPersistTheme) window.localStorage.setItem(THEME_STORAGE_KEY, themeId);
       window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
     } catch {
       // ignore
     }
   }, [theme, themeId, prefs, practice]);
 
-  const setThemeId = useCallback((nextId: ThemeId) => {
+  const setThemeId = useCallback((nextId: ThemeId, opts?: { persist?: boolean }) => {
+    skipNextThemePersistRef.current = opts?.persist === false;
     setThemeIdState(nextId);
   }, [setThemeIdState]);
 

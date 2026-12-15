@@ -14,11 +14,14 @@ import {
   Mic,
   MicOff,
   MoreVertical,
+  Music,
   Send,
   SlidersHorizontal,
   Sparkles,
   Trophy,
+  Tv,
   UserPlus,
+  Video,
   Volume2,
   VolumeX,
   WifiOff,
@@ -55,6 +58,7 @@ import type {
   SeatActivityKind,
   SeatIndex,
   SeatPresence,
+  TileInstance,
   TileKind,
   TurnTimerPreset,
   VrAvatarStyle,
@@ -255,6 +259,80 @@ function MeldStrip({ melds }: { melds: Meld[] }) {
   );
 }
 
+const EMPTY_TILES: TileInstance[] = [];
+const EMPTY_LEGAL_ACTIONS: LegalActionOption[] = [];
+const EMPTY_CHAOS_EVENTS: IncomingChaosEvent[] = [];
+
+const TableChatInputForm = React.memo(function TableChatInputForm({
+  onSendChat,
+  onSendPresence,
+}: {
+  onSendChat: (text: string) => Promise<boolean> | void;
+  onSendPresence?: GameTableProps['onSendPresence'];
+}) {
+  const [chatInput, setChatInput] = useState('');
+  const typingTimerRef = useRef<number | null>(null);
+  const lastTypingSentAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+    };
+  }, []);
+
+  return (
+    <form
+      className="mj-chat-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const trimmed = chatInput.trim();
+        if (!trimmed) return;
+        setChatInput('');
+        if (typingTimerRef.current) {
+          window.clearTimeout(typingTimerRef.current);
+          typingTimerRef.current = null;
+        }
+        onSendPresence?.({ activity: 'idle' });
+        const ok = await onSendChat(trimmed);
+        if (ok === false) {
+          setChatInput((cur) => (cur.length === 0 ? trimmed : cur));
+        }
+      }}
+    >
+      <input
+        type="text"
+        className="mj-input mj-input--sm"
+        placeholder="Message the table…"
+        value={chatInput}
+        maxLength={200}
+        onChange={(e) => {
+          const val = e.target.value;
+          setChatInput(val);
+          if (onSendPresence) {
+            if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+            if (val.trim().length > 0) {
+              const now = Date.now();
+              if (now - lastTypingSentAtRef.current > 1200) {
+                lastTypingSentAtRef.current = now;
+                onSendPresence({ activity: 'typing', detail: 'Typing…' });
+              }
+              typingTimerRef.current = window.setTimeout(() => {
+                onSendPresence({ activity: 'idle' });
+              }, 2400);
+            } else {
+              onSendPresence({ activity: 'idle' });
+            }
+          }
+        }}
+        aria-label="Table chat message"
+      />
+      <button type="submit" className="mj-btn mj-btn--primary mj-btn--sm" aria-label="Send chat">
+        <Send size={13} />
+      </button>
+    </form>
+  );
+});
+
 export function GameTable({
   room,
   wallet,
@@ -273,7 +351,7 @@ export function GameTable({
   videoStreamsByGuestId,
   seatReactions,
   seatPresences,
-  chaosEvents = [],
+  chaosEvents = EMPTY_CHAOS_EVENTS,
   liveDiceRoll = null,
   avatarStyle,
   onUpdateAvatarStyle,
@@ -342,9 +420,6 @@ export function GameTable({
   // Start with the 3D table completely unobstructed (chat drawer opens on tap; toasts + unread badge keep you synced!)
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [drawerTab, setDrawerTab] = useState<'chat' | 'scores' | 'log'>('chat');
-  const typingPresenceTimerRef = useRef<number | null>(null);
-  const lastTypingSentAtRef = useRef<number>(0);
-  const [chatInput, setChatInput] = useState('');
   const [seenLastChatId, setSeenLastChatId] = useState<number>(
     () => room.chatMessages[room.chatMessages.length - 1]?.id ?? 0,
   );
@@ -379,6 +454,9 @@ export function GameTable({
   const externalChaosActionRef = useRef<
     ((kind: ChaosEventKind, targetSeat: SeatIndex | null) => void) | null
   >(null);
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const topbarRef = useRef<HTMLElement | null>(null);
+  const bottomHudRef = useRef<HTMLDivElement | null>(null);
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const autoMenuRef = useRef<HTMLDivElement | null>(null);
   const lastSeenChatIdRef = useRef<number>(
@@ -569,15 +647,37 @@ export function GameTable({
     return () => window.clearTimeout(t);
   }, [introRitualOpen]);
 
-  // Clear optimistic discard once server confirms turn moved past it
+  // Keep --mj-topbar-h synced live on .mj-game-shell so drawers & popovers never drift on mobile or XL text scale.
+  useEffect(() => {
+    const shell = shellRef.current;
+    const bar = topbarRef.current;
+    if (!shell || !bar) return;
+    const sync = () => {
+      const h = Math.round(bar.getBoundingClientRect().height);
+      if (h > 0) shell.style.setProperty('--mj-topbar-h', `${h}px`);
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(bar);
+    return () => ro.disconnect();
+  }, []);
+
+  // Clear optimistic discard once server confirms turn moved past it (or after 2.6s timeout if a move dropped).
   useEffect(() => {
     if (!optimisticDiscard) return;
     const stillInHand = (room.hand?.players[bottomSeat]?.concealed ?? []).some(
       (t) => t.id === optimisticDiscard.tileId,
     );
-    if (!stillInHand || Date.now() - optimisticDiscard.startedAt > 1800) {
+    const elapsed = Date.now() - optimisticDiscard.startedAt;
+    if (!stillInHand || elapsed > 2600) {
       setOptimisticDiscard(null);
+      return;
     }
+    const timer = window.setTimeout(() => {
+      setOptimisticDiscard((cur) => (cur?.tileId === optimisticDiscard.tileId ? null : cur));
+    }, Math.max(120, 2600 - elapsed));
+    return () => window.clearTimeout(timer);
   }, [room.hand?.version, room.hand?.players, bottomSeat, optimisticDiscard]);
 
   // Clear optimistic discard immediately if server rejects an action
@@ -651,7 +751,7 @@ export function GameTable({
   };
 
   const myHandView = hand ? hand.players[bottomSeat] : null;
-  const myTiles = myHandView?.concealed ?? [];
+  const myTiles = myHandView?.concealed ?? EMPTY_TILES;
 
   useEffect(() => {
     if (selectedTileId !== null && !myTiles.some((t) => t.id === selectedTileId)) {
@@ -676,15 +776,6 @@ export function GameTable({
       onSendPresence({ activity: 'idle', hoverSlot: null });
     }
   }, [hoveredTileId, selectedTileId, myTiles, hand?.phase, room.viewerSeat, onSendPresence]);
-
-  // Clean up typing-indicator presence timeout on unmount
-  useEffect(() => {
-    return () => {
-      if (typingPresenceTimerRef.current) {
-        window.clearTimeout(typingPresenceTimerRef.current);
-      }
-    };
-  }, []);
 
   // Scan EVERY new history entry (not just the last one!) so KONG banners aren't skipped by immediate replacement draws!
   useEffect(() => {
@@ -778,7 +869,7 @@ export function GameTable({
     return () => window.clearTimeout(timer);
   }, [callBanner]);
 
-  const legalActions = hand?.legalActions ?? [];
+  const legalActions = hand?.legalActions ?? EMPTY_LEGAL_ACTIONS;
 
   const categorizedLegal = useMemo(() => {
     const canDiscard = legalActions.some((o) => o.action.type === 'discard');
@@ -1266,6 +1357,36 @@ export function GameTable({
     setPreDiscardTileId(prev => prev === tileId ? null : tileId);
   }, []);
 
+  const handleRequestDiceRoll = useCallback(() => {
+    if (onThrowDice) {
+      setDrawerOpen(false);
+      setMobileMenuOpen(false);
+      setDiceDrawerOpen((v) => !v);
+    }
+  }, [onThrowDice]);
+
+  const handleEnterChaos = useCallback(() => {
+    setThemeId('vr-chaos');
+    soundEngine.playSlap();
+  }, [setThemeId]);
+
+  const handleExitChaos = useCallback(() => {
+    setThemeId('table-3d');
+  }, [setThemeId]);
+
+  // Transient WebGL fallback: never overwrite the player's saved 3D theme in localStorage!
+  const handleFallbackToClub = useCallback(() => {
+    setThemeId('club', { persist: false });
+  }, [setThemeId]);
+
+  const triggerTopbarMedia = useCallback((kind: 'music' | 'watch' | 'cam') => {
+    setMobileMenuOpen(false);
+    setDrawerOpen(false);
+    setDiceDrawerOpen(false);
+    const btn = topbarRef.current?.querySelector<HTMLButtonElement>(`[data-media-trigger="${kind}"]`);
+    btn?.click();
+  }, []);
+
   if (!hand) return null;
 
   const isClaimWindowForMe = Boolean(hand.pendingClaim?.canViewerAct);
@@ -1535,7 +1656,11 @@ export function GameTable({
       <span className="mj-action-btn__main">
         <strong>{opt.label}</strong>
         {opt.previewKinds && opt.previewKinds.length > 0 && (
-          <span className="mj-action-preview">
+          <span
+            className={`mj-action-preview ${
+              opt.action.type === 'chow' && categorizedLegal.chowOptions.length > 1 ? 'is-chow-multi' : ''
+            }`}
+          >
             {opt.previewKinds.map((k, idx) => (
               <MahjongTile key={idx} kind={k} size="xs" showIndex={false} />
             ))}
@@ -1555,9 +1680,13 @@ export function GameTable({
     loanExpiredTick >= 0;
 
   return (
-    <div className={`mj-game-shell mj-view--${theme.perspective}`} data-theme={theme.id}>
+    <div
+      ref={shellRef}
+      className={`mj-game-shell mj-view--${theme.perspective} ${isClaimWindowForMe ? 'is-claim-open' : ''}`}
+      data-theme={theme.id}
+    >
       {/* Compact Top HUD (Streamlined for both Desktop & Mobile!) */}
-      <header className="mj-topbar mj-topbar--game">
+      <header ref={topbarRef} className="mj-topbar mj-topbar--game">
         <div className="mj-topbar__left">
           <button
             type="button"
@@ -1621,9 +1750,9 @@ export function GameTable({
                   `Penanda Joker: ${formatTileName(hand.jokerIndicator)} → Joker Aktif: ${formatTileName(hand.jokerTileKind)} (dilarang dibuang · BAB XIII.7)`,
                 )}
               >
-                <span>Penanda {formatTileShort(hand.jokerIndicator)}</span>
-                <span>→</span>
-                <strong>Joker {formatTileShort(hand.jokerTileKind)}</strong>
+                <span className="mj-orama-joker-hud__penanda">Penanda {formatTileShort(hand.jokerIndicator)}</span>
+                <span className="mj-orama-joker-hud__arrow" aria-hidden="true">→</span>
+                <strong className="mj-orama-joker-hud__active">Joker {formatTileShort(hand.jokerTileKind)}</strong>
                 {myHandView?.flowers && myHandView.flowers.length > 0 && (
                   <span
                     className="mj-orama-joker-hud__flowers"
@@ -1679,12 +1808,14 @@ export function GameTable({
 
           {/* Interactive 3D Dice Throw / Control Tray */}
           {onThrowDice && (
-            <div ref={diceMenuRef} className="mj-media-anchor">
+            <div ref={diceMenuRef} className="mj-media-anchor mj-media-anchor--dice">
               <button
                 type="button"
                 className={`mj-media-pill ${diceDrawerOpen ? 'is-open' : ''}`}
                 onClick={() => {
                   soundEngine.playSelect();
+                  setDrawerOpen(false);
+                  setMobileMenuOpen(false);
                   setDiceDrawerOpen((v) => !v);
                 }}
                 aria-expanded={diceDrawerOpen}
@@ -1765,6 +1896,7 @@ export function GameTable({
             className={`mj-icon-btn mj-chat-toggle-btn ${drawerOpen ? 'is-active' : ''}`}
             onClick={() => {
               setMobileMenuOpen(false);
+              setDiceDrawerOpen(false);
               setDrawerOpen((o) => !o);
             }}
             aria-label="Toggle table chat and hand log"
@@ -1783,7 +1915,11 @@ export function GameTable({
             <button
               type="button"
               className={`mj-icon-btn ${mobileMenuOpen ? 'is-active' : ''}`}
-              onClick={() => setMobileMenuOpen((o) => !o)}
+              onClick={() => {
+                setDrawerOpen(false);
+                setDiceDrawerOpen(false);
+                setMobileMenuOpen((o) => !o);
+              }}
               aria-label="Table menu"
               aria-expanded={mobileMenuOpen}
             >
@@ -1849,6 +1985,47 @@ export function GameTable({
                   ))}
                 </div>
                 <div className="mj-mobile-menu__grid">
+                  {onThrowDice && (
+                    <button
+                      type="button"
+                      className="mj-btn mj-btn--secondary mj-btn--sm"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setDiceDrawerOpen((v) => !v);
+                      }}
+                    >
+                      <Dices size={14} />
+                      <span>{pick('Dice Tray', 'Dadu 3D')}</span>
+                    </button>
+                  )}
+                  {onSendChat && (
+                    <>
+                      <button
+                        type="button"
+                        className="mj-btn mj-btn--secondary mj-btn--sm"
+                        onClick={() => triggerTopbarMedia('music')}
+                      >
+                        <Music size={14} />
+                        <span>Music</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mj-btn mj-btn--secondary mj-btn--sm"
+                        onClick={() => triggerTopbarMedia('watch')}
+                      >
+                        <Tv size={14} />
+                        <span>Watch</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mj-btn mj-btn--secondary mj-btn--sm"
+                        onClick={() => triggerTopbarMedia('cam')}
+                      >
+                        <Video size={14} />
+                        <span>Camera</span>
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     className="mj-btn mj-btn--secondary mj-btn--sm"
@@ -2018,7 +2195,7 @@ export function GameTable({
                               ? 'In Riichi — tap drawn tile or flick up'
                               : selectedTile
                                 ? `${formatTileName(selectedTile.kind)} selected`
-                                : 'Your turn · Tap or flick tile'}
+                                : 'Your turn · Tap twice or flick'}
                           </span>
                         </>
                       ) : hand.phase === 'claim' && hand.pendingClaim?.viewerSubmitted ? (
@@ -2138,7 +2315,13 @@ export function GameTable({
                             </button>
 
                             {autoPopoverOpen && (
-                              <div className="mj-auto-popover" role="menu">
+                              <>
+                                <div
+                                  className="mj-popover-scrim"
+                                  aria-hidden="true"
+                                  onClick={() => setAutoPopoverOpen(false)}
+                                />
+                                <div className="mj-auto-popover" role="menu">
                                 <div className="mj-auto-popover__section">Table Automations</div>
                                 {!coachLockedByRanked && (
                                   <button
@@ -2238,7 +2421,8 @@ export function GameTable({
                                     </div>
                                   </>
                                 )}
-                              </div>
+                                </div>
+                              </>
                             )}
                           </div>
                         </span>
@@ -2359,6 +2543,7 @@ export function GameTable({
                   tiles={myTiles}
                   drawnTileId={myHandView?.drawnTileId ?? null}
                   selectedTileId={selectedTileId}
+                  pendingDiscardTileId={optimisticDiscard?.tileId ?? null}
                   preDiscardTileId={preDiscardTileId}
                   claimPreviewTileIds={claimPreviewTileIds}
                   canDiscard={categorizedLegal.canDiscard}
@@ -2441,7 +2626,9 @@ export function GameTable({
             <main className={`mj-table-viewport ${isWebGl3D ? 'is-full-room-stage' : ''}`}>
               {isWebGl3D ? (
                 <div className="mj-table-3d-wrap">
-                  <React.Suspense fallback={<div className="mj-fullroom-bottom-stack">{bottomHudContent}</div>}>
+                  <React.Suspense
+                    fallback={<div className="mj-3d-loading-felt" aria-hidden="true" />}
+                  >
                   <MahjongTable3D
                     room={room}
                     selectedTileId={selectedTileId}
@@ -2478,9 +2665,7 @@ export function GameTable({
                     isFinalLap={isFinalLap}
                     optimisticDiscard={optimisticDiscard}
                     liveDiceRoll={liveDiceRoll ?? hand.diceRoll ?? null}
-                    onRequestDiceRoll={() => {
-                      if (onThrowDice) setDiceDrawerOpen((v) => !v);
-                    }}
+                    onRequestDiceRoll={handleRequestDiceRoll}
                     clockOffsetMs={clockOffsetMs}
                     externalChaosActionRef={externalChaosActionRef}
                     itemBoxNode={
@@ -2495,13 +2680,10 @@ export function GameTable({
                         />
                       ) : null
                     }
-                    onEnterChaos={() => {
-                      setThemeId('vr-chaos');
-                      soundEngine.playSlap();
-                    }}
-                    onExitChaos={() => setThemeId('table-3d')}
-                    onFallbackToClub={() => setThemeId('club')}
-                    bottomHud={bottomHudContent}
+                    onEnterChaos={handleEnterChaos}
+                    onExitChaos={handleExitChaos}
+                    onFallbackToClub={handleFallbackToClub}
+                    bottomHudRef={bottomHudRef}
                     rightColumnExtra={
                       <>
                         {room.tableJoker &&
@@ -2555,6 +2737,11 @@ export function GameTable({
                     }
                   />
                   </React.Suspense>
+
+                  {/* Sibling Bottom HUD Stack: never unmounts when 3D chunk loads and never re-renders MahjongTable3D on rack changes! */}
+                  <div ref={bottomHudRef} className="mj-fullroom-bottom-stack">
+                    {bottomHudContent}
+                  </div>
 
                   {/* Non-blocking Round-Start Broadcast Ribbon + Table Joker Reveal */}
                   {roundRibbon && !finalLapRibbon && (
@@ -2812,7 +2999,7 @@ export function GameTable({
             </button>
           </div>
 
-          {drawerTab === 'chat' ? (
+          {drawerOpen && (drawerTab === 'chat' ? (
             <div className="mj-chat-body">
               <ol ref={chatListRef} className="mj-chat-list">
                 {room.chatMessages.length === 0 ? (
@@ -2853,57 +3040,7 @@ export function GameTable({
               )}
 
               {onSendChat && (
-                <form
-                  className="mj-chat-form"
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const trimmed = chatInput.trim();
-                    if (!trimmed) return;
-                    setChatInput('');
-                    if (typingPresenceTimerRef.current) {
-                      window.clearTimeout(typingPresenceTimerRef.current);
-                      typingPresenceTimerRef.current = null;
-                    }
-                    onSendPresence?.({ activity: 'idle' });
-                    const ok = await onSendChat(trimmed);
-                    if (ok === false) {
-                      setChatInput((cur) => (cur.length === 0 ? trimmed : cur));
-                    }
-                  }}
-                >
-                  <input
-                    type="text"
-                    className="mj-input mj-input--sm"
-                    placeholder="Message the table…"
-                    value={chatInput}
-                    maxLength={200}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setChatInput(val);
-                      if (onSendPresence) {
-                        if (typingPresenceTimerRef.current) {
-                          window.clearTimeout(typingPresenceTimerRef.current);
-                        }
-                        if (val.trim().length > 0) {
-                          const now = Date.now();
-                          if (now - lastTypingSentAtRef.current > 1200) {
-                            lastTypingSentAtRef.current = now;
-                            onSendPresence({ activity: 'typing', detail: 'Typing…' });
-                          }
-                          typingPresenceTimerRef.current = window.setTimeout(() => {
-                            onSendPresence({ activity: 'idle' });
-                          }, 2400);
-                        } else {
-                          onSendPresence({ activity: 'idle' });
-                        }
-                      }
-                    }}
-                    aria-label="Table chat message"
-                  />
-                  <button type="submit" className="mj-btn mj-btn--primary mj-btn--sm" aria-label="Send chat">
-                    <Send size={13} />
-                  </button>
-                </form>
+                <TableChatInputForm onSendChat={onSendChat} onSendPresence={onSendPresence} />
               )}
             </div>
           ) : drawerTab === 'scores' ? (
@@ -2960,7 +3097,7 @@ export function GameTable({
                 </li>
               ))}
             </ol>
-          )}
+          ))}
 
           {/* Dedicated Sidebar Sponsor Dock (zero overlap with 2D/3D table or player rack) */}
           {drawerOpen &&

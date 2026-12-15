@@ -22,6 +22,27 @@ const faceMaterialCache = new Map<string, THREE.Material>();
 const feltTextureCache = new Map<string, THREE.CanvasTexture>();
 const woodTextureCache = new Map<string, THREE.CanvasTexture>();
 const dieFaceTextureCache = new Map<string, THREE.CanvasTexture>();
+let fontsRefreshScheduled = false;
+
+function isCompactTextureDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  return coarse || Math.min(window.innerWidth || 999, window.innerHeight || 999) <= 500;
+}
+
+function scheduleFontTextureRefresh(): void {
+  if (fontsRefreshScheduled || typeof document === 'undefined' || !('fonts' in document)) return;
+  fontsRefreshScheduled = true;
+  void document.fonts.ready.then(() => {
+    for (const [key, tex] of faceTextureCache.entries()) {
+      const [kind, idxFlag] = key.split(':');
+      if (!kind) continue;
+      const fresh = drawTileFaceCanvas(kind as TileKind, idxFlag === '1');
+      tex.image = fresh;
+      tex.needsUpdate = true;
+    }
+  });
+}
 
 function drawDot(
   ctx: CanvasRenderingContext2D,
@@ -73,8 +94,8 @@ function drawStalk(
 }
 
 function drawTileFaceCanvas(kind: TileKind, showIndex: boolean): HTMLCanvasElement {
-  // Ultra-sharp 448x588 canvas (1.75x) so 3D discards & VR views stay razor-crisp on desktop & phones!
-  const scale = 1.75;
+  // Desktop uses 1.75x (448x588); phones use crisp 1x (256x336) to cut tile VRAM & upload cost ~3x!
+  const scale = isCompactTextureDevice() ? 1 : 1.75;
   const w = 256;
   const h = 336;
   const canvas = document.createElement('canvas');
@@ -417,8 +438,15 @@ export function getTileFaceTexture(
 ): THREE.CanvasTexture {
   const cacheKey = `${kind}:${showIndex ? '1' : '0'}`;
   const existing = faceTextureCache.get(cacheKey);
-  if (existing) return existing;
+  if (existing) {
+    if (maxAnisotropy > existing.anisotropy) {
+      existing.anisotropy = maxAnisotropy;
+      existing.needsUpdate = true;
+    }
+    return existing;
+  }
 
+  scheduleFontTextureRefresh();
   const canvas = drawTileFaceCanvas(kind, showIndex);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

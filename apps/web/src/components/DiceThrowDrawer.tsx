@@ -65,6 +65,7 @@ export const DiceThrowDrawer = React.memo(function DiceThrowDrawer({
   const chargeStartRef = useRef<number>(0);
   const chargeRafRef = useRef<number>(0);
   const latestPowerRef = useRef<number>(0.68);
+  const chargingRef = useRef<boolean>(false);
 
   useEffect(() => {
     setDiceCount(defaultDiceCount);
@@ -108,6 +109,7 @@ export const DiceThrowDrawer = React.memo(function DiceThrowDrawer({
     }
     chargeStartRef.current = performance.now();
     latestPowerRef.current = 0.28;
+    chargingRef.current = true;
     setCharging(true);
     setChargePower(0.28);
 
@@ -123,8 +125,20 @@ export const DiceThrowDrawer = React.memo(function DiceThrowDrawer({
     chargeRafRef.current = window.requestAnimationFrame(step);
   };
 
+  const cancelCharge = () => {
+    if (!chargingRef.current) return;
+    chargingRef.current = false;
+    if (chargeRafRef.current) {
+      window.cancelAnimationFrame(chargeRafRef.current);
+      chargeRafRef.current = 0;
+    }
+    setCharging(false);
+    setChargePower(0);
+  };
+
   const releaseCharge = () => {
-    if (!charging) return;
+    if (!chargingRef.current) return;
+    chargingRef.current = false;
     if (chargeRafRef.current) {
       window.cancelAnimationFrame(chargeRafRef.current);
       chargeRafRef.current = 0;
@@ -166,7 +180,7 @@ export const DiceThrowDrawer = React.memo(function DiceThrowDrawer({
         className="mj-dice-charge-btn"
         onPointerDown={startCharge}
         onPointerUp={releaseCharge}
-        onPointerCancel={releaseCharge}
+        onPointerCancel={cancelCharge}
       >
         <span
           className="mj-dice-charge-btn__fill"

@@ -308,9 +308,10 @@ export function TableWatchPanel({
   const combinedErr = watchError ?? screenShare.screenError;
 
   return (
-    <div ref={anchorRef} className="mj-media-anchor">
+    <div ref={anchorRef} className="mj-media-anchor mj-media-anchor--watch">
       <button
         type="button"
+        data-media-trigger="watch"
         className={`mj-media-pill ${active ? 'is-live' : ''} ${menuOpen ? 'is-open' : ''}`}
         onClick={() => {
           if (active && minimized) {

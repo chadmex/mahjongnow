@@ -117,7 +117,7 @@ export const LiveTablesModal: React.FC<LiveTablesModalProps> = ({
       }}
     >
       <div className="mj-modal mj-modal--live-tables">
-        <div className="mj-modal__header">
+        <div className="mj-modal-header">
           <div className="mj-live-modal__title">
             <span className="mj-live-dot" aria-hidden="true" />
             <div>

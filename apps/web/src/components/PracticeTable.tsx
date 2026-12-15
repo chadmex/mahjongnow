@@ -1,6 +1,6 @@
-﻿import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { applyAction, createInitialHand } from '@mahjongnow/engine';
-import type { RulesetId, OramaSkillLevel } from '@mahjongnow/engine';
+import type { OramaSkillLevel, PlayerAction, RulesetId } from '@mahjongnow/engine';
 import { advancePractice, nextBot, practiceRoom } from '../lib/practice';
 import { GameTable } from './GameTable';
 
@@ -12,26 +12,51 @@ export function PracticeTable({ rulesetId, oramaLevel, onGoHome, onOpenLearn, on
   onOpenSettings: () => void;
 }) {
   const [state, setState] = useState(() => createInitialHand({ rulesetId, oramaLevel }));
+  const [actionError, setActionError] = useState<string | null>(null);
   const room = useMemo(() => practiceRoom(state), [state]);
   useEffect(() => {
     const delay = nextBot(state) !== undefined ? (state.phase === 'claim' ? 150 : 540)
       : state.pendingClaim ? Math.max(0, state.pendingClaim.deadlineAt - Date.now()) : null;
     if (delay === null) return;
     const timer = window.setTimeout(() => {
-      const next = advancePractice(state);
-      setState(current => current === state ? next : current);
+      try {
+        const next = advancePractice(state);
+        setState(current => current === state ? next : current);
+      } catch {
+        // ignore stale timer race
+      }
     }, delay);
     return () => window.clearTimeout(timer);
   }, [state]);
 
-  return <GameTable key={state.handNumber} room={room}
-    mediaControls={<small>Practice · No stakes</small>}
-    connectionState="connected" actionError={null} onClearActionError={() => {}}
-    onAction={async action => {
-      const next = applyAction(state, 0, action);
-      setState(current => current === state ? next : current);
-    }}
-    onNextHand={async () => setState(createInitialHand({ rulesetId, oramaLevel, handNumber: state.handNumber + 1 }))}
+  const handleClearError = useCallback(() => setActionError(null), []);
+  const handleAction = useCallback(async (action: PlayerAction) => {
+    setActionError(null);
+    setState((current) => {
+      try {
+        return applyAction(current, 0, action);
+      } catch {
+        return current;
+      }
+    });
+  }, []);
+  const handleNextHand = useCallback(async () => {
+    setActionError(null);
+    setState((current) =>
+      createInitialHand({ rulesetId, oramaLevel, handNumber: current.handNumber + 1 }),
+    );
+  }, [rulesetId, oramaLevel]);
+
+  const mediaControls = useMemo(
+    () => <small className="mj-practice-pill">Practice · No stakes</small>,
+    [],
+  );
+
+  return <GameTable key="practice" room={room}
+    mediaControls={mediaControls}
+    connectionState="connected" actionError={actionError} onClearActionError={handleClearError}
+    onAction={handleAction}
+    onNextHand={handleNextHand}
     loadingNext={false} onGoHome={onGoHome} onOpenLearn={onOpenLearn} onOpenSettings={onOpenSettings}
   />;
 }

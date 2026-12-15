@@ -137,14 +137,43 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const base = getApiBaseUrl();
   const url = base ? `${base}${path}` : path;
 
-  const res = await fetch(url, {
-    credentials: 'include',
-    ...init,
-    headers: {
-      ...headers,
-      ...(init?.headers as Record<string, string> | undefined),
-    },
-  });
+  // Guard against stalled mobile cellular handoffs hanging UI buttons indefinitely
+  // (keep /api/session generous for Render free-tier cold starts).
+  const timeoutMs = path === '/api/session' ? 45000 : 16000;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const externalSignal = init?.signal;
+  const onExternalAbort = () => controller?.abort(externalSignal?.reason);
+  if (controller && externalSignal) {
+    if (externalSignal.aborted) controller.abort(externalSignal.reason);
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timer =
+    controller !== null
+      ? setTimeout(() => {
+          controller.abort(new ApiError('Request timed out. Check your connection and retry.', 408));
+        }, timeoutMs)
+      : null;
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      credentials: 'include',
+      ...init,
+      signal: controller ? controller.signal : init?.signal,
+      headers: {
+        ...headers,
+        ...(init?.headers as Record<string, string> | undefined),
+      },
+    });
+  } catch (err: unknown) {
+    if (controller?.signal.aborted && !externalSignal?.aborted) {
+      throw new ApiError('Request timed out. Check your connection and retry.', 408);
+    }
+    throw err;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+  }
 
   const returnedToken = res.headers.get(SESSION_HEADER);
   if (returnedToken && getCrossOriginSessionToken() === fallbackToken) {

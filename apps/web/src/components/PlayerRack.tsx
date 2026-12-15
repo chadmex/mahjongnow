@@ -4,16 +4,19 @@ import type { TileInstance, TileKind } from '@mahjongnow/engine';
 import { soundEngine } from '../lib/sound';
 import { MahjongTile } from './MahjongTile';
 
-interface DragState {
+interface ActiveDrag {
   tileId: number;
   pointerId: number;
   pointerType: string;
+  el: HTMLButtonElement;
   startX: number;
   startY: number;
-  startTime: number;
-  dx: number;
-  dy: number;
+  lastX: number;
+  lastY: number;
+  lastTime: number;
   vx: number;
+  /** Smoothed recent upward velocity in px/ms (positive = moving up) */
+  vyUp: number;
   dragging: boolean;
   readyToDiscard: boolean;
 }
@@ -22,6 +25,7 @@ export interface PlayerRackProps {
   tiles: TileInstance[];
   drawnTileId: number | null;
   selectedTileId: number | null;
+  pendingDiscardTileId?: number | null;
   preDiscardTileId?: number | null;
   claimPreviewTileIds?: Set<number> | null;
   canDiscard: boolean;
@@ -42,15 +46,17 @@ export interface PlayerRackProps {
   onDiscardTile: (tileId: number) => void;
 }
 
-const DRAG_ACTIVATION_PX = 14;
-const FLICK_DISTANCE_PX = 50;
-const FLICK_VELOCITY_PX_PER_MS = 0.38;
-const FLICK_MIN_DIST_FOR_VELOCITY_PX = 22;
+const DRAG_ACTIVATION_PX = 13;
+const FLICK_DISTANCE_PX = 48;
+const FLICK_VELOCITY_PX_PER_MS = 0.42;
+const FLICK_MIN_DIST_FOR_VELOCITY_PX = 20;
+const DOUBLE_TAP_DEBOUNCE_MS = 120;
 
 export const PlayerRack = React.memo(function PlayerRack({
   tiles,
   drawnTileId,
   selectedTileId,
+  pendingDiscardTileId = null,
   preDiscardTileId = null,
   claimPreviewTileIds = null,
   canDiscard,
@@ -68,15 +74,54 @@ export const PlayerRack = React.memo(function PlayerRack({
   onTogglePreDiscard,
   onDiscardTile,
 }: PlayerRackProps) {
-  const [drag, setDrag] = useState<DragState | null>(null);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [launchingTileId, setLaunchingTileId] = useState<number | null>(null);
+
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const flickZoneRef = useRef<HTMLDivElement | null>(null);
+  const flickLabelRef = useRef<HTMLSpanElement | null>(null);
   const buttonRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const dragRef = useRef<ActiveDrag | null>(null);
   const hoverRectRef = useRef<{ tileId: number; rect: DOMRect } | null>(null);
   const prevPositionsRef = useRef<Map<number, number>>(new Map());
-  const suppressNextClickRef = useRef<number | null>(null);
-  const suppressTimerRef = useRef<number | null>(null);
-  const lastTapRef = useRef<{ tileId: number; at: number } | null>(null);
+  const previousRowRef = useRef<Map<number, number>>(new Map());
+  const suppressNextClickRef = useRef<{ tileId: number; until: number } | null>(null);
+  const lastSelectAtRef = useRef<{ tileId: number; at: number } | null>(null);
+  const reducedMotionRef = useRef<boolean>(false);
+  const riichiArmingRef = useRef<boolean>(Boolean(riichiAllowedTileIds));
+  riichiArmingRef.current = Boolean(riichiAllowedTileIds);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => {
+      reducedMotionRef.current = mq.matches;
+    };
+    sync();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', sync);
+      return () => mq.removeEventListener('change', sync);
+    }
+    return undefined;
+  }, []);
+
+  // Invalidate cached FLIP & hover rects on resize/orientation/scroll so rotated tiles never fly across the screen.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const clearRects = () => {
+      prevPositionsRef.current.clear();
+      previousRowRef.current.clear();
+      hoverRectRef.current = null;
+    };
+    window.addEventListener('resize', clearRects, { passive: true });
+    window.addEventListener('orientationchange', clearRects, { passive: true });
+    window.addEventListener('scroll', clearRects, { passive: true });
+    return () => {
+      window.removeEventListener('resize', clearRects);
+      window.removeEventListener('orientationchange', clearRects);
+      window.removeEventListener('scroll', clearRects);
+    };
+  }, []);
 
   const orderedTiles = useMemo(() => {
     if (drawnTileId === null) {
@@ -95,16 +140,47 @@ export const PlayerRack = React.memo(function PlayerRack({
     [orderedTiles],
   );
 
+  const setFlickHud = useCallback((visible: boolean, armed: boolean) => {
+    wrapperRef.current?.classList.toggle('is-flicking', visible);
+    const zone = flickZoneRef.current;
+    if (zone) {
+      zone.classList.toggle('is-visible', visible);
+      zone.classList.toggle('is-armed', armed);
+    }
+    const label = flickLabelRef.current;
+    if (label) {
+      const isRiichi = riichiArmingRef.current;
+      label.textContent = armed
+        ? isRiichi
+          ? 'Release to Declare Riichi'
+          : 'Release to Discard'
+        : isRiichi
+          ? 'Flick Up to Declare Riichi'
+          : 'Flick Up to Discard';
+    }
+  }, []);
+
+  const clearDragDom = useCallback(
+    (active: ActiveDrag, keepLaunchVars: boolean) => {
+      const { el } = active;
+      el.classList.remove('is-dragging', 'is-ready-discard');
+      if (!keepLaunchVars) {
+        el.style.removeProperty('--drag-x');
+        el.style.removeProperty('--drag-y');
+        el.style.removeProperty('--drag-rot');
+        el.style.removeProperty('--drag-scale');
+        el.style.removeProperty('z-index');
+      }
+      setFlickHud(false, false);
+    },
+    [setFlickHud],
+  );
+
   // Ignore fresh snapshots with the same tile order. Read positions in one
   // batch before starting animations, including moves across phone rack rows.
   const orderKey = flatIds.join(',');
-  const previousRow = useRef(new Map<number, number>());
   useLayoutEffect(() => {
-    const reduced =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) return;
+    if (reducedMotionRef.current) return;
     const nextPositions = new Map<number, number>();
     const rows = new Map<number, number>();
     for (const [id, el] of buttonRefs.current.entries()) {
@@ -116,23 +192,28 @@ export const PlayerRack = React.memo(function PlayerRack({
       const el = buttonRefs.current.get(id);
       if (el && typeof el.animate === 'function') {
         const prevLeft = prevPositionsRef.current.get(id);
-        if (prevLeft !== undefined) {
+        const prevTop = previousRowRef.current.get(id);
+        if (prevLeft !== undefined && prevTop !== undefined) {
           const deltaX = prevLeft - left;
-          const deltaY = (previousRow.current.get(id) ?? 0) - rows.get(id)!;
-          if (Math.abs(deltaX) > 3 && Math.abs(deltaX) < 620 && Math.abs(deltaY) < 100) {
+          const deltaY = prevTop - rows.get(id)!;
+          if (
+            (Math.abs(deltaX) > 3 || Math.abs(deltaY) > 3) &&
+            Math.abs(deltaX) < 620 &&
+            Math.abs(deltaY) < 160
+          ) {
             el.animate(
               [
                 { transform: `translate3d(${deltaX}px, ${deltaY}px, 0)` },
                 { transform: 'translate3d(0, 0, 0)' },
               ],
-              { duration: 210, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+              { duration: 200, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
             );
           }
         }
       }
     }
     prevPositionsRef.current = nextPositions;
-    previousRow.current = rows;
+    previousRowRef.current = rows;
   }, [orderKey]);
 
   useEffect(() => {
@@ -143,34 +224,35 @@ export const PlayerRack = React.memo(function PlayerRack({
 
   useEffect(() => {
     if (launchingTileId === null) return;
-    const t = window.setTimeout(() => setLaunchingTileId(null), 480);
+    // Wait until pendingDiscardTileId clears (or 2.6s safety fallback) so slow 4G never snaps the tile back after 480ms.
+    if (pendingDiscardTileId === launchingTileId) return;
+    const t = window.setTimeout(() => setLaunchingTileId(null), 650);
     return () => window.clearTimeout(t);
-  }, [launchingTileId]);
+  }, [launchingTileId, pendingDiscardTileId]);
 
   useEffect(() => {
-    if (!canDiscard) setDrag(null);
-  }, [canDiscard]);
-
-  useEffect(() => {
-    return () => {
-      if (suppressTimerRef.current !== null) window.clearTimeout(suppressTimerRef.current);
-    };
-  }, []);
+    if (!canDiscard && dragRef.current) {
+      clearDragDom(dragRef.current, false);
+      dragRef.current = null;
+    }
+  }, [canDiscard, clearDragDom]);
 
   const isTileBlocked = useCallback(
     (tileId: number): boolean => {
+      if (pendingDiscardTileId !== null && pendingDiscardTileId === tileId) return true;
       if (riichiAllowedTileIds && !riichiAllowedTileIds.has(tileId)) return true;
       if (lockedTileId !== null && canDiscard && tileId !== lockedTileId) return true;
       if (illegalDiscardTileIds && canDiscard && illegalDiscardTileIds.has(tileId)) return true;
       return false;
     },
-    [riichiAllowedTileIds, lockedTileId, illegalDiscardTileIds, canDiscard],
+    [pendingDiscardTileId, riichiAllowedTileIds, lockedTileId, illegalDiscardTileIds, canDiscard],
   );
 
-  // Zero-latency frame-0 flick commit (no artificial 88ms delay!)
+  // Zero-latency frame-0 flick commit with synchronous haptic inside user activation gesture.
   const triggerFlickDiscard = useCallback(
     (tileId: number) => {
       if (isTileBlocked(tileId)) return;
+      soundEngine.haptic(riichiArmingRef.current ? 18 : 10);
       setLaunchingTileId(tileId);
       onSelectTile(null);
       onDiscardTile(tileId);
@@ -182,29 +264,35 @@ export const PlayerRack = React.memo(function PlayerRack({
     if (!e.isPrimary || e.button !== 0) return;
     if (!canDiscard || isTileBlocked(tile.id)) return;
 
+    const el = e.currentTarget;
     try {
-      e.currentTarget.setPointerCapture(e.pointerId);
+      el.setPointerCapture(e.pointerId);
     } catch {
       // ignore
     }
-    setDrag({
+    const now = performance.now();
+    dragRef.current = {
       tileId: tile.id,
       pointerId: e.pointerId,
       pointerType: e.pointerType,
+      el,
       startX: e.clientX,
       startY: e.clientY,
-      startTime: performance.now(),
-      dx: 0,
-      dy: 0,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      lastTime: now,
       vx: 0,
+      vyUp: 0,
       dragging: false,
       readyToDiscard: false,
-    });
+    };
   };
 
   const handlePointerMove = (tile: TileInstance, e: React.PointerEvent<HTMLButtonElement>) => {
-    // Balatro-style live 2-axis specular tilt using cached hover DOMRect (zero layout reflow per mousemove!)
-    if (!drag && e.pointerType === 'mouse') {
+    const active = dragRef.current;
+
+    // Balatro-style live 2-axis specular tilt using cached hover DOMRect (mouse only, zero reflow per move!)
+    if (!active && e.pointerType === 'mouse') {
       let cached = hoverRectRef.current;
       if (!cached || cached.tileId !== tile.id) {
         cached = { tileId: tile.id, rect: e.currentTarget.getBoundingClientRect() };
@@ -222,82 +310,116 @@ export const PlayerRack = React.memo(function PlayerRack({
       return;
     }
 
-    if (!drag || drag.tileId !== tile.id || drag.pointerId !== e.pointerId) return;
-    const dx = e.clientX - drag.startX;
-    const dy = e.clientY - drag.startY;
-    const vx = dx - drag.dx;
-    const upward = -dy;
-    const dragging = drag.dragging || (upward > DRAG_ACTIVATION_PX && upward > Math.abs(dx) * 0.65);
-    const elapsed = Math.max(1, performance.now() - drag.startTime);
-    const velocityUp = upward / elapsed;
+    if (!active || active.tileId !== tile.id || active.pointerId !== e.pointerId) return;
+
+    const now = performance.now();
+    const dt = Math.max(1, now - active.lastTime);
+    const dx = e.clientX - active.startX;
+    const rawDy = e.clientY - active.startY;
+    const stepX = e.clientX - active.lastX;
+    const stepUp = active.lastY - e.clientY;
+    active.lastX = e.clientX;
+    active.lastY = e.clientY;
+    active.lastTime = now;
+
+    // Reset recent velocity if finger paused > 110ms (hold-then-flick stays snappy!).
+    const instVyUp = stepUp / dt;
+    active.vx = dt > 110 ? 0 : active.vx * 0.55 + stepX * 0.45;
+    active.vyUp = dt > 110 ? instVyUp : active.vyUp * 0.45 + instVyUp * 0.55;
+
+    const upward = -rawDy;
+    const wasDragging = active.dragging;
+    const dragging =
+      wasDragging || (upward > DRAG_ACTIVATION_PX && upward > Math.abs(dx) * 0.65);
+
+    if (!dragging) return;
+
+    const dy = Math.min(18, rawDy);
     const readyToDiscard =
-      dragging &&
-      (upward >= FLICK_DISTANCE_PX ||
-        (upward >= FLICK_MIN_DIST_FOR_VELOCITY_PX && velocityUp >= FLICK_VELOCITY_PX_PER_MS));
+      upward >= FLICK_DISTANCE_PX ||
+      (upward >= FLICK_MIN_DIST_FOR_VELOCITY_PX && active.vyUp >= FLICK_VELOCITY_PX_PER_MS);
 
-    // Rising-edge magnetic detent tick when crossing commit threshold!
-    if (readyToDiscard && !drag.readyToDiscard) {
-      soundEngine.playDetentTick();
-      soundEngine.haptic(8);
+    const wasReady = active.readyToDiscard;
+    active.dragging = true;
+    active.readyToDiscard = readyToDiscard;
+
+    // Direct-DOM GPU custom properties — zero React re-renders during 60/120Hz touch drag!
+    const sway = Math.max(-16, Math.min(16, dx * 0.08 + active.vx * 0.72));
+    const scale = readyToDiscard ? 1.1 : 1.045;
+    const { el } = active;
+    el.style.setProperty('--drag-x', `${(dx * 0.35).toFixed(1)}px`);
+    el.style.setProperty('--drag-y', `${dy.toFixed(1)}px`);
+    el.style.setProperty('--drag-rot', `${sway.toFixed(1)}deg`);
+    el.style.setProperty('--drag-scale', String(scale));
+    if (!wasDragging) {
+      el.classList.add('is-dragging');
+      el.style.zIndex = '40';
     }
-
-    setDrag((prev) =>
-      prev
-        ? {
-            ...prev,
-            dx,
-            dy: Math.min(18, dy),
-            vx: prev.vx * 0.55 + vx * 0.45,
-            dragging,
-            readyToDiscard,
-          }
-        : null,
-    );
+    if (readyToDiscard !== wasReady) {
+      el.classList.toggle('is-ready-discard', readyToDiscard);
+      if (readyToDiscard) {
+        soundEngine.playDetentTick();
+        soundEngine.haptic(8);
+      }
+    }
+    if (!wasDragging || readyToDiscard !== wasReady) {
+      setFlickHud(true, readyToDiscard);
+    }
   };
 
-  const handlePointerEnd = (
+  const finishDrag = (
     tile: TileInstance,
-    e: React.PointerEvent<HTMLButtonElement>,
-    cancelled = false,
+    e: React.PointerEvent<HTMLButtonElement> | null,
+    cancelled: boolean,
   ) => {
-    if (!drag || drag.tileId !== tile.id || drag.pointerId !== e.pointerId) return;
-    try {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
+    const active = dragRef.current;
+    if (!active || active.tileId !== tile.id) return;
+    if (e && active.pointerId !== e.pointerId) return;
+
+    dragRef.current = null;
+
+    if (e) {
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
 
-    const upward = -(e.clientY - drag.startY);
-    const elapsed = Math.max(1, performance.now() - drag.startTime);
-    const velocityUp = upward / elapsed;
+    const endY = e ? e.clientY : active.lastY;
+    const endX = e ? e.clientX : active.lastX;
+    const upward = -(endY - active.startY);
+    const dx = endX - active.startX;
+    const now = performance.now();
+    const dt = Math.max(1, now - active.lastTime);
+    const releaseVyUp = dt > 120 ? 0 : Math.max(active.vyUp, (active.lastY - endY) / dt);
+
+    const wasDragging =
+      active.dragging || (upward > DRAG_ACTIVATION_PX && upward > Math.abs(dx) * 0.65);
     const shouldDiscard =
       !cancelled &&
       canDiscard &&
       !isTileBlocked(tile.id) &&
-      drag.dragging &&
+      wasDragging &&
       (upward >= FLICK_DISTANCE_PX ||
-        (upward >= FLICK_MIN_DIST_FOR_VELOCITY_PX && velocityUp >= FLICK_VELOCITY_PX_PER_MS));
+        (upward >= FLICK_MIN_DIST_FOR_VELOCITY_PX && releaseVyUp >= FLICK_VELOCITY_PX_PER_MS));
 
-    const wasDragging = drag.dragging;
-    setDrag(null);
+    clearDragDom(active, shouldDiscard);
 
     if (wasDragging) {
-      suppressNextClickRef.current = tile.id;
-      if (suppressTimerRef.current !== null) window.clearTimeout(suppressTimerRef.current);
-      suppressTimerRef.current = window.setTimeout(() => {
-        suppressNextClickRef.current = null;
-        suppressTimerRef.current = null;
-      }, 160);
+      // Generous 320ms window prevents a delayed synthesized mobile click from re-selecting/discarding after a flick.
+      suppressNextClickRef.current = { tileId: tile.id, until: now + 320 };
       if (shouldDiscard) {
         triggerFlickDiscard(tile.id);
       }
     }
   };
 
-  const handleTileClick = (tile: TileInstance, e: React.MouseEvent<HTMLButtonElement>) => {
-    if (suppressNextClickRef.current === tile.id) {
+  const handleTileClick = (tile: TileInstance) => {
+    const sup = suppressNextClickRef.current;
+    if (sup && sup.tileId === tile.id && performance.now() <= sup.until) {
       suppressNextClickRef.current = null;
       return;
     }
@@ -310,19 +432,18 @@ export const PlayerRack = React.memo(function PlayerRack({
       return;
     }
 
-    const isCoarsePointer =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(pointer: coarse)').matches;
-    const now = Date.now();
-    const isQuickDoubleTap =
-      lastTapRef.current !== null &&
-      lastTapRef.current.tileId === tile.id &&
-      now - lastTapRef.current.at < 460;
-    lastTapRef.current = { tileId: tile.id, at: now };
-
+    const now = performance.now();
     if (selectedTileId === tile.id) {
-      if (canDiscard && ((!isCoarsePointer && e.detail >= 1) || (isCoarsePointer && isQuickDoubleTap))) {
+      // Guard only against accidental duplicate tap bounce (<120ms); otherwise second tap discards anytime
+      // (matching Mahjong Soul / desktop so players can pause to inspect waits before tapping again).
+      const prevSel = lastSelectAtRef.current;
+      if (prevSel && prevSel.tileId === tile.id && now - prevSel.at < DOUBLE_TAP_DEBOUNCE_MS) {
+        return;
+      }
+      if (canDiscard) {
+        soundEngine.haptic(riichiArmingRef.current ? 18 : 10);
+        setLaunchingTileId(tile.id);
+        onSelectTile(null);
         onDiscardTile(tile.id);
       } else {
         soundEngine.playSelect();
@@ -330,6 +451,7 @@ export const PlayerRack = React.memo(function PlayerRack({
         onSelectTile(null);
       }
     } else {
+      lastSelectAtRef.current = { tileId: tile.id, at: now };
       soundEngine.playSelect();
       soundEngine.haptic(6);
       onSelectTile(tile.id);
@@ -366,19 +488,14 @@ export const PlayerRack = React.memo(function PlayerRack({
     }
   };
 
-  const activeFocusIdx =
-    hoveredIdx !== null
-      ? hoveredIdx
-      : selectedTileId !== null
-        ? flatIds.indexOf(selectedTileId)
-        : -1;
+  const activeFocusIdx = hoveredIdx !== null ? hoveredIdx : -1;
+  const isShortHand = tiles.length <= 7;
 
   const renderTileButton = (tile: TileInstance, isDrawn: boolean, flatIndex: number) => {
     const isSelected = selectedTileId === tile.id;
     const isPreDiscard = preDiscardTileId !== null && preDiscardTileId === tile.id;
     const isClaimPreview = Boolean(claimPreviewTileIds?.has(tile.id));
-    const isDraggingThis = drag?.tileId === tile.id && drag.dragging;
-    const isLaunching = launchingTileId === tile.id;
+    const isLaunching = launchingTileId === tile.id || pendingDiscardTileId === tile.id;
     const blocked = isTileBlocked(tile.id);
     const isJoker = Boolean(jokerTileKind && tile.kind === jokerTileKind);
     const riichiCandidate = Boolean(riichiAllowedTileIds?.has(tile.id));
@@ -386,28 +503,18 @@ export const PlayerRack = React.memo(function PlayerRack({
     const isCoachPick = coachRecommendedTileId !== null && coachRecommendedTileId === tile.id;
     const seenCount = visibleTileCounts?.get(tile.kind) ?? 0;
 
-    // Balatro Neighbor Parting: siblings shift subtly away from hovered/selected tile!
+    // Balatro Neighbor Parting on fine-pointer hover only (avoids cross-row shift on 2-row phone grids!).
     let neighborShiftPx = 0;
-    if (!isDraggingThis && activeFocusIdx >= 0 && activeFocusIdx !== flatIndex) {
+    if (activeFocusIdx >= 0 && activeFocusIdx !== flatIndex) {
       const dist = flatIndex - activeFocusIdx;
       if (Math.abs(dist) === 1) neighborShiftPx = dist > 0 ? 4.5 : -4.5;
       else if (Math.abs(dist) === 2) neighborShiftPx = dist > 0 ? 1.5 : -1.5;
     }
 
-    let tileStyle: React.CSSProperties | undefined;
-    if (isDraggingThis && drag) {
-      const sway = Math.max(-16, Math.min(16, drag.dx * 0.08 + drag.vx * 0.85));
-      const scale = drag.readyToDiscard ? 1.1 : 1.04;
-      tileStyle = {
-        transform: `translate3d(${drag.dx * 0.35}px, ${drag.dy}px, 0) rotate(${sway.toFixed(1)}deg) scale(${scale})`,
-        transition: 'none',
-        zIndex: 40,
-      };
-    } else if (neighborShiftPx !== 0) {
-      tileStyle = {
-        '--part-x': `${neighborShiftPx}px`,
-      } as React.CSSProperties;
-    }
+    const tileStyle =
+      neighborShiftPx !== 0
+        ? ({ '--part-x': `${neighborShiftPx}px` } as React.CSSProperties)
+        : undefined;
 
     return (
       <button
@@ -424,8 +531,6 @@ export const PlayerRack = React.memo(function PlayerRack({
           isPreDiscard ? 'is-pre-discard' : '',
           isClaimPreview ? 'is-claim-preview' : '',
           isDrawn ? 'is-drawn-slot' : '',
-          isDraggingThis ? 'is-dragging' : '',
-          isDraggingThis && drag?.readyToDiscard ? 'is-ready-discard' : '',
           isLaunching ? 'is-launching' : '',
           blocked ? 'is-blocked' : '',
           isJoker ? 'is-orama-joker' : '',
@@ -436,15 +541,15 @@ export const PlayerRack = React.memo(function PlayerRack({
           .join(' ')}
         style={tileStyle}
         aria-pressed={isSelected || isPreDiscard}
-        aria-label={`${formatTileName(tile.kind)}${isDrawn ? ' (Newly drawn)' : ''}${isSafe ? ' (Safe)' : ''}${isPreDiscard ? ' (Queued discard)' : ''}${isSelected ? ' (Selected)' : ''}`}
+        aria-label={`${formatTileName(tile.kind)}${isDrawn ? ' (Newly drawn)' : ''}${isSafe ? ' (Safe)' : ''}${isPreDiscard ? ' (Queued discard)' : ''}${isSelected ? ' (Selected — tap again to discard)' : ''}`}
         title={`${formatTileName(tile.kind)} · ${seenCount}/4 seen${!canDiscard && onTogglePreDiscard ? ' · Click to queue pre-discard' : ''}`}
         data-tile-id={tile.id}
         data-tile-kind={tile.kind}
         onPointerDown={(e) => handlePointerDown(tile, e)}
         onPointerMove={(e) => handlePointerMove(tile, e)}
-        onPointerUp={(e) => handlePointerEnd(tile, e, false)}
-        onPointerCancel={(e) => handlePointerEnd(tile, e, true)}
-        onLostPointerCapture={() => setDrag((cur) => (cur?.tileId === tile.id ? null : cur))}
+        onPointerUp={(e) => finishDrag(tile, e, false)}
+        onPointerCancel={(e) => finishDrag(tile, e, true)}
+        onLostPointerCapture={() => finishDrag(tile, null, true)}
         onPointerEnter={(e) => {
           if (e.pointerType !== 'mouse') return;
           hoverRectRef.current = { tileId: tile.id, rect: e.currentTarget.getBoundingClientRect() };
@@ -462,7 +567,7 @@ export const PlayerRack = React.memo(function PlayerRack({
           e.currentTarget.style.removeProperty('--tile-tilt-y');
           onHoverTile?.(null);
         }}
-        onClick={(e) => handleTileClick(tile, e)}
+        onClick={() => handleTileClick(tile)}
         onKeyDown={(e) => handleKeyDown(tile, e)}
       >
         {isJoker ? (
@@ -515,30 +620,15 @@ export const PlayerRack = React.memo(function PlayerRack({
   };
 
   return (
-    <div className={`mj-rack-wrapper ${drag?.dragging ? 'is-flicking' : ''}`}>
-      <div
-        className={[
-          'mj-flick-zone',
-          drag?.dragging ? 'is-visible' : '',
-          drag?.readyToDiscard ? 'is-armed' : '',
-        ]
-          .filter(Boolean)
-          .join(' ')}
-        aria-hidden="true"
-      >
-        <span>
-          {drag?.readyToDiscard
-            ? riichiAllowedTileIds
-              ? 'Release to Declare Riichi'
-              : 'Release to Discard'
-            : riichiAllowedTileIds
-              ? 'Flick Up to Declare Riichi'
-              : 'Flick Up to Discard'}
+    <div ref={wrapperRef} className="mj-rack-wrapper">
+      <div ref={flickZoneRef} className="mj-flick-zone" aria-hidden="true">
+        <span ref={flickLabelRef}>
+          {riichiAllowedTileIds ? 'Flick Up to Declare Riichi' : 'Flick Up to Discard'}
         </span>
       </div>
 
       <div
-        className={`mj-rack ${canDiscard ? 'is-my-turn' : ''} ${riichiAllowedTileIds ? 'is-riichi-arming' : ''} ${isSixteenTile || tiles.length >= 15 ? 'is-sixteen-tile' : ''}`}
+        className={`mj-rack ${canDiscard ? 'is-my-turn' : ''} ${riichiAllowedTileIds ? 'is-riichi-arming' : ''} ${isSixteenTile || tiles.length >= 15 ? 'is-sixteen-tile' : ''} ${isShortHand ? 'is-short-hand' : ''}`}
         role="group"
         aria-label="Your concealed hand"
       >

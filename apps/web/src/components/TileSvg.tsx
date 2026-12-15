@@ -220,7 +220,7 @@ function renderCharacter(rank: number) {
         y={39}
         fill={INK}
         fontSize={22.5}
-        fontWeight={800}
+        fontWeight={700}
         fontFamily="'Noto Serif TC', 'Songti SC', Georgia, serif"
       >
         {CHINESE_NUMERALS[rank]}
@@ -230,7 +230,7 @@ function renderCharacter(rank: number) {
         y={67}
         fill={RED}
         fontSize={23.5}
-        fontWeight={800}
+        fontWeight={700}
         fontFamily="'Noto Serif TC', 'Songti SC', Georgia, serif"
       >
         萬
@@ -248,7 +248,7 @@ function renderWind(kind: 'E' | 'S' | 'W' | 'N') {
         y={56}
         fill={INK}
         fontSize={35}
-        fontWeight={800}
+        fontWeight={700}
         fontFamily="'Noto Serif TC', 'Songti SC', Georgia, serif"
       >
         {glyph}
@@ -296,7 +296,7 @@ function renderDragon(kind: 'C' | 'F' | 'B') {
         y={57}
         fill={color}
         fontSize={37}
-        fontWeight={800}
+        fontWeight={700}
         fontFamily="'Noto Serif TC', 'Songti SC', Georgia, serif"
       >
         {glyph}
@@ -336,13 +336,13 @@ export const TileSvg = React.memo(function TileSvg({
     <svg viewBox="0 0 64 84" className="mj-tile-svg" aria-hidden="true">
       {showIndex && (
         <text
-          x={6}
-          y={13.5}
+          x={5.5}
+          y={14.5}
           fill={corner.color}
-          fontSize={10}
+          fontSize={12}
           fontWeight={700}
-          fontFamily="'JetBrains Mono', ui-monospace, monospace"
-          opacity={0.76}
+          fontFamily="'IBM Plex Mono', var(--font-mono), ui-monospace, monospace"
+          opacity={0.92}
         >
           {corner.text}
         </text>

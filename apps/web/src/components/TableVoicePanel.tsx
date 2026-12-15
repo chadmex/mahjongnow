@@ -25,7 +25,7 @@ export interface TableVoicePanelProps {
   joining: boolean;
   voiceError: string | null;
   audioBlocked: boolean;
-  localMicLevel: number;
+  subscribeMicLevel: (listener: (level: number) => void) => () => void;
   peerStates: Record<string, VoicePeerState>;
   txPackets?: number;
   rxPackets?: number;
@@ -57,7 +57,7 @@ export function TableVoicePanel({
   joining,
   voiceError,
   audioBlocked,
-  localMicLevel,
+  subscribeMicLevel,
   peerStates,
   txPackets = 0,
   rxPackets = 0,
@@ -81,7 +81,17 @@ export function TableVoicePanel({
   const [open, setOpen] = useState(false);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
   const anchorRef = useRef<HTMLDivElement | null>(null);
+  const micMeterFillRef = useRef<HTMLDivElement | null>(null);
   const count = voiceParticipants.length;
+
+  useEffect(() => {
+    if (!open || !inVoice) return;
+    return subscribeMicLevel((level) => {
+      if (micMeterFillRef.current) {
+        micMeterFillRef.current.style.width = `${Math.round(isMuted ? 0 : Math.max(4, level * 100))}%`;
+      }
+    });
+  }, [open, inVoice, isMuted, subscribeMicLevel]);
 
   useEffect(() => {
     if (!open) return;
@@ -107,7 +117,7 @@ export function TableVoicePanel({
   }, [open]);
 
   return (
-    <div ref={anchorRef} className="mj-media-anchor">
+    <div ref={anchorRef} className="mj-media-anchor mj-media-anchor--voice">
       <div className="mj-voice-bar-group">
         {!inVoice ? (
           <button
@@ -162,6 +172,7 @@ export function TableVoicePanel({
           <button
             type="button"
             className={`mj-media-pill mj-cam-pill ${isCameraOn ? 'is-live' : ''}`}
+            data-media-trigger="cam"
             disabled={cameraBusy || joining}
             onClick={onToggleCamera}
             aria-pressed={isCameraOn}
@@ -250,8 +261,9 @@ export function TableVoicePanel({
               </div>
               <div className="mj-voice-meter-track">
                 <div
+                  ref={micMeterFillRef}
                   className={`mj-voice-meter-fill ${isMuted ? 'is-muted' : ''}`}
-                  style={{ width: `${Math.round(isMuted ? 0 : Math.max(4, localMicLevel * 100))}%` }}
+                  style={{ width: isMuted ? '0%' : '4%' }}
                 />
               </div>
               {showTroubleshoot && (

@@ -387,9 +387,10 @@ export function TableMusicPanel({
               : 'Parlor Radio';
 
   return (
-    <div ref={anchorRef} className="mj-media-anchor">
+    <div ref={anchorRef} className="mj-media-anchor mj-media-anchor--music">
       <button
         type="button"
+        data-media-trigger="music"
         className={`mj-media-pill ${hasTrack && music.isPlaying ? 'is-live' : ''} ${tabDj.needsAudioUnlock ? 'is-warn' : ''} ${open ? 'is-open' : ''}`}
         onClick={() => {
           if (music.source === 'tab_stream' && !tabDj.isDj && tabDj.needsAudioUnlock) {

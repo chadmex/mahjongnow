@@ -110,7 +110,7 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
                 )}
               </span>
             </div>
-            <div className="mj-seg-control" role="radiogroup" aria-label="Language">
+            <div className="mj-seg-control mj-seg-control--lang" role="radiogroup" aria-label="Language">
               {APP_LANGUAGE_OPTIONS.map((opt) => (
                 <button
                   key={opt.id}
@@ -218,7 +218,7 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
               <strong>Table View Mode</strong>
               <span>Parlor Classic, Backroom Chaos 3D, or optional 2D Club / Zen boards</span>
             </div>
-            <div className="mj-seg-control" role="radiogroup" aria-label="Table View Mode">
+            <div className="mj-seg-control mj-seg-control--view" role="radiogroup" aria-label="Table View Mode">
               {THEME_LIST.map((t) => (
                 <button
                   key={t.id}

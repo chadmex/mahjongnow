@@ -160,12 +160,20 @@ export function useRoomConnection(roomCode: string | null) {
   const versionRef = useRef<number | undefined>(undefined);
   const hydratedRoomCodeRef = useRef<string | null>(null);
   const mediaHandlersRef = useRef<RoomMediaHandlers>({});
+  const terminalErrorRef = useRef<boolean>(false);
+  const reconnectNowRef = useRef<(() => void) | null>(null);
+  const lastStateVersionSeqRef = useRef<number>(0);
 
   const setRoomState: React.Dispatch<React.SetStateAction<ClientRoomState | null>> = useCallback(
     (action) => {
       setRoomStateRaw((prev) => {
         const next = typeof action === 'function' ? action(prev) : action;
         hydratedRoomCodeRef.current = next ? next.roomCode.toUpperCase() : null;
+        const nextVer = next?.hand?.version;
+        if (nextVer !== versionRef.current) {
+          versionRef.current = nextVer;
+          lastStateVersionSeqRef.current += 1;
+        }
         return next;
       });
     },
@@ -245,18 +253,22 @@ export function useRoomConnection(roomCode: string | null) {
   useEffect(() => {
     pendingWbStrokesRef.current = [];
     pendingWbClearRef.current = false;
+    terminalErrorRef.current = false;
     setActionError(null);
     setMusicError(null);
     setWatchError(null);
     if (!roomCode) {
       setRoomState(null);
       setLoadError(null);
+      reconnectNowRef.current = null;
       return;
     }
 
     let cancelled = false;
     let attempt = 0;
     let connectSeq = 0;
+    let connectStartedAt = 0;
+    let hiddenAt: number | null = null;
     let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
     let snapshotTimeout: ReturnType<typeof setTimeout> | null = null;
     let pongTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -301,23 +313,33 @@ export function useRoomConnection(roomCode: string | null) {
     };
 
     const connectSocket = () => {
-      if (cancelled) return;
+      if (cancelled || terminalErrorRef.current) return;
       connectSeq += 1;
       const mySeq = connectSeq;
+      connectStartedAt = Date.now();
       closeActiveSocket();
       const url = buildWsUrl(roomCode);
 
       const ws = new WebSocket(url);
       wsRef.current = ws;
 
-      // A stalled TCP close can take minutes. Retire the old handlers immediately.
-      const recover = () => {
-        if (cancelled || wsRef.current !== ws) return;
+      // A stalled TCP close can take minutes. Retire the old handlers immediately with backoff.
+      const recover = (immediate = false) => {
+        if (cancelled || terminalErrorRef.current || wsRef.current !== ws) return;
         cleanupSocket();
+        if (document.visibilityState === 'hidden') return;
         setConnectionState('reconnecting');
-        connectSocket();
+        if (immediate) {
+          attempt = 0;
+          connectSocket();
+          return;
+        }
+        attempt += 1;
+        const jitter = Math.round(Math.random() * 250);
+        const delay = Math.min(4000, 400 * Math.pow(1.6, attempt)) + jitter;
+        retryTimerRef.current = setTimeout(connectSocket, delay);
       };
-      snapshotTimeout = setTimeout(recover, 12000);
+      snapshotTimeout = setTimeout(() => recover(false), 12000);
 
       ws.onopen = () => {
         if (cancelled || mySeq !== connectSeq || wsRef.current !== ws) {
@@ -336,9 +358,9 @@ export function useRoomConnection(roomCode: string | null) {
           try {
             ws.send(JSON.stringify({ type: 'ping' }));
             if (pongTimeout) clearTimeout(pongTimeout);
-            pongTimeout = setTimeout(recover, 8500);
+            pongTimeout = setTimeout(() => recover(false), 8500);
           } catch {
-            recover();
+            recover(false);
           }
         }, 20000);
       };
@@ -508,6 +530,7 @@ export function useRoomConnection(roomCode: string | null) {
         clearHeartbeat();
         wsRef.current = null;
         if (ev.code === 1008) {
+          terminalErrorRef.current = true;
           setConnectionState('error');
           setLoadError((prev) =>
             prev ?? {
@@ -550,6 +573,7 @@ export function useRoomConnection(roomCode: string | null) {
         .catch((err: unknown) => {
           if (cancelled || connectSeq !== 0) return;
           if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+            terminalErrorRef.current = true;
             setLoadError({ message: err.message, reason: err.reason });
           } else {
             setConnectionState('reconnecting');
@@ -560,29 +584,54 @@ export function useRoomConnection(roomCode: string | null) {
         });
     }
 
-    // Immediately recover WebSocket when returning from another app (e.g. Telegram on iOS) or regaining network!
+    const forceReconnect = () => {
+      if (cancelled || terminalErrorRef.current) return;
+      cleanupSocket();
+      attempt = 0;
+      setConnectionState('reconnecting');
+      connectSocket();
+    };
+    reconnectNowRef.current = forceReconnect;
+
+    // Immediately recover WebSocket when returning from another app (e.g. iOS Safari/Telegram) or regaining network!
     const handleWake = () => {
-      if (cancelled || document.visibilityState === 'hidden') return;
+      if (cancelled || terminalErrorRef.current) return;
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+        return;
+      }
+      const sleptMs = hiddenAt ? Date.now() - hiddenAt : 0;
+      hiddenAt = null;
       const ws = wsRef.current;
-      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
-        setConnectionState('reconnecting');
-        cleanupSocket();
-        connectSocket();
-      } else if (ws.readyState === WebSocket.OPEN) {
-        // Verify socket is genuinely alive with an instant ping
+      if (
+        !ws ||
+        ws.readyState === WebSocket.CLOSED ||
+        ws.readyState === WebSocket.CLOSING ||
+        (ws.readyState === WebSocket.CONNECTING && Date.now() - connectStartedAt > 4000)
+      ) {
+        forceReconnect();
+        return;
+      }
+      if (ws.readyState === WebSocket.OPEN) {
+        // Verify socket is genuinely alive with a tight ping; after long sleep, also reconcile snapshot via HTTP.
         try {
           ws.send(JSON.stringify({ type: 'ping' }));
           if (pongTimeout) clearTimeout(pongTimeout);
           pongTimeout = setTimeout(() => {
-            if (cancelled || wsRef.current !== ws) return;
-            cleanupSocket();
-            setConnectionState('reconnecting');
-            connectSocket();
-          }, 4500);
+            if (cancelled || terminalErrorRef.current || wsRef.current !== ws) return;
+            forceReconnect();
+          }, 2200);
         } catch {
-          cleanupSocket();
-          setConnectionState('reconnecting');
-          connectSocket();
+          forceReconnect();
+        }
+        if (sleptMs > 8000) {
+          void fetchRoom(roomCode)
+            .then((fresh) => {
+              if (!cancelled && !terminalErrorRef.current) {
+                setRoomState((prev) => mergeIncomingRoomState(fresh, prev));
+              }
+            })
+            .catch(() => {});
         }
       }
     };
@@ -595,6 +644,7 @@ export function useRoomConnection(roomCode: string | null) {
 
     return () => {
       cancelled = true;
+      reconnectNowRef.current = null;
       window.removeEventListener('pageshow', restorePage);
       document.removeEventListener('visibilitychange', handleWake);
       window.removeEventListener('online', handleWake);
@@ -605,8 +655,12 @@ export function useRoomConnection(roomCode: string | null) {
   const sendRaw = useCallback((payload: Record<string, unknown>): boolean => {
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(payload));
-      return true;
+      try {
+        ws.send(JSON.stringify(payload));
+        return true;
+      } catch {
+        return false;
+      }
     }
     return false;
   }, []);
@@ -616,28 +670,42 @@ export function useRoomConnection(roomCode: string | null) {
       if (!roomCode) return;
       const actionId = makeActionId();
       const expectedVersion = versionRef.current;
+      const seqBefore = lastStateVersionSeqRef.current;
       setActionError(null);
 
+      const submitViaHttp = async () => {
+        try {
+          const updated = await submitRoomActionHttp(roomCode, action, actionId, expectedVersion);
+          setRoomState((prev) => mergeIncomingRoomState(updated, prev));
+        } catch (err: unknown) {
+          if (err instanceof ApiError) {
+            setActionError(err.message);
+            if (err.state) {
+              const errState = err.state;
+              setRoomState((prev) => mergeIncomingRoomState(errState, prev));
+            }
+          } else {
+            setActionError('Failed to send move. Please retry.');
+          }
+        }
+      };
+
       if (sendRaw({ type: 'action', action, actionId, expectedVersion })) {
+        // Half-open mobile TCP sockets still report OPEN; fall back to idempotent HTTP (same actionId) if unacked.
+        window.setTimeout(() => {
+          if (lastStateVersionSeqRef.current !== seqBefore || versionRef.current !== expectedVersion) {
+            return;
+          }
+          if (hydratedRoomCodeRef.current !== roomCode.toUpperCase()) return;
+          reconnectNowRef.current?.();
+          void submitViaHttp();
+        }, 1600);
         return;
       }
 
-      try {
-        const updated = await submitRoomActionHttp(roomCode, action, actionId, expectedVersion);
-        setRoomState((prev) => mergeIncomingRoomState(updated, prev));
-      } catch (err: unknown) {
-        if (err instanceof ApiError) {
-          setActionError(err.message);
-          if (err.state) {
-            const errState = err.state;
-            setRoomState((prev) => mergeIncomingRoomState(errState, prev));
-          }
-        } else {
-          setActionError('Failed to send move. Please retry.');
-        }
-      }
+      await submitViaHttp();
     },
-    [roomCode, sendRaw],
+    [roomCode, sendRaw, setRoomState, mergeIncomingRoomState],
   );
 
   const sendMusicSet = useCallback(

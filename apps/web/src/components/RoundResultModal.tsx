@@ -261,6 +261,8 @@ export function RoundResultModal({
             </div>
           </div>
 
+          {/* Single Scrollable Ledger Body (prevents 0px collapse on short portrait/landscape phones) */}
+          <div className="mj-ledger-scroll">
           {/* Editorial Settlement Header + Tilted Vermilion Chop */}
           <div className="mj-ledger-hero">
             <div className="mj-ledger-hero__left">
@@ -650,7 +652,7 @@ export function RoundResultModal({
                             {st.seat === room.viewerSeat ? pick(' (You)', ' (Anda)') : ''}
                           </strong>
                           {oramaQuadBonus > 0 ? (
-                            <span style={{ color: '#86efac' }}>
+                            <span style={{ color: '#156847', fontWeight: 700 }}>
                               {pick(`Direct Quad +${oramaQuadBonus}`, `Kuartet Langsung +${oramaQuadBonus}`)}
                             </span>
                           ) : p.seatWallet ? (
@@ -703,6 +705,7 @@ export function RoundResultModal({
           {!hideSponsor && !receiptOpen && (
             <ParlorSponsorSlot variant="ledger" className="mj-ledger-sponsor" />
           )}
+          </div>
 
           {/* Match-End 1-Click Rematch & Double Stakes (加底 ×2) Bar OR Next Hand Footer */}
           <div className="mj-ledger-footer">

@@ -69,7 +69,21 @@ export function useVoiceChat({
   const [joining, setJoining] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [audioBlocked, setAudioBlocked] = useState(false);
-  const [localMicLevel, setLocalMicLevel] = useState(0);
+  const localMicLevelRef = useRef(0);
+  const micLevelListenersRef = useRef<Set<(level: number) => void>>(new Set());
+  const publishMicLevel = useCallback((next: number) => {
+    if (Math.abs(localMicLevelRef.current - next) < 0.04 && next !== 0) return;
+    if (localMicLevelRef.current === next) return;
+    localMicLevelRef.current = next;
+    for (const fn of micLevelListenersRef.current) fn(next);
+  }, []);
+  const subscribeMicLevel = useCallback((fn: (level: number) => void) => {
+    micLevelListenersRef.current.add(fn);
+    fn(localMicLevelRef.current);
+    return () => {
+      micLevelListenersRef.current.delete(fn);
+    };
+  }, []);
   const [speakingGuestIds, setSpeakingGuestIds] = useState<Set<string>>(() => new Set());
   const [mutedPeerIds, setMutedPeerIds] = useState<Set<string>>(() => new Set());
   const [peerStates, setPeerStates] = useState<Record<string, VoicePeerState>>({});
@@ -768,7 +782,7 @@ export function useVoiceChat({
   useEffect(() => {
     if (!inVoice) {
       setSpeakingGuestIds(new Set());
-      setLocalMicLevel(0);
+      publishMicLevel(0);
       return;
     }
 
@@ -796,12 +810,12 @@ export function useVoiceChat({
           if (myId && localAnalyserRef.current && !isMutedRef.current) {
             const rms = computeLocalLevel(localAnalyserRef.current);
             const nextLevel = Math.round(Math.min(1, rms * 5.2) * 20) / 20;
-            setLocalMicLevel((prev) => (Math.abs(prev - nextLevel) >= 0.05 ? nextLevel : prev));
+            publishMicLevel(nextLevel);
             if (rms > 0.02) {
               nextSpeaking.add(myId);
             }
           } else {
-            setLocalMicLevel(0);
+            publishMicLevel(0);
           }
 
           for (const [peerId, entry] of peersRef.current.entries()) {
@@ -957,7 +971,7 @@ export function useVoiceChat({
     setInVoice(false);
     setIsMuted(false);
     setAudioBlocked(false);
-    setLocalMicLevel(0);
+    publishMicLevel(0);
     setTxPackets(0);
     setRxPackets(0);
     setSpeakingGuestIds(new Set());
@@ -1467,7 +1481,7 @@ export function useVoiceChat({
     joining,
     voiceError,
     audioBlocked,
-    localMicLevel,
+    subscribeMicLevel,
     peerStates,
     txPackets,
     rxPackets,

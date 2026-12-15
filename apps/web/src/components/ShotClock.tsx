@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from '../lib/sound';
 import { useLocale } from '../lib/i18n';
 
@@ -37,7 +37,18 @@ export const ShotClock = React.memo(function ShotClock({
     if (!deadlineAt) return 0;
     return Math.max(0, Math.ceil((deadlineAt - (Date.now() + clockOffsetMs)) / 1000));
   });
+  const [wakeEpoch, setWakeEpoch] = useState(0);
   const lastTickedSecRef = useRef<number>(-1);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        setWakeEpoch((n) => n + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
 
   useEffect(() => {
     if (!deadlineAt) {
@@ -59,16 +70,24 @@ export const ShotClock = React.memo(function ShotClock({
     sync();
     const id = window.setInterval(sync, 250);
     return () => window.clearInterval(id);
-  }, [deadlineAt, clockOffsetMs, isMyTurn]);
+  }, [deadlineAt, clockOffsetMs, isMyTurn, wakeEpoch]);
 
-  if (!deadlineAt || durationMs <= 0) {
+  // Freeze initial animation scale/duration per turn deadline (and tab resume) so
+  // mutating animationDuration each second does not exhaust the bar halfway through.
+  const barAnim = useMemo(() => {
+    if (!deadlineAt || durationMs <= 0) return null;
+    const initialRemainingMs = Math.max(0, deadlineAt - (Date.now() + clockOffsetMs));
+    const startScale = Math.max(0.02, Math.min(1, initialRemainingMs / Math.max(1000, durationMs)));
+    return { initialRemainingMs, startScale };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deadlineAt, durationMs, clockOffsetMs, wakeEpoch]);
+
+  if (!deadlineAt || durationMs <= 0 || !barAnim) {
     return null;
   }
 
-  const remainingMs = Math.max(0, deadlineAt - (Date.now() + clockOffsetMs));
-  const startScale = Math.max(0.02, Math.min(1, remainingMs / Math.max(1000, durationMs)));
   const isUrgent = secondsLeft <= 5;
-  const isWarn = !isUrgent && startScale <= 0.42;
+  const isWarn = !isUrgent && secondsLeft * 1000 <= durationMs * 0.42;
 
   return (
     <div
@@ -79,12 +98,12 @@ export const ShotClock = React.memo(function ShotClock({
     >
       <span className="mj-shot-clock__track" aria-hidden="true">
         <span
-          key={`${deadlineAt}-${durationMs}`}
+          key={`${deadlineAt}-${durationMs}-${wakeEpoch}`}
           className="mj-shot-clock__fill"
           style={
             {
-              '--clock-start-scale': String(startScale),
-              animationDuration: `${Math.max(120, remainingMs)}ms`,
+              '--clock-start-scale': String(barAnim.startScale),
+              animationDuration: `${Math.max(120, barAnim.initialRemainingMs)}ms`,
             } as React.CSSProperties
           }
         />

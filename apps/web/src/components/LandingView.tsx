@@ -203,7 +203,8 @@ export function LandingView({
               }}
             >
               <span className={`mj-live-dot ${liveRoomCount > 0 ? 'is-active' : ''}`} aria-hidden="true" />
-              <span>{t('Live Tables', 'Meja Aktif', '進行中牌桌')}</span>
+              <span className="mj-nav-live-pill__full">{t('Live Tables', 'Meja Aktif', '進行中牌桌')}</span>
+              <span className="mj-nav-live-pill__short" aria-hidden="true">{t('Live', 'Aktif', '牌桌')}</span>
               {liveRoomCount > 0 && (
                 <strong className="mj-nav-live-pill__count mj-tabular">{liveRoomCount}</strong>
               )}
@@ -392,9 +393,9 @@ export function LandingView({
           </div>
 
           {onPractice && (busyMode === 'solo' || !busyMode) && (
-            <div role="status">
+            <div className="mj-practice-wrap" role="status">
               {busyMode && <p>{t('Waiting for the game server…', 'Menunggu server…', '正在等候遊戲伺服器…')}</p>}
-              <button type="button" className="mj-btn mj-btn--secondary" onClick={onPractice}>
+              <button type="button" className="mj-btn mj-btn--secondary mj-practice-cta" onClick={onPractice}>
                 {t('Play now · Local practice, no stakes', 'Main sekarang · Latihan tanpa taruhan', '立即開始 · 本機練習，不計積分')}
               </button>
             </div>
@@ -623,8 +624,30 @@ export function LandingView({
             )}
           </div>
 
-          {/* Quiet Secondary Links */}
+          {/* Quiet Secondary Links (includes Rules & Settings on phones where top nav stays compact) */}
           <div className="mj-poster-quick-links">
+            <button
+              type="button"
+              className="mj-poster-quick-link mj-mobile-only-inline"
+              onClick={() => {
+                soundEngine.playSelect();
+                onOpenLearn();
+              }}
+            >
+              {t('Rules', 'Aturan', '規則')}
+            </button>
+            <span className="mj-poster-quick-sep mj-mobile-only-inline" aria-hidden="true">·</span>
+            <button
+              type="button"
+              className="mj-poster-quick-link mj-mobile-only-inline"
+              onClick={() => {
+                soundEngine.playSelect();
+                onOpenSettings();
+              }}
+            >
+              {t('Settings & Language', 'Pengaturan & Bahasa', '設定與語言')}
+            </button>
+            <span className="mj-poster-quick-sep mj-mobile-only-inline" aria-hidden="true">·</span>
             <button
               type="button"
               className="mj-poster-quick-link is-live"

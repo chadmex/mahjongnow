@@ -257,7 +257,8 @@ function makeChairPair(brokeSignTex: THREE.CanvasTexture): {
  * - Physical table chip stacks + Red Plastic Kopitiam Stool for broke players
  * - Roaming 5th NPC "Boss Ah Fatt" (Parlor Boss / Loan Shark) carrying a milk-tea tray!
  */
-export function createParlorWorld(): ParlorWorld {
+export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWorld {
+  const lightweight = Boolean(options?.lightweight);
   const group = new THREE.Group();
   const clickablesGroup = new THREE.Group();
   const grabbablesGroup = new THREE.Group();
@@ -368,15 +369,19 @@ export function createParlorWorld(): ParlorWorld {
   neonSign.position.set(0, 8.42, -15.05);
   group.add(neonSign);
 
-  const neonGlowLight = new THREE.PointLight(0xff4f8b, 1.35, 22, 1.6);
-  neonGlowLight.position.set(0, 7.6, -12.5);
-  group.add(neonGlowLight);
+  const neonGlowLight = lightweight ? null : new THREE.PointLight(0xff4f8b, 1.35, 22, 1.6);
+  if (neonGlowLight) {
+    neonGlowLight.position.set(0, 7.6, -12.5);
+    group.add(neonGlowLight);
+  }
 
   // 3B. BIG SHARED INTERACTIVE WHITEBOARD ON BACK WALL (Draw live in 3D or pop-out canvas!)
+  const wbScale = lightweight ? 0.5 : 1;
   const wbCanvas = document.createElement('canvas');
-  wbCanvas.width = 1024;
-  wbCanvas.height = 512;
+  wbCanvas.width = Math.round(1024 * wbScale);
+  wbCanvas.height = Math.round(512 * wbScale);
   const wbCtx = wbCanvas.getContext('2d')!;
+  if (wbScale !== 1) wbCtx.scale(wbScale, wbScale);
   const wbTex = new THREE.CanvasTexture(wbCanvas);
   wbTex.colorSpace = THREE.SRGBColorSpace;
   disposableTextures.push(wbTex);
@@ -509,10 +514,14 @@ export function createParlorWorld(): ParlorWorld {
   wbGroup.add(eraser);
   clickablesGroup.add(wbGroup);
 
-  // Soft overhead whiteboard lamp so drawings stay super bright & readable
-  const wbLamp = new THREE.PointLight(0xfffbeb, 1.4, 16, 1.4);
-  wbLamp.position.set(0, 5.9, -12.4);
-  group.add(wbLamp);
+  // Soft overhead whiteboard lamp so drawings stay super bright & readable (emissive boost on mobile skips extra PointLight!)
+  const wbLamp = lightweight ? null : new THREE.PointLight(0xfffbeb, 1.4, 16, 1.4);
+  if (wbLamp) {
+    wbLamp.position.set(0, 5.9, -12.4);
+    group.add(wbLamp);
+  } else {
+    wbSurfaceMat.emissiveIntensity = 0.55;
+  }
 
   // 3C. Two Parlor Side Tables + Physical Draggable & Throwable Room Props!
   const sideTableMat = new THREE.MeshStandardMaterial({ color: 0x4b2b18, roughness: 0.56 });
@@ -727,7 +736,8 @@ export function createParlorWorld(): ParlorWorld {
   bottomChairPair.niceChair.position.set(0, 0, 7.85);
   bottomChairPair.niceChair.rotation.y = Math.PI;
   bottomChairPair.niceChair.visible = false;
-  group.add(bottomChairPair.niceChair);
+  bottomChairPair.plasticStool.visible = false;
+  group.add(bottomChairPair.niceChair, bottomChairPair.plasticStool);
 
   // 10. Roaming 5th NPC: "Boss Ah Fatt" (Parlor Boss / Loan Shark carrying a Hong Kong Milk-Tea Tray!)
   const bossNpc = new THREE.Group();
@@ -880,7 +890,7 @@ export function createParlorWorld(): ParlorWorld {
       // Flicker Kowloon neon slightly for lived-in HK parlor charm (dims during Blackout)
       const neonBase = state.blackoutActive ? 0.12 : 1.05 + Math.sin(t * 7.3) * 0.06;
       neonMat.emissiveIntensity = neonBase;
-      neonGlowLight.intensity = state.blackoutActive ? 0.15 : 1.25;
+      if (neonGlowLight) neonGlowLight.intensity = state.blackoutActive ? 0.15 : 1.25;
       switchToggle.rotation.x = state.blackoutActive ? 0.55 : -0.45;
 
       // Beckoning Lucky Cat paw wave!
@@ -937,37 +947,39 @@ export function createParlorWorld(): ParlorWorld {
       }
       bossNpc.rotation.y = Math.atan2(-px, -pz);
 
-      // Animate physical grabbable room props (subtle hover levitation & bouncy respawn!)
-      const nowPerf = performance.now();
-      for (let i = 0; i < grabbableProps.length; i += 1) {
-        const prop = grabbableProps[i]!;
-        if (prop.held) continue;
-        if (prop.respawnAt > 0) {
-          if (nowPerf >= prop.respawnAt) {
-            prop.respawnAt = 0;
-            prop.mesh.visible = true;
-            prop.mesh.position.copy(prop.homePos);
-            prop.mesh.rotation.set(0, prop.homeRotY, 0);
-            prop.mesh.scale.setScalar(prop.baseScale * 0.15);
-          } else {
-            prop.mesh.visible = false;
-            continue;
+      // Animate physical grabbable room props only while VR Chaos mode is active!
+      if (state.chaosMode) {
+        const nowPerf = performance.now();
+        for (let i = 0; i < grabbableProps.length; i += 1) {
+          const prop = grabbableProps[i]!;
+          if (prop.held) continue;
+          if (prop.respawnAt > 0) {
+            if (nowPerf >= prop.respawnAt) {
+              prop.respawnAt = 0;
+              prop.mesh.visible = true;
+              prop.mesh.position.copy(prop.homePos);
+              prop.mesh.rotation.set(0, prop.homeRotY, 0);
+              prop.mesh.scale.setScalar(prop.baseScale * 0.15);
+            } else {
+              prop.mesh.visible = false;
+              continue;
+            }
           }
+          const isHovered = hoveredPropId === prop.id;
+          const targetScale = prop.baseScale * (isHovered ? 1.22 : 1.0);
+          const curScale = prop.mesh.scale.x;
+          prop.mesh.scale.setScalar(curScale + (targetScale - curScale) * Math.min(1, dtSec * 12));
+          const hoverY = isHovered ? 0.34 + Math.sin(t * 7 + i) * 0.09 : Math.sin(t * 2 + i) * 0.025;
+          prop.mesh.position.set(prop.homePos.x, prop.homePos.y + hoverY, prop.homePos.z);
+          prop.mesh.rotation.y = isHovered ? prop.mesh.rotation.y + dtSec * 2.8 : prop.homeRotY;
         }
-        const isHovered = hoveredPropId === prop.id;
-        const targetScale = prop.baseScale * (isHovered ? 1.22 : 1.0);
-        const curScale = prop.mesh.scale.x;
-        prop.mesh.scale.setScalar(curScale + (targetScale - curScale) * Math.min(1, dtSec * 12));
-        const hoverY = isHovered ? 0.34 + Math.sin(t * 7 + i) * 0.09 : Math.sin(t * 2 + i) * 0.025;
-        prop.mesh.position.set(prop.homePos.x, prop.homePos.y + hoverY, prop.homePos.z);
-        prop.mesh.rotation.y = isHovered ? prop.mesh.rotation.y + dtSec * 2.8 : prop.homeRotY;
       }
 
       // Blackout dims whiteboard lamp slightly too
-      wbLamp.intensity = state.blackoutActive ? 0.25 : 1.45;
+      if (wbLamp) wbLamp.intensity = state.blackoutActive ? 0.25 : 1.45;
 
-      // Police Raid strobes (lazy-attached so normal play avoids 2 extra PointLight shader loops!)
-      if (state.policeRaidActive) {
+      // Police Raid strobes (skipped on lightweight mobile to avoid synchronous PointLight shader recompiles!)
+      if (state.policeRaidActive && !lightweight) {
         if (!policeRedLight) {
           policeRedLight = new THREE.PointLight(0xff1e2d, 0, 26, 1.4);
           policeRedLight.position.set(-6.5, 6.5, -6.5);

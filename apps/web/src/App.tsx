@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ArrowLeft } from 'lucide-react';
 import { isValidRulesetId } from '@mahjongnow/engine';
 import type {
@@ -337,12 +337,17 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
   }, [setMediaHandlers]);
 
   useEffect(() => {
+    if (!roomCode) return;
     const id = window.setInterval(() => {
+      if (document.hidden) return;
       const cutoff = Date.now() - 9000;
       setSeatPresences((prev) => {
+        const keys = Object.keys(prev);
+        if (keys.length === 0) return prev;
         let changed = false;
         const next: Record<string, SeatPresence> = {};
-        for (const [k, v] of Object.entries(prev)) {
+        for (const k of keys) {
+          const v = prev[k]!;
           if (v.updatedAt >= cutoff) {
             next[k] = v;
           } else {
@@ -353,7 +358,7 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
       });
     }, 2000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [roomCode]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -368,11 +373,12 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
     return () => window.removeEventListener('popstate', onPopState);
   }, [setPractice]);
 
-  // Keep Live Tables count fresh while on the Landing screen
+  // Keep Live Tables count fresh while on the Landing screen (paused when backgrounded)
   useEffect(() => {
     if (roomCode || practice) return;
     let active = true;
     const poll = () => {
+      if (document.hidden) return;
       void fetchLiveRooms()
         .then((res) => {
           if (active) setLiveRoomCount(res.rooms.length);
@@ -381,11 +387,16 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
           // ignore transient errors
         });
     };
+    const onVisible = () => {
+      if (!document.hidden) poll();
+    };
     poll();
     const id = window.setInterval(poll, 15000);
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       active = false;
       window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [roomCode, practice]);
 
@@ -520,7 +531,12 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
     setRoomState,
   ]);
 
+  const createBusyRef = useRef(false);
+  const nextHandBusyRef = useRef(false);
+
   const handleCreatePrivate = useCallback(async () => {
+    if (createBusyRef.current) return;
+    createBusyRef.current = true;
     setBusyMode('private');
     setLandingError(null);
     try {
@@ -535,6 +551,7 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
     } catch (err: unknown) {
       setLandingError(err instanceof Error ? err.message : 'Unable to create private table.');
     } finally {
+      createBusyRef.current = false;
       setBusyMode(null);
     }
   }, [
@@ -628,6 +645,8 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
   );
 
   const handleStartCageMatch = useCallback(async () => {
+    if (createBusyRef.current) return;
+    createBusyRef.current = true;
     setBusyMode('cage');
     setLandingError(null);
     try {
@@ -641,6 +660,7 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
     } catch (err: unknown) {
       setLandingError(err instanceof Error ? err.message : 'Unable to launch AI Cage Match.');
     } finally {
+      createBusyRef.current = false;
       setBusyMode(null);
     }
   }, [guestName, selectedRuleset, navigateToRoom, setRoomState]);
@@ -789,7 +809,8 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
   }, [roomCode, setRoomState]);
 
   const handleNextHand = useCallback(async () => {
-    if (!roomCode) return;
+    if (!roomCode || nextHandBusyRef.current) return;
+    nextHandBusyRef.current = true;
     setLoadingNext(true);
     try {
       const next = await startNextHand(roomCode);
@@ -797,6 +818,7 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
     } catch (err: unknown) {
       setRoomActionErr(err instanceof Error ? err.message : 'Could not deal next hand.');
     } finally {
+      nextHandBusyRef.current = false;
       setLoadingNext(false);
     }
   }, [roomCode, setRoomState]);
@@ -837,7 +859,7 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
         joining={voice.joining}
         voiceError={voice.voiceError}
         audioBlocked={voice.audioBlocked}
-        localMicLevel={voice.localMicLevel}
+        subscribeMicLevel={voice.subscribeMicLevel}
         peerStates={voice.peerStates}
         txPackets={voice.txPackets}
         rxPackets={voice.rxPackets}

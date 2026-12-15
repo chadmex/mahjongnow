@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+
+const SCRATCH_UP_AXIS = new THREE.Vector3(0, 1, 0);
+const SCRATCH_BOUNCE_DIR = new THREE.Vector3();
 import type { SeatActivityKind, TileKind, VrAvatarStyle, VrEmoteKind } from '@mahjongnow/engine';
 import { getTileFaceTexture } from './tileTextures';
 
@@ -2887,7 +2890,7 @@ export function createVrChaosSystem(): VrChaosSystem {
           // Fly backward (0..0.28), sprawl flat on floor with dizzy stars (0.28..0.8), hop back into chair (0.8..1.0)!
           const flyOut = gp < 0.28 ? gp / 0.28 : gp < 0.8 ? 1 : (1 - gp) / 0.2;
           const localOff = tmpLocal.copy(rig.gunBlastOffset).multiplyScalar(flyOut);
-          localOff.applyAxisAngle(new THREE.Vector3(0, 1, 0), -rig.root.rotation.y);
+          localOff.applyAxisAngle(SCRATCH_UP_AXIS, -rig.root.rotation.y);
           rig.bodyGroup.position.set(
             localOff.x,
             gp < 0.28
@@ -3215,7 +3218,7 @@ export function createVrChaosSystem(): VrChaosSystem {
                 1 + bp * 0.6,
               );
             } else {
-              const bounceDir = new THREE.Vector3()
+              const bounceDir = SCRATCH_BOUNCE_DIR
                 .subVectors(proj.startPos, proj.targetPos)
                 .normalize();
               proj.mesh.position.copy(proj.targetPos).addScaledVector(bounceDir, bp * 2.2);

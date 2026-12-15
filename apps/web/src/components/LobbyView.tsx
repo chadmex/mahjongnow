@@ -9,11 +9,15 @@ import {
   Eye,
   Lock,
   MessageSquare,
+  MoreVertical,
+  Music,
   Play,
   Send,
   SlidersHorizontal,
+  Tv,
   UserPlus,
   Users,
+  Video,
 } from 'lucide-react';
 import {
   RULESET_LIST,
@@ -102,7 +106,34 @@ export function LobbyView({
   const [lobbyChatInput, setLobbyChatInput] = useState('');
   const [wardrobeOpen, setWardrobeOpen] = useState(false);
   const [tableOptionsOpen, setTableOptionsOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const lobbyChatRef = useRef<HTMLOListElement | null>(null);
+  const lobbyHeaderRef = useRef<HTMLElement | null>(null);
+  const lobbyMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (lobbyMenuRef.current && e.target instanceof Node && !lobbyMenuRef.current.contains(e.target)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [mobileMenuOpen]);
+
+  const triggerMediaControl = (kind: 'music' | 'watch' | 'cam') => {
+    setMobileMenuOpen(false);
+    const btn = lobbyHeaderRef.current?.querySelector<HTMLButtonElement>(`[data-media-trigger="${kind}"]`);
+    btn?.click();
+  };
   const rulesetMeta = getRulesetMeta(room.rulesetId);
   const stakeMeta = getStakeTier(room.stakeTier);
   const integrityMode: MatchIntegrityMode = room.integrityMode ?? 'parlor_stakes';
@@ -208,7 +239,7 @@ export function LobbyView({
 
   return (
     <div className="mj-lobby-page">
-      <header className="mj-topbar">
+      <header ref={lobbyHeaderRef} className="mj-topbar mj-topbar--lobby">
         <div className="mj-topbar__left">
           <button type="button" className="mj-icon-btn" onClick={onGoHome} aria-label="Back to parlor">
             <ArrowLeft size={17} />
@@ -235,24 +266,94 @@ export function LobbyView({
               <span className="mj-tabular">{wallet.balance.toLocaleString()}</span>
             </button>
           )}
-          <button
-            type="button"
-            className="mj-icon-btn"
-            onClick={onOpenSettings}
-            aria-label={t('Settings', 'Pengaturan', '設定')}
-            title={t('Settings', 'Pengaturan', '設定')}
-          >
-            <SlidersHorizontal size={16} />
-          </button>
-          <button
-            type="button"
-            className="mj-icon-btn"
-            onClick={onOpenLearn}
-            aria-label={t('Rules', 'Aturan', '規則')}
-            title={t('Rules', 'Aturan', '規則')}
-          >
-            <BookOpen size={16} />
-          </button>
+          <div className="mj-lobby-desktop-controls">
+            <button
+              type="button"
+              className="mj-icon-btn"
+              onClick={onOpenSettings}
+              aria-label={t('Settings', 'Pengaturan', '設定')}
+              title={t('Settings', 'Pengaturan', '設定')}
+            >
+              <SlidersHorizontal size={16} />
+            </button>
+            <button
+              type="button"
+              className="mj-icon-btn"
+              onClick={onOpenLearn}
+              aria-label={t('Rules', 'Aturan', '規則')}
+              title={t('Rules', 'Aturan', '規則')}
+            >
+              <BookOpen size={16} />
+            </button>
+          </div>
+          <div ref={lobbyMenuRef} className="mj-mobile-more-wrap">
+            <button
+              type="button"
+              className={`mj-icon-btn ${mobileMenuOpen ? 'is-active' : ''}`}
+              onClick={() => setMobileMenuOpen((o) => !o)}
+              aria-label="Lobby menu"
+              aria-expanded={mobileMenuOpen}
+            >
+              <MoreVertical size={16} />
+            </button>
+            {mobileMenuOpen && (
+              <div className="mj-mobile-menu" role="menu">
+                <div className="mj-mobile-menu__label">Table &amp; Media</div>
+                <div className="mj-mobile-menu__grid">
+                  {mediaControls && (
+                    <>
+                      <button
+                        type="button"
+                        className="mj-btn mj-btn--secondary mj-btn--sm"
+                        onClick={() => triggerMediaControl('music')}
+                      >
+                        <Music size={14} />
+                        <span>Music</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mj-btn mj-btn--secondary mj-btn--sm"
+                        onClick={() => triggerMediaControl('watch')}
+                      >
+                        <Tv size={14} />
+                        <span>Watch</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mj-btn mj-btn--secondary mj-btn--sm"
+                        onClick={() => triggerMediaControl('cam')}
+                      >
+                        <Video size={14} />
+                        <span>Camera</span>
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn--secondary mj-btn--sm"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenSettings();
+                    }}
+                  >
+                    <SlidersHorizontal size={14} />
+                    <span>{t('Settings', 'Pengaturan', '設定')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn--secondary mj-btn--sm"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenLearn();
+                    }}
+                  >
+                    <BookOpen size={14} />
+                    <span>{t('Rules', 'Aturan', '規則')}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
