@@ -1,4 +1,4 @@
-import type { RulesetId, RulesetMeta } from './types.js';
+import type { RulesetId, RulesetMeta, TurnTimerPreset, TurnTimerPresetSpec } from './types.js';
 
 export const RULESET_LIST: readonly RulesetMeta[] = [
   {
@@ -125,7 +125,7 @@ export const RULESET_LIST: readonly RulesetMeta[] = [
   },
 ] as const;
 
-export const RULESET_MAP: Record<RulesetId, RulesetMeta> = Object.fromEntries(
+export const RULESET_MAP: Record<RulesetId, RulesetMeta> = /*#__PURE__*/ Object.fromEntries(
   RULESET_LIST.map((r) => [r.id, r]),
 ) as Record<RulesetId, RulesetMeta>;
 
@@ -143,4 +143,79 @@ export function isValidRulesetId(value: unknown): value is RulesetId {
 
 export function getRulesetMeta(id: RulesetId): RulesetMeta {
   return RULESET_MAP[id] ?? RULESET_MAP['hk-136-v1'];
+}
+
+export const TURN_TIMER_PRESETS: Record<TurnTimerPreset, TurnTimerPresetSpec> = {
+  off: {
+    id: 'off',
+    label: 'Unlimited',
+    labelId: 'Tanpa Batas',
+    chinese: '無限時',
+    turnMs: 0,
+    claimMs: 12_000,
+  },
+  blitz: {
+    id: 'blitz',
+    label: '15s Blitz',
+    labelId: '15d Kilat',
+    chinese: '15秒快棋',
+    turnMs: 15_000,
+    claimMs: 8_000,
+  },
+  standard: {
+    id: 'standard',
+    label: '25s Classic',
+    labelId: '25d Standar',
+    chinese: '25秒標準',
+    turnMs: 25_000,
+    claimMs: 12_000,
+  },
+  relaxed: {
+    id: 'relaxed',
+    label: '45s Tea',
+    labelId: '45d Santai',
+    chinese: '45秒慢茶',
+    turnMs: 45_000,
+    claimMs: 15_000,
+  },
+  orama_beginner: {
+    id: 'orama_beginner',
+    label: 'ORAMA 8s (Pemula)',
+    labelId: 'ORAMA 8d Pemula',
+    chinese: 'ORAMA 8秒入門',
+    turnMs: 8_000,
+    claimMs: 4_500,
+    extensionCount: 2,
+    extensionMs: 15_000,
+  },
+  orama_pro: {
+    id: 'orama_pro',
+    label: 'ORAMA 5s (Kejuaraan)',
+    labelId: 'ORAMA 5d Kejuaraan',
+    chinese: 'ORAMA 5秒賽制',
+    turnMs: 5_000,
+    claimMs: 3_500,
+    extensionCount: 2,
+    extensionMs: 15_000,
+  },
+};
+
+export const TURN_TIMER_PRESET_LIST: readonly TurnTimerPresetSpec[] = [
+  TURN_TIMER_PRESETS.blitz,
+  TURN_TIMER_PRESETS.standard,
+  TURN_TIMER_PRESETS.relaxed,
+  TURN_TIMER_PRESETS.orama_beginner,
+  TURN_TIMER_PRESETS.orama_pro,
+  TURN_TIMER_PRESETS.off,
+];
+
+export function isValidTurnTimerPreset(value: unknown): value is TurnTimerPreset {
+  return (
+    value === 'off' ||
+    value === 'blitz' ||
+    value === 'standard' ||
+    value === 'relaxed' ||
+    value === 'orama_beginner' ||
+    value === 'orama_pro'
+  );
 }

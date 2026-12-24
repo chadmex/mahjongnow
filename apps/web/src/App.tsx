@@ -1,57 +1,36 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, ArrowLeft } from 'lucide-react';
-import { isValidRulesetId } from '@mahjongnow/engine';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { isValidRulesetId } from '@mahjongnow/engine/rulesets';
 import type {
-  BotSpeedMode,
-  DiceMaterialId,
-  DiceRollEvent,
-  DiceThrowStyle,
+  ClientRoomState,
   MatchIntegrityMode,
   OramaSkillLevel,
   RulesetId,
-  SeatIndex,
-  SeatPresence,
   StakeTierId,
   TurnTimerPreset,
   VrAvatarStyle,
   WalletSummary,
 } from '@mahjongnow/engine';
 import {
-  ApiError,
   createRoom,
   fetchLiveRooms,
   fetchSession,
   waitForSoloSession,
   joinRoom,
-  startNextHand,
-  startPrivateRoom,
   takeOverBotSeat,
-  updateRoomEconomy,
-  updateRoomRuleset,
-  updateRoomSettings,
-  updateSessionAvatar,
   updateSessionName,
   verifyStripeCheckout,
-  voteRoomRematch,
 } from './lib/api';
-import { LocaleProvider, useLocale } from './lib/i18n';
-import { useRoomConnection } from './lib/useRoomSocket';
-import type { IncomingChaosEvent, IncomingTableReaction } from './lib/useRoomSocket';
-import { useVoiceChat } from './lib/useVoiceChat';
-import { useTabMusicStream } from './lib/useTabMusicStream';
-import { useWatchTogether } from './lib/useWatchTogether';
+import { LocaleProvider } from './lib/i18n';
 import { ThemeProvider, useTheme } from './theme/ThemeContext';
 import { LandingView } from './components/LandingView';
 import type { ParlorLedgerTab } from './components/ParlorLedgerModal';
-import { TableMusicPanel } from './components/TableMusicPanel';
-import { TableVoicePanel } from './components/TableVoicePanel';
-import { TableWatchPanel } from './components/TableWatchPanel';
 
-const PracticeTable = lazy(() => import('./components/PracticeTable').then(m => ({ default: m.PracticeTable })));
-const loadGameTable = () => import('./components/GameTable');
-const GameTable = lazy(() => loadGameTable().then((m) => ({ default: m.GameTable })));
-const LobbyView = lazy(() =>
-  import('./components/LobbyView').then((m) => ({ default: m.LobbyView })),
+const loadRoomSessionView = () => import('./components/RoomSessionView');
+const RoomSessionView = lazy(() =>
+  loadRoomSessionView().then((m) => ({ default: m.RoomSessionView })),
+);
+const PracticeTable = lazy(() =>
+  import('./components/PracticeTable').then((m) => ({ default: m.PracticeTable })),
 );
 const LearnModal = lazy(() =>
   import('./components/LearnModal').then((m) => ({ default: m.LearnModal })),
@@ -68,6 +47,16 @@ const ParlorLedgerModal = lazy(() =>
 const LiveTablesModal = lazy(() =>
   import('./components/LiveTablesModal').then((m) => ({ default: m.LiveTablesModal })),
 );
+
+function shouldPrefetchOnNetwork(): boolean {
+  if (typeof navigator === 'undefined') return true;
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } })
+    .connection;
+  if (!conn) return true;
+  if (conn.saveData) return false;
+  if (conn.effectiveType && /2g/.test(conn.effectiveType)) return false;
+  return true;
+}
 
 function parseRoomCodeFromPath(pathname: string): string | null {
   const match = /^\/room\/([A-Za-z0-9_-]{3,16})\/?$/.exec(pathname);
@@ -102,26 +91,21 @@ function readInitialRuleset(): RulesetId {
   return 'hk-136-v1';
 }
 
-function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPractice: (active: boolean) => void }) {
+function MahjongNowApp({
+  practice,
+  setPractice,
+}: {
+  practice: boolean;
+  setPractice: (active: boolean) => void;
+}) {
   const { theme } = useTheme();
-  const pendingSolo = React.useRef<AbortController | null>(null);
+  const pendingSolo = useRef<AbortController | null>(null);
   const [showPractice, setShowPractice] = useState(false);
-  const beginPractice = () => {
-    // Only switch before submitting a room request. A late session response
-    // must never start an online hand behind a local one.
-    if (pendingSolo.current) {
-      pendingSolo.current.abort();
-      pendingSolo.current = null;
-    } else if (busyMode) return;
-    setBusyMode(null);
-    setShowPractice(false);
-    setLandingError(null);
-    setPractice(true);
-  };
-  const { pick } = useLocale();
   const [roomCode, setRoomCode] = useState<string | null>(() =>
     parseRoomCodeFromPath(window.location.pathname),
   );
+  const [hydratedRoom, setHydratedRoom] = useState<ClientRoomState | null>(null);
+  const [activeRoomRuleset, setActiveRoomRuleset] = useState<RulesetId | null>(null);
   const [initialSeed, setInitialSeed] = useState<string | null>(() => parseInitialSeedParams().seed);
   const [selectedRuleset, setSelectedRulesetState] = useState<RulesetId>(() =>
     readInitialRuleset(),
@@ -149,54 +133,86 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
   const [ledgerTab, setLedgerTab] = useState<ParlorLedgerTab>('passbook');
   const [busyMode, setBusyMode] = useState<'solo' | 'private' | 'cage' | null>(null);
   const [landingError, setLandingError] = useState<string | null>(null);
-  const [roomActionBusy, setRoomActionBusy] = useState(false);
-  const [roomActionErr, setRoomActionErr] = useState<string | null>(null);
-  const [loadingNext, setLoadingNext] = useState(false);
-  const [seatReactions, setSeatReactions] = useState<Record<string, IncomingTableReaction>>({});
-  const [seatPresences, setSeatPresences] = useState<Record<string, SeatPresence>>({});
-  const [chaosEvents, setChaosEvents] = useState<IncomingChaosEvent[]>([]);
-  const [liveDiceRoll, setLiveDiceRoll] = useState<DiceRollEvent | null>(null);
+  const createBusyRef = useRef(false);
+  const prefetchedIntentRef = useRef(false);
 
-  // Fetch controls separately so 2D tables never need the WebGL renderer.
+  const preloadRoomAndTable = useCallback(
+    (include3D = true) => {
+      void loadRoomSessionView()
+        .then((mod) => {
+          void mod.loadGameTable().catch(() => {});
+          if (include3D && theme.perspective === 'webgl-3d') {
+            void mod.loadMahjongTable3D().catch(() => {});
+          }
+        })
+        .catch(() => {});
+    },
+    [theme.perspective],
+  );
+
+  const handlePrefetchIntent = useCallback(() => {
+    if (prefetchedIntentRef.current || !shouldPrefetchOnNetwork()) return;
+    prefetchedIntentRef.current = true;
+    preloadRoomAndTable(true);
+  }, [preloadRoomAndTable]);
+
+  // Immediately preload RoomSessionView if landing directly on /room/:code;
+  // on Landing, only prefetch lightly on fast networks after idle.
   useEffect(() => {
     if (roomCode) {
-      void loadGameTable().catch(() => {});
+      preloadRoomAndTable(true);
       return;
     }
+    if (!shouldPrefetchOnNetwork()) return;
     const win = window as unknown as {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
     };
+    const run = () => preloadRoomAndTable(false);
     if (typeof win.requestIdleCallback === 'function') {
-      const id = win.requestIdleCallback(() => void loadGameTable().catch(() => {}), { timeout: 1800 });
+      const id = win.requestIdleCallback(run, { timeout: 2400 });
       return () => win.cancelIdleCallback?.(id);
     }
-    const timer = window.setTimeout(() => void loadGameTable().catch(() => {}), 1200);
+    const timer = window.setTimeout(run, 1800);
     return () => window.clearTimeout(timer);
-  }, [roomCode]);
+  }, [roomCode, preloadRoomAndTable]);
+
+  const beginPractice = () => {
+    if (pendingSolo.current) {
+      pendingSolo.current.abort();
+      pendingSolo.current = null;
+    } else if (busyMode) return;
+    setBusyMode(null);
+    setShowPractice(false);
+    setLandingError(null);
+    setPractice(true);
+  };
 
   const openLedger = useCallback((tab: ParlorLedgerTab = 'passbook') => {
     setLedgerTab(tab);
     setLedgerOpen(true);
   }, []);
 
-  const setSelectedRuleset = useCallback((id: RulesetId) => {
-    setSelectedRulesetState(id);
-    setSelectedTurnTimer((prev) => {
-      if (id === 'orama-18' && (prev === 'standard' || prev === 'blitz')) {
-        return selectedOramaLevel === 'kejuaraan' ? 'orama_pro' : 'orama_beginner';
+  const setSelectedRuleset = useCallback(
+    (id: RulesetId) => {
+      setSelectedRulesetState(id);
+      setSelectedTurnTimer((prev) => {
+        if (id === 'orama-18' && (prev === 'standard' || prev === 'blitz')) {
+          return selectedOramaLevel === 'kejuaraan' ? 'orama_pro' : 'orama_beginner';
+        }
+        if (id !== 'orama-18' && (prev === 'orama_pro' || prev === 'orama_beginner')) {
+          return 'standard';
+        }
+        return prev;
+      });
+      try {
+        window.localStorage.setItem(RULESET_STORAGE_KEY, id);
+      } catch {
+        // ignore
       }
-      if (id !== 'orama-18' && (prev === 'orama_pro' || prev === 'orama_beginner')) {
-        return 'standard';
-      }
-      return prev;
-    });
-    try {
-      window.localStorage.setItem(RULESET_STORAGE_KEY, id);
-    } catch {
-      // ignore
-    }
-  }, [selectedOramaLevel]);
+    },
+    [selectedOramaLevel],
+  );
 
   const handleSelectOramaLevel = useCallback((level: OramaSkillLevel) => {
     setSelectedOramaLevel(level);
@@ -206,160 +222,6 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
     });
   }, []);
 
-  const {
-    roomState,
-    setRoomState,
-    connectionState,
-    loadError,
-    actionError,
-    clearActionError,
-    musicError,
-    clearMusicError,
-    watchError,
-    clearWatchError,
-    sendAction,
-    sendMusicSet,
-    sendMusicControl,
-    sendMusicStreamRequest,
-    sendMusicSignal,
-    sendWatchSet,
-    sendWatchControl,
-    sendWatchStreamRequest,
-    sendWatchSignal,
-    sendChatMessage,
-    sendReaction,
-    sendChaosEvent,
-    sendAvatarStyle,
-    sendVoiceJoin,
-    sendVoiceLeave,
-    sendVoiceMute,
-    sendVoiceSignal,
-    sendVoiceAudio,
-    sendRaidTrigger,
-    sendRaidHide,
-    sendRaidBombPass,
-    sendRouletteStart,
-    sendRoulettePull,
-    sendBluffCall,
-    sendLoanSharkAccept,
-    sendBotSpeed,
-    sendTurnTimerPreset,
-    sendTurnExtend,
-    sendDiceThrow,
-    sendWhiteboardStroke,
-    sendWhiteboardClear,
-    sendPresence,
-    setMediaHandlers,
-  } = useRoomConnection(roomCode);
-
-  useEffect(() => {
-    setChaosEvents([]);
-    setSeatReactions({});
-    setSeatPresences({});
-    setLiveDiceRoll(null);
-  }, [roomCode]);
-
-  // Keep wallet synced live whenever roomState brings a fresh post-hand or top-up snapshot
-  useEffect(() => {
-    if (roomState?.viewerWallet) {
-      setWallet(roomState.viewerWallet);
-    }
-  }, [roomState?.viewerWallet]);
-
-  const voice = useVoiceChat({
-    roomCode,
-    connectionState,
-    localGuestId: roomState?.viewerGuestId ?? null,
-    voiceParticipants: roomState?.voiceParticipants ?? [],
-    sendVoiceJoin,
-    sendVoiceLeave,
-    sendVoiceMute,
-    sendVoiceSignal,
-    sendVoiceAudio,
-    setMediaHandlers,
-  });
-
-  const tabDj = useTabMusicStream({
-    roomCode,
-    connectionState,
-    localGuestId: roomState?.viewerGuestId ?? null,
-    music: roomState?.music ?? null,
-    sendMusicSet,
-    sendMusicControl,
-    sendMusicStreamRequest,
-    sendMusicSignal,
-    setMediaHandlers,
-  });
-
-  const screenShare = useWatchTogether({
-    roomCode,
-    connectionState,
-    localGuestId: roomState?.viewerGuestId ?? null,
-    watch: roomState?.watch ?? null,
-    sendWatchSet,
-    sendWatchControl,
-    sendWatchStreamRequest,
-    sendWatchSignal,
-    setMediaHandlers,
-  });
-
-  useEffect(() => {
-    setMediaHandlers({
-      onTableReaction: (reaction) => {
-        setSeatReactions((prev) => ({ ...prev, [reaction.guestId]: reaction }));
-        window.setTimeout(() => {
-          setSeatReactions((prev) => {
-            if (prev[reaction.guestId]?.id !== reaction.id) return prev;
-            const copy = { ...prev };
-            delete copy[reaction.guestId];
-            return copy;
-          });
-        }, 3200);
-      },
-      onChaosEvent: (event) => {
-        setChaosEvents((prev) => [...prev.slice(-15), event]);
-      },
-      onDiceRoll: (roll) => {
-        setLiveDiceRoll(roll);
-      },
-      onSeatPresence: (presence) => {
-        setSeatPresences((prev) => {
-          if (presence.activity === 'idle' && presence.hoverSlot == null) {
-            if (!(presence.guestId in prev)) return prev;
-            const copy = { ...prev };
-            delete copy[presence.guestId];
-            return copy;
-          }
-          return { ...prev, [presence.guestId]: presence };
-        });
-      },
-    });
-  }, [setMediaHandlers]);
-
-  useEffect(() => {
-    if (!roomCode) return;
-    const id = window.setInterval(() => {
-      if (document.hidden) return;
-      const cutoff = Date.now() - 9000;
-      setSeatPresences((prev) => {
-        const keys = Object.keys(prev);
-        if (keys.length === 0) return prev;
-        let changed = false;
-        const next: Record<string, SeatPresence> = {};
-        for (const k of keys) {
-          const v = prev[k]!;
-          if (v.updatedAt >= cutoff) {
-            next[k] = v;
-          } else {
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
-    }, 2000);
-    return () => window.clearInterval(id);
-  }, [roomCode]);
-
   useEffect(() => {
     const onPopState = () => {
       pendingSolo.current?.abort();
@@ -367,13 +229,15 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
       setBusyMode(null);
       setShowPractice(false);
       setPractice(false);
+      setHydratedRoom(null);
+      setActiveRoomRuleset(null);
       setRoomCode(parseRoomCodeFromPath(window.location.pathname));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, [setPractice]);
 
-  // Keep Live Tables count fresh while on the Landing screen (paused when backgrounded)
+  // Keep Live Tables count fresh while on Landing (initial count comes inside /api/session, saving a full RTT!)
   useEffect(() => {
     if (roomCode || practice) return;
     let active = true;
@@ -390,8 +254,7 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
     const onVisible = () => {
       if (!document.hidden) poll();
     };
-    poll();
-    const id = window.setInterval(poll, 15000);
+    const id = window.setInterval(poll, 20000);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       active = false;
@@ -400,11 +263,14 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
     };
   }, [roomCode, practice]);
 
-  // Initialize guest session & auto-verify Stripe checkout return (language defaults strictly to English unless chosen in Settings)
+  // Hydrate guest session (request already kicked off in main.tsx before React mount!)
   useEffect(() => {
     void fetchSession()
       .then(async (profile) => {
         setGuestName(profile.name);
+        if (typeof profile.liveRoomCount === 'number') {
+          setLiveRoomCount(profile.liveRoomCount);
+        }
         if (profile.avatarStyle) {
           setAvatarStyle(profile.avatarStyle);
         }
@@ -434,30 +300,30 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
       });
   }, []);
 
-  useEffect(() => {
-    if (roomState?.viewerName) {
-      setGuestName(roomState.viewerName);
-    }
-  }, [roomState?.viewerName]);
-
-  const navigateToRoom = useCallback((code: string) => {
-    setPractice(false);
-    if (pendingSolo.current) {
-      pendingSolo.current.abort();
-      pendingSolo.current = null;
-      setBusyMode(null);
-    }
-    setShowPractice(false);
-    const upper = code.toUpperCase();
-    window.history.pushState({}, '', `/room/${upper}`);
-    setRoomCode(upper);
-    setRoomActionErr(null);
-  }, [setPractice]);
+  const navigateToRoom = useCallback(
+    (code: string, initial?: ClientRoomState | null) => {
+      setPractice(false);
+      if (pendingSolo.current) {
+        pendingSolo.current.abort();
+        pendingSolo.current = null;
+        setBusyMode(null);
+      }
+      setShowPractice(false);
+      const upper = code.toUpperCase();
+      setHydratedRoom(initial ?? null);
+      if (initial?.rulesetId) setActiveRoomRuleset(initial.rulesetId);
+      window.history.pushState({}, '', `/room/${upper}`);
+      setRoomCode(upper);
+      preloadRoomAndTable(true);
+    },
+    [setPractice, preloadRoomAndTable],
+  );
 
   const navigateHome = useCallback(() => {
     window.history.pushState({}, '', '/');
     setRoomCode(null);
-    setRoomActionErr(null);
+    setHydratedRoom(null);
+    setActiveRoomRuleset(null);
     setLandingError(null);
   }, []);
 
@@ -471,44 +337,25 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
     }
   }, []);
 
-  const handleUpdateAvatarStyle = useCallback(
-    async (next: VrAvatarStyle) => {
-      setAvatarStyle(next);
-      sendAvatarStyle(next);
-      try {
-        const updated = await updateSessionAvatar(next);
-        if (updated.avatarStyle) {
-          setAvatarStyle(updated.avatarStyle);
-        }
-      } catch {
-        // WS avatar_set already applied live
-      }
-    },
-    [sendAvatarStyle],
-  );
-
   const handlePlaySolo = useCallback(async () => {
     if (pendingSolo.current) return;
     const attempt = new AbortController();
     pendingSolo.current = attempt;
     setBusyMode('solo');
     setLandingError(null);
-    void loadGameTable().catch(() => {});
+    // Start downloading RoomSessionView + GameTable + MahjongTable3D immediately in parallel with session/room API!
+    preloadRoomAndTable(true);
     try {
       if (!(await waitForSoloSession(attempt.signal, () => setShowPractice(true)))) return;
       pendingSolo.current = null;
       setShowPractice(false);
-      if (theme.perspective === 'webgl-3d') {
-        void import('./components/three/MahjongTable3D').catch(() => {});
-      }
       const created = await createRoom('solo', guestName, selectedRuleset, {
         stakeTier: selectedStakeTier,
         integrityMode: selectedIntegrityMode,
         turnTimerPreset: selectedTurnTimer,
         oramaLevel: selectedOramaLevel,
       });
-      setRoomState(created);
-      navigateToRoom(created.roomCode);
+      navigateToRoom(created.roomCode, created);
     } catch (err: unknown) {
       if (attempt.signal.aborted) return;
       setShowPractice(true);
@@ -520,7 +367,7 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
       }
     }
   }, [
-    theme.perspective,
+    preloadRoomAndTable,
     guestName,
     selectedRuleset,
     selectedStakeTier,
@@ -528,17 +375,14 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
     selectedTurnTimer,
     selectedOramaLevel,
     navigateToRoom,
-    setRoomState,
   ]);
-
-  const createBusyRef = useRef(false);
-  const nextHandBusyRef = useRef(false);
 
   const handleCreatePrivate = useCallback(async () => {
     if (createBusyRef.current) return;
     createBusyRef.current = true;
     setBusyMode('private');
     setLandingError(null);
+    preloadRoomAndTable(false);
     try {
       const created = await createRoom('private', guestName, selectedRuleset, {
         stakeTier: selectedStakeTier,
@@ -546,8 +390,7 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
         turnTimerPreset: selectedTurnTimer,
         oramaLevel: selectedOramaLevel,
       });
-      setRoomState(created);
-      navigateToRoom(created.roomCode);
+      navigateToRoom(created.roomCode, created);
     } catch (err: unknown) {
       setLandingError(err instanceof Error ? err.message : 'Unable to create private table.');
     } finally {
@@ -555,6 +398,7 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
       setBusyMode(null);
     }
   }, [
+    preloadRoomAndTable,
     guestName,
     selectedRuleset,
     selectedStakeTier,
@@ -562,86 +406,38 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
     selectedTurnTimer,
     selectedOramaLevel,
     navigateToRoom,
-    setRoomState,
   ]);
-
-  const handleChangeLobbySettings = useCallback(
-    async (input: {
-      turnTimerPreset?: TurnTimerPreset;
-      oramaLevel?: OramaSkillLevel;
-      isPublic?: boolean;
-    }) => {
-      if (!roomCode) return;
-      setRoomActionBusy(true);
-      setRoomActionErr(null);
-      try {
-        const updated = await updateRoomSettings(roomCode, input);
-        setRoomState(updated);
-        if (input.turnTimerPreset) setSelectedTurnTimer(input.turnTimerPreset);
-        if (input.oramaLevel) setSelectedOramaLevel(input.oramaLevel);
-      } catch (err: unknown) {
-        setRoomActionErr(err instanceof Error ? err.message : 'Could not update table settings.');
-      } finally {
-        setRoomActionBusy(false);
-      }
-    },
-    [roomCode, setRoomState],
-  );
 
   const handleJoinLiveLobby = useCallback(
     async (code: string) => {
+      preloadRoomAndTable(true);
       const joined = await joinRoom(code, {
         name: guestName.trim() ? guestName.trim() : undefined,
       });
-      setRoomState(joined);
       setLiveTablesOpen(false);
-      navigateToRoom(code);
+      navigateToRoom(code, joined);
     },
-    [guestName, navigateToRoom, setRoomState],
+    [guestName, navigateToRoom, preloadRoomAndTable],
   );
 
   const handleTakeLiveBotSeat = useCallback(
     async (code: string) => {
+      preloadRoomAndTable(true);
       const taken = await takeOverBotSeat(code, {
         name: guestName.trim() ? guestName.trim() : undefined,
       });
-      setRoomState(taken);
       setLiveTablesOpen(false);
-      navigateToRoom(code);
+      navigateToRoom(code, taken);
     },
-    [guestName, navigateToRoom, setRoomState],
+    [guestName, navigateToRoom, preloadRoomAndTable],
   );
 
   const handleSpectateLiveRoom = useCallback(
     (code: string) => {
       setLiveTablesOpen(false);
-      navigateToRoom(code);
+      navigateToRoom(code, null);
     },
     [navigateToRoom],
-  );
-
-  const handleChangeTurnTimer = useCallback(
-    (preset: TurnTimerPreset, oramaLevel?: OramaSkillLevel) => {
-      setSelectedTurnTimer(preset);
-      if (oramaLevel) setSelectedOramaLevel(oramaLevel);
-      sendTurnTimerPreset(preset, oramaLevel);
-    },
-    [sendTurnTimerPreset],
-  );
-
-  const handleThrowDice = useCallback(
-    (input: {
-      diceCount?: 2 | 3;
-      power?: number;
-      angle?: number;
-      spin?: number;
-      style?: DiceThrowStyle;
-      material?: DiceMaterialId;
-      desiredDice?: number[];
-    }) => {
-      void sendDiceThrow(input);
-    },
-    [sendDiceThrow],
   );
 
   const handleStartCageMatch = useCallback(async () => {
@@ -649,28 +445,28 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
     createBusyRef.current = true;
     setBusyMode('cage');
     setLandingError(null);
+    preloadRoomAndTable(true);
     try {
       const created = await createRoom('cage', guestName, selectedRuleset, {
         botSpeed: 'snappy',
         stakeTier: 'street',
         integrityMode: 'backroom_chaos',
       });
-      setRoomState(created);
-      navigateToRoom(created.roomCode);
+      navigateToRoom(created.roomCode, created);
     } catch (err: unknown) {
       setLandingError(err instanceof Error ? err.message : 'Unable to launch AI Cage Match.');
     } finally {
       createBusyRef.current = false;
       setBusyMode(null);
     }
-  }, [guestName, selectedRuleset, navigateToRoom, setRoomState]);
+  }, [guestName, selectedRuleset, navigateToRoom, preloadRoomAndTable]);
 
   const handleReplaySeed = useCallback(
     async (seed: string, rulesetId?: RulesetId) => {
       const targetRuleset = rulesetId ?? selectedRuleset;
       setBusyMode('solo');
       setLandingError(null);
-      setRoomActionErr(null);
+      preloadRoomAndTable(true);
       try {
         const created = await createRoom('solo', guestName, targetRuleset, {
           seed,
@@ -679,217 +475,29 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
         });
         setInitialSeed(null);
         setSelectedRuleset(targetRuleset);
-        setRoomState(created);
-        navigateToRoom(created.roomCode);
+        navigateToRoom(created.roomCode, created);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : 'Unable to launch seeded wall replay.';
         setLandingError(msg);
-        setRoomActionErr(msg);
+        throw err;
       } finally {
         setBusyMode(null);
       }
     },
-    [guestName, selectedRuleset, navigateToRoom, setRoomState, setSelectedRuleset],
+    [guestName, selectedRuleset, navigateToRoom, setSelectedRuleset, preloadRoomAndTable],
   );
-
-  const handleTakeOverBotSeat = useCallback(
-    async (seat?: SeatIndex) => {
-      if (!roomCode) return;
-      setRoomActionBusy(true);
-      setRoomActionErr(null);
-      try {
-        const updated = await takeOverBotSeat(roomCode, { seat, name: guestName });
-        setRoomState(updated);
-      } catch (err: unknown) {
-        setRoomActionErr(err instanceof Error ? err.message : 'Could not take over bot seat.');
-      } finally {
-        setRoomActionBusy(false);
-      }
-    },
-    [roomCode, guestName, setRoomState],
-  );
-
-  const handleChangeBotSpeed = useCallback(
-    (speed: BotSpeedMode) => {
-      sendBotSpeed(speed);
-    },
-    [sendBotSpeed],
-  );
-
-  const handleChangeLobbyRuleset = useCallback(
-    async (nextRuleset: RulesetId) => {
-      if (!roomCode) return;
-      setRoomActionBusy(true);
-      setRoomActionErr(null);
-      try {
-        const updated = await updateRoomRuleset(roomCode, nextRuleset);
-        setRoomState(updated);
-        setSelectedRuleset(nextRuleset);
-      } catch (err: unknown) {
-        setRoomActionErr(err instanceof Error ? err.message : 'Could not switch ruleset.');
-      } finally {
-        setRoomActionBusy(false);
-      }
-    },
-    [roomCode, setRoomState, setSelectedRuleset],
-  );
-
-  const handleChangeLobbyEconomy = useCallback(
-    async (input: { stakeTier?: StakeTierId; integrityMode?: MatchIntegrityMode }) => {
-      if (!roomCode) return;
-      setRoomActionBusy(true);
-      setRoomActionErr(null);
-      try {
-        const updated = await updateRoomEconomy(roomCode, input);
-        setRoomState(updated);
-        if (input.stakeTier) setSelectedStakeTier(input.stakeTier);
-        if (input.integrityMode) setSelectedIntegrityMode(input.integrityMode);
-      } catch (err: unknown) {
-        setRoomActionErr(err instanceof Error ? err.message : 'Could not update parlor stakes.');
-      } finally {
-        setRoomActionBusy(false);
-      }
-    },
-    [roomCode, setRoomState],
-  );
-
-  const handleVoteRematch = useCallback(
-    async (ready: boolean, doubleStakes = false) => {
-      if (!roomCode) return;
-      setLoadingNext(true);
-      try {
-        const updated = await voteRoomRematch(roomCode, { ready, doubleStakes });
-        setRoomState(updated);
-      } catch (err: unknown) {
-        setRoomActionErr(err instanceof Error ? err.message : 'Could not submit rematch vote.');
-      } finally {
-        setLoadingNext(false);
-      }
-    },
-    [roomCode, setRoomState],
-  );
-
-  const handleJoinSeat = useCallback(
-    async (seat?: SeatIndex, customName?: string) => {
-      if (!roomCode) return;
-      setRoomActionBusy(true);
-      setRoomActionErr(null);
-      try {
-        const joined = await joinRoom(roomCode, {
-          seat,
-          name: customName?.trim() ? customName.trim() : undefined,
-        });
-        setRoomState(joined);
-      } catch (err: unknown) {
-        if (err instanceof ApiError) {
-          setRoomActionErr(err.message);
-          if (err.state) setRoomState(err.state);
-        } else {
-          setRoomActionErr('Could not join seat. Please try again.');
-        }
-      } finally {
-        setRoomActionBusy(false);
-      }
-    },
-    [roomCode, setRoomState],
-  );
-
-  const handleStartPrivate = useCallback(async () => {
-    if (!roomCode) return;
-    setRoomActionBusy(true);
-    setRoomActionErr(null);
-    try {
-      const started = await startPrivateRoom(roomCode);
-      setRoomState(started);
-    } catch (err: unknown) {
-      setRoomActionErr(err instanceof Error ? err.message : 'Could not start table.');
-    } finally {
-      setRoomActionBusy(false);
-    }
-  }, [roomCode, setRoomState]);
-
-  const handleNextHand = useCallback(async () => {
-    if (!roomCode || nextHandBusyRef.current) return;
-    nextHandBusyRef.current = true;
-    setLoadingNext(true);
-    try {
-      const next = await startNextHand(roomCode);
-      setRoomState(next);
-    } catch (err: unknown) {
-      setRoomActionErr(err instanceof Error ? err.message : 'Could not deal next hand.');
-    } finally {
-      nextHandBusyRef.current = false;
-      setLoadingNext(false);
-    }
-  }, [roomCode, setRoomState]);
-
-  const videoStreamsByGuestId = useMemo(() => {
-    const map: Record<string, MediaStream> = { ...voice.remoteVideoStreams };
-    if (voice.localVideoStream && roomState?.viewerGuestId) {
-      map[roomState.viewerGuestId] = voice.localVideoStream;
-    }
-    return map;
-  }, [voice.remoteVideoStreams, voice.localVideoStream, roomState?.viewerGuestId]);
-
-  const roomMediaControls = roomState ? (
-    <>
-      <TableWatchPanel
-        watch={roomState.watch}
-        watchError={watchError}
-        onClearWatchError={clearWatchError}
-        onSetWatch={sendWatchSet}
-        onControlWatch={sendWatchControl}
-        screenShare={screenShare}
-      />
-      <TableMusicPanel
-        music={roomState.music}
-        musicError={musicError}
-        onClearMusicError={clearMusicError}
-        onSetMusic={sendMusicSet}
-        onControlMusic={sendMusicControl}
-        tabDj={tabDj}
-      />
-      <TableVoicePanel
-        localGuestId={roomState.viewerGuestId}
-        voiceParticipants={roomState.voiceParticipants}
-        inVoice={voice.inVoice}
-        isMuted={voice.isMuted}
-        isCameraOn={voice.isCameraOn}
-        cameraBusy={voice.cameraBusy}
-        joining={voice.joining}
-        voiceError={voice.voiceError}
-        audioBlocked={voice.audioBlocked}
-        subscribeMicLevel={voice.subscribeMicLevel}
-        peerStates={voice.peerStates}
-        txPackets={voice.txPackets}
-        rxPackets={voice.rxPackets}
-        forceRelay={voice.forceRelay}
-        loopbackTesting={voice.loopbackTesting}
-        voiceEffect={voice.voiceEffect}
-        speakingGuestIds={voice.speakingGuestIds}
-        mutedPeerIds={voice.mutedPeerIds}
-        onJoinVoice={() => void voice.joinVoice()}
-        onLeaveVoice={voice.leaveVoice}
-        onToggleMute={voice.toggleMute}
-        onToggleCamera={() => void voice.toggleCamera()}
-        onTogglePeerLocalMute={voice.togglePeerLocalMute}
-        onToggleForceRelay={voice.toggleForceRelay}
-        onUnlockAudio={voice.unlockAudio}
-        onTestSpeakers={voice.testSpeakers}
-        onTestMicLoopback={voice.testMicLoopback}
-        onReconnectVoice={voice.reconnectVoicePeers}
-        onClearVoiceError={voice.clearVoiceError}
-      />
-    </>
-  ) : null;
 
   return (
     <div className="mj-app-root">
       {practice && !roomCode ? (
         <Suspense fallback={<div className="mj-loading-screen">Dealing…</div>}>
-          <PracticeTable rulesetId={selectedRuleset} oramaLevel={selectedOramaLevel}
-            onGoHome={() => setPractice(false)} onOpenLearn={() => setLearnOpen(true)}
-            onOpenSettings={() => setSettingsOpen(true)} />
+          <PracticeTable
+            rulesetId={selectedRuleset}
+            oramaLevel={selectedOramaLevel}
+            onGoHome={() => setPractice(false)}
+            onOpenLearn={() => setLearnOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
         </Suspense>
       ) : !roomCode ? (
         <LandingView
@@ -911,9 +519,10 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
           onCreatePrivate={handleCreatePrivate}
           onStartCageMatch={handleStartCageMatch}
           onReplaySeed={handleReplaySeed}
+          onPrefetchGame={handlePrefetchIntent}
           initialSeed={initialSeed}
           onClearInitialSeed={() => setInitialSeed(null)}
-          onJoinRoomCode={navigateToRoom}
+          onJoinRoomCode={(code) => navigateToRoom(code, null)}
           onOpenDailyPuzzle={() => setDailyPuzzleOpen(true)}
           onOpenLedger={openLedger}
           onOpenLiveTables={() => setLiveTablesOpen(true)}
@@ -924,113 +533,36 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
           error={landingError}
           hideSponsor={ledgerOpen || dailyPuzzleOpen || liveTablesOpen}
         />
-      ) : loadError ? (
-        <div className="mj-error-screen">
-          <div className="mj-error-card">
-            <AlertCircle size={32} />
-            <h1>{loadError.reason === 'not_found' ? 'Invite Link Invalid' : 'Unable to Load Table'}</h1>
-            <p>{loadError.message}</p>
-            <button type="button" className="mj-btn mj-btn--primary" onClick={navigateHome}>
-              <ArrowLeft size={16} />
-              <span>Return to MahjongNOW</span>
-            </button>
-          </div>
-        </div>
-      ) : !roomState ? (
-        <div className="mj-loading-screen">
-          <div className="mj-loader-tile">中</div>
-          <p>Opening table {roomCode}…</p>
-        </div>
-      ) : roomState.status === 'lobby' ? (
-        <Suspense
-          fallback={
-            <div className="mj-loading-screen">
-              <div className="mj-loader-tile">中</div>
-              <p>{pick(`Opening parlor ${roomCode}…`, `Membuka meja ${roomCode}…`)}</p>
-            </div>
-          }
-        >
-          <LobbyView
-            room={roomState}
-            guestName={guestName}
-            wallet={wallet}
-            avatarStyle={avatarStyle}
-            onUpdateGuestName={handleUpdateGuestName}
-            onUpdateAvatarStyle={handleUpdateAvatarStyle}
-            onJoinSeat={handleJoinSeat}
-            onStartTable={handleStartPrivate}
-            onChangeRuleset={handleChangeLobbyRuleset}
-            onChangeEconomy={handleChangeLobbyEconomy}
-            onChangeSettings={handleChangeLobbySettings}
-            onOpenLedger={openLedger}
-            onGoHome={navigateHome}
-            onOpenLearn={() => setLearnOpen(true)}
-            onOpenSettings={() => setSettingsOpen(true)}
-            mediaControls={roomMediaControls}
-            onSendChat={sendChatMessage}
-            actionBusy={roomActionBusy}
-            error={roomActionErr}
-            hideSponsor={ledgerOpen || dailyPuzzleOpen}
-          />
-        </Suspense>
       ) : (
         <Suspense
           fallback={
             <div className="mj-loading-screen">
-              <div className="mj-loader-tile">發</div>
-              <p>{pick(`Setting tiles for ${roomCode}…`, `Menyusun ubin meja ${roomCode}…`)}</p>
+              <div className="mj-loader-tile">中</div>
+              <p>Opening table {roomCode}…</p>
             </div>
           }
         >
-          <GameTable
-            key={roomState.roomCode}
-            room={roomState}
+          <RoomSessionView
+            roomCode={roomCode}
+            initialRoom={hydratedRoom}
+            guestName={guestName}
             wallet={wallet}
+            avatarStyle={avatarStyle}
+            onSyncGuestName={setGuestName}
+            onSyncWallet={setWallet}
+            onSyncActiveRuleset={setActiveRoomRuleset}
+            onUpdateGuestName={handleUpdateGuestName}
+            onUpdateAvatarStyleLocal={setAvatarStyle}
+            onSelectedRulesetChange={setSelectedRuleset}
+            onSelectedStakeTierChange={setSelectedStakeTier}
+            onSelectedIntegrityModeChange={setSelectedIntegrityMode}
+            onSelectedTurnTimerChange={setSelectedTurnTimer}
+            onSelectedOramaLevelChange={setSelectedOramaLevel}
+            onReplaySeed={handleReplaySeed}
             onOpenLedger={openLedger}
-            onVoteRematch={handleVoteRematch}
-            connectionState={connectionState}
-            actionError={actionError ?? roomActionErr}
-            onClearActionError={() => {
-              clearActionError();
-              setRoomActionErr(null);
-            }}
-            onAction={sendAction}
-            onNextHand={handleNextHand}
             onGoHome={navigateHome}
             onOpenLearn={() => setLearnOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}
-            mediaControls={roomMediaControls}
-            speakingGuestIds={voice.speakingGuestIds}
-            videoStreamsByGuestId={videoStreamsByGuestId}
-            seatReactions={seatReactions}
-            seatPresences={seatPresences}
-            chaosEvents={chaosEvents}
-            liveDiceRoll={liveDiceRoll ?? roomState.lastDiceRoll ?? roomState.hand?.diceRoll ?? null}
-            avatarStyle={avatarStyle}
-            onUpdateAvatarStyle={handleUpdateAvatarStyle}
-            onSendChat={sendChatMessage}
-            onSendReaction={sendReaction}
-            onSendChaos={sendChaosEvent}
-            onSendPresence={sendPresence}
-            onSendWhiteboardStroke={sendWhiteboardStroke}
-            onSendWhiteboardClear={sendWhiteboardClear}
-            onTakeOverBotSeat={handleTakeOverBotSeat}
-            onTriggerRaid={sendRaidTrigger}
-            onRaidHide={sendRaidHide}
-            onPassRaidBomb={sendRaidBombPass}
-            onStartRoulette={sendRouletteStart}
-            onPullRoulette={sendRoulettePull}
-            onCallBluff={sendBluffCall}
-            onAcceptLoanShark={sendLoanSharkAccept}
-            onChangeBotSpeed={handleChangeBotSpeed}
-            onChangeTurnTimer={handleChangeTurnTimer}
-            onExtendTurn={sendTurnExtend}
-            onThrowDice={handleThrowDice}
-            onVoiceEffect={voice.triggerVoiceEffect}
-            onReplaySeed={handleReplaySeed}
-            onToggleVoiceMute={voice.inVoice ? voice.toggleMute : undefined}
-            loadingNext={loadingNext}
-            takingSeat={roomActionBusy}
             hideSponsor={ledgerOpen || dailyPuzzleOpen}
           />
         </Suspense>
@@ -1058,7 +590,7 @@ function MahjongNowApp({ practice, setPractice }: { practice: boolean; setPracti
           <LearnModal
             open={learnOpen}
             onClose={() => setLearnOpen(false)}
-            activeRuleset={roomState?.rulesetId ?? selectedRuleset}
+            activeRuleset={activeRoomRuleset ?? selectedRuleset}
           />
         )}
         {settingsOpen && (

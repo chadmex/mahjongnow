@@ -6,8 +6,9 @@ import {
   getTileSuit,
   isDragonTile,
   isWindTile,
-} from '@mahjongnow/engine';
+} from '@mahjongnow/engine/tiles';
 import type { DiceMaterialId, SeatIndex, TileKind, WindCode } from '@mahjongnow/engine';
+import type { ResolvedGraphicsTier } from '../../lib/graphicsTier';
 
 const CHINESE_NUMERALS = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
 
@@ -22,24 +23,46 @@ const faceMaterialCache = new Map<string, THREE.Material>();
 const feltTextureCache = new Map<string, THREE.CanvasTexture>();
 const woodTextureCache = new Map<string, THREE.CanvasTexture>();
 const dieFaceTextureCache = new Map<string, THREE.CanvasTexture>();
+let feltWeavePatternCanvas: HTMLCanvasElement | null = null;
 let fontsRefreshScheduled = false;
 
-function isCompactTextureDevice(): boolean {
-  if (typeof window === 'undefined') return false;
-  const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-  return coarse || Math.min(window.innerWidth || 999, window.innerHeight || 999) <= 500;
+function tileUsesCjkFont(kind: TileKind): boolean {
+  const suit = getTileSuit(kind);
+  if (suit === 'm') return true;
+  if (isWindTile(kind)) return true;
+  return kind === 'C' || kind === 'F';
 }
 
 function scheduleFontTextureRefresh(): void {
   if (fontsRefreshScheduled || typeof document === 'undefined' || !('fonts' in document)) return;
   fontsRefreshScheduled = true;
   void document.fonts.ready.then(() => {
+    // Only redraw CJK-bearing tiles (Characters, Winds, Red/Green Dragons) and chunk 3 per frame
+    // so font arrival NEVER blocks the main thread mid-hand!
+    const queue: Array<[string, THREE.CanvasTexture]> = [];
     for (const [key, tex] of faceTextureCache.entries()) {
-      const [kind, idxFlag] = key.split(':');
-      if (!kind) continue;
-      const fresh = drawTileFaceCanvas(kind as TileKind, idxFlag === '1');
-      tex.image = fresh;
-      tex.needsUpdate = true;
+      const kind = key.split(':')[0] as TileKind | undefined;
+      if (kind && tileUsesCjkFont(kind)) {
+        queue.push([key, tex]);
+      }
+    }
+    let idx = 0;
+    const step = () => {
+      const end = Math.min(queue.length, idx + 3);
+      for (; idx < end; idx += 1) {
+        const [key, tex] = queue[idx]!;
+        const [kind, idxFlag, tierRaw] = key.split(':');
+        if (!kind) continue;
+        const tier = (tierRaw === 'high' || tierRaw === 'potato' ? tierRaw : 'balanced') as ResolvedGraphicsTier;
+        tex.image = drawTileFaceCanvas(kind as TileKind, idxFlag === '1', tier);
+        tex.needsUpdate = true;
+      }
+      if (idx < queue.length) {
+        window.requestAnimationFrame(step);
+      }
+    };
+    if (queue.length > 0) {
+      window.requestAnimationFrame(step);
     }
   });
 }
@@ -93,9 +116,13 @@ function drawStalk(
   ctx.restore();
 }
 
-function drawTileFaceCanvas(kind: TileKind, showIndex: boolean): HTMLCanvasElement {
-  // Desktop uses 1.75x (448x588); phones use crisp 1x (256x336) to cut tile VRAM & upload cost ~3x!
-  const scale = isCompactTextureDevice() ? 1 : 1.75;
+function drawTileFaceCanvas(
+  kind: TileKind,
+  showIndex: boolean,
+  quality: ResolvedGraphicsTier = 'balanced',
+): HTMLCanvasElement {
+  // High = 1.5x (384x504), Balanced = 1x (256x336), Potato = 0.75x (192x252 -> ~4x less VRAM & upload cost!)
+  const scale = quality === 'potato' ? 0.75 : quality === 'high' ? 1.5 : 1;
   const w = 256;
   const h = 336;
   const canvas = document.createElement('canvas');
@@ -435,8 +462,9 @@ export function getTileFaceTexture(
   kind: TileKind,
   showIndex: boolean,
   maxAnisotropy = 4,
+  quality: ResolvedGraphicsTier = 'balanced',
 ): THREE.CanvasTexture {
-  const cacheKey = `${kind}:${showIndex ? '1' : '0'}`;
+  const cacheKey = `${kind}:${showIndex ? '1' : '0'}:${quality}`;
   const existing = faceTextureCache.get(cacheKey);
   if (existing) {
     if (maxAnisotropy > existing.anisotropy) {
@@ -447,7 +475,7 @@ export function getTileFaceTexture(
   }
 
   scheduleFontTextureRefresh();
-  const canvas = drawTileFaceCanvas(kind, showIndex);
+  const canvas = drawTileFaceCanvas(kind, showIndex, quality);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAnisotropy;
@@ -457,8 +485,7 @@ export function getTileFaceTexture(
 }
 
 /**
- * Generates a paired carved-relief height/bump map from the tile face:
- * smooth porcelain ivory = raised bright white, inked glyph strokes = recessed dark grooves.
+ * Generates a paired carved-relief height/bump map from the tile face (High tier only, compact 128x168).
  */
 export function getTileEngraveBumpTexture(
   kind: TileKind,
@@ -468,10 +495,10 @@ export function getTileEngraveBumpTexture(
   const existing = bumpTextureCache.get(cacheKey);
   if (existing) return existing;
 
-  const albedoTex = getTileFaceTexture(kind, showIndex, 1);
+  const albedoTex = getTileFaceTexture(kind, showIndex, 1, 'high');
   const srcCanvas = albedoTex.image as HTMLCanvasElement;
-  const bw = 192;
-  const bh = 252;
+  const bw = 128;
+  const bh = 168;
   const bumpCanvas = document.createElement('canvas');
   bumpCanvas.width = bw;
   bumpCanvas.height = bh;
@@ -483,7 +510,6 @@ export function getTileEngraveBumpTexture(
     const d = imgData.data;
     for (let i = 0; i < d.length; i += 4) {
       const lum = d[i]! * 0.299 + d[i + 1]! * 0.587 + d[i + 2]! * 0.114;
-      // Ivory face (~235+) stays raised (250); carved ink strokes (<195) recess cleanly (48..140)
       const h = lum > 205 ? 248 : Math.max(36, Math.round(lum * 0.65));
       d[i] = h;
       d[i + 1] = h;
@@ -503,8 +529,10 @@ export function getTileEngraveBumpTexture(
 
 /**
  * Cached tile face materials so 3D rebuilds allocate & dispose ZERO materials per turn!
- * Flat table discards/melds use lightweight MeshStandardMaterial (no bump readback stalls);
- * close-up standing player POV tiles keep crisp MeshPhysicalMaterial with carved bump relief.
+ * - Potato: ultra-fast MeshLambertMaterial (zero PBR clearcoat/bump overhead, instant ANGLE compile)
+ * - Balanced: clean MeshStandardMaterial (zero bump readback stalls)
+ * - High: crisp MeshStandardMaterial flat faces; standing player tiles use glossy MeshPhysicalMaterial
+ *   with carved bump relief attached lazily on idle so Frame 1 never blocks on getImageData!
  */
 export function getCachedTileFaceMaterial(options: {
   kind: TileKind;
@@ -513,36 +541,66 @@ export function getCachedTileFaceMaterial(options: {
   dimmed?: boolean;
   tsumogiriTint?: boolean;
   maxAnisotropy: number;
+  quality?: ResolvedGraphicsTier;
 }): THREE.Material {
+  const quality: ResolvedGraphicsTier = options.quality ?? 'balanced';
   const key = `${options.kind}:${options.showIndex ? 1 : 0}:${options.standing ? 'P' : 'F'}:${
     options.dimmed ? 1 : 0
-  }:${options.tsumogiriTint ? 1 : 0}`;
+  }:${options.tsumogiriTint ? 1 : 0}:${quality}`;
   const cached = faceMaterialCache.get(key);
   if (cached) return cached;
 
-  const faceTex = getTileFaceTexture(options.kind, options.showIndex, options.maxAnisotropy);
+  const faceTex = getTileFaceTexture(
+    options.kind,
+    options.showIndex,
+    options.maxAnisotropy,
+    quality,
+  );
   let mat: THREE.Material;
-  if (options.standing) {
-    const bumpTex = getTileEngraveBumpTexture(options.kind, options.showIndex);
-    mat = new THREE.MeshPhysicalMaterial({
+  if (quality === 'potato') {
+    mat = new THREE.MeshLambertMaterial({
       map: faceTex,
-      bumpMap: bumpTex,
-      bumpScale: 0.018,
+      color: options.dimmed ? 0x9b958a : options.tsumogiriTint ? 0xf2ece0 : 0xffffff,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+  } else if (options.standing && quality === 'high') {
+    const physMat = new THREE.MeshPhysicalMaterial({
+      map: faceTex,
       color: options.dimmed ? 0x9b958a : 0xffffff,
       roughness: 0.42,
       metalness: 0.0,
-      clearcoat: 0.46,
+      clearcoat: 0.42,
       clearcoatRoughness: 0.24,
       envMapIntensity: 0.22,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     });
+    // Attach carved bump map asynchronously on idle so Frame 1 never stalls on 14x getImageData!
+    const attachBump = () => {
+      if (physMat.bumpMap) return;
+      physMat.bumpMap = getTileEngraveBumpTexture(options.kind, options.showIndex);
+      physMat.bumpScale = 0.016;
+      physMat.needsUpdate = true;
+    };
+    const win =
+      typeof window !== 'undefined'
+        ? (window as Window & {
+            requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+          })
+        : null;
+    if (win?.requestIdleCallback) {
+      win.requestIdleCallback(attachBump, { timeout: 1200 });
+    } else if (win) {
+      win.setTimeout(attachBump, 250);
+    }
+    mat = physMat;
   } else {
-    // Matte flat face material kills grazing Fresnel glare in VR mode so thrown tiles stay crisp & readable!
+    // Matte flat/balanced face material kills grazing Fresnel glare & avoids heavy clearcoat/bump shaders!
     mat = new THREE.MeshStandardMaterial({
       map: faceTex,
       color: options.dimmed ? 0x9b958a : options.tsumogiriTint ? 0xf2ece0 : 0xffffff,
-      roughness: 0.72,
+      roughness: options.standing ? 0.46 : 0.72,
       metalness: 0.0,
       envMapIntensity: 0.06,
       polygonOffset: true,
@@ -554,71 +612,88 @@ export function getCachedTileFaceMaterial(options: {
   return mat;
 }
 
-/** Procedural woven felt texture for realistic close-up table surface (fast single-pass + cached) */
-export function createFeltTexture(baseHex: string, vignetteHex: string): THREE.CanvasTexture {
-  const cacheKey = `${baseHex}:${vignetteHex}`;
+function getFeltWeavePatternCanvas(): HTMLCanvasElement {
+  if (feltWeavePatternCanvas) return feltWeavePatternCanvas;
+  const p = document.createElement('canvas');
+  p.width = 32;
+  p.height = 32;
+  const pctx = p.getContext('2d')!;
+  for (let y = 0; y < 32; y += 2) {
+    for (let x = y % 4 === 0 ? 0 : 1; x < 32; x += 2) {
+      const h = (x * 73 + y * 151) & 15;
+      if (h === 0) {
+        pctx.fillStyle = 'rgba(255,255,255,0.032)';
+        pctx.fillRect(x, y, 1, 1);
+      } else if (h === 1) {
+        pctx.fillStyle = 'rgba(0,0,0,0.042)';
+        pctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+  feltWeavePatternCanvas = p;
+  return p;
+}
+
+/** Procedural woven felt texture for table surface (zero getImageData stall, <0.3ms, cached) */
+export function createFeltTexture(
+  baseHex: string,
+  vignetteHex: string,
+  quality: ResolvedGraphicsTier = 'balanced',
+): THREE.CanvasTexture {
+  const size = quality === 'high' ? 512 : 256;
+  const cacheKey = `${baseHex}:${vignetteHex}:${size}`;
   const existing = feltTextureCache.get(cacheKey);
   if (existing) return existing;
 
-  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  const ctx = canvas.getContext('2d')!;
 
-  const rad = ctx.createRadialGradient(size / 2, size / 2, 24, size / 2, size / 2, size * 0.72);
+  const rad = ctx.createRadialGradient(size / 2, size / 2, size * 0.05, size / 2, size / 2, size * 0.72);
   rad.addColorStop(0, baseHex);
   rad.addColorStop(1, vignetteHex);
   ctx.fillStyle = rad;
   ctx.fillRect(0, 0, size, size);
 
-  // Single-pass ImageData woven baize micro-grain (<2ms vs 65k fillRect calls!)
-  try {
-    const img = ctx.getImageData(0, 0, size, size);
-    const d = img.data;
-    for (let y = 0; y < size; y += 2) {
-      const rowOff = y * size;
-      const xStart = y % 4 === 0 ? 0 : 1;
-      for (let x = xStart; x < size; x += 2) {
-        const hash = (x * 73 + y * 151) & 15;
-        if (hash === 0 || hash === 1) {
-          const delta = hash === 0 ? 7 : -8;
-          const idx = (rowOff + x) * 4;
-          d[idx] = Math.max(0, Math.min(255, d[idx]! + delta));
-          d[idx + 1] = Math.max(0, Math.min(255, d[idx + 1]! + delta));
-          d[idx + 2] = Math.max(0, Math.min(255, d[idx + 2]! + delta));
-        }
-      }
+  if (quality !== 'potato') {
+    const pattern = ctx.createPattern(getFeltWeavePatternCanvas(), 'repeat');
+    if (pattern) {
+      ctx.fillStyle = pattern;
+      ctx.fillRect(0, 0, size, size);
     }
-    ctx.putImageData(img, 0, 0);
-  } catch {
-    // ignore
   }
 
   // Subtle inlaid double hairline on the felt (classic Hong Kong parlor table detail)
+  const inset1 = Math.round(size * 0.09);
+  const inset2 = Math.round(size * 0.105);
   ctx.strokeStyle = 'rgba(235, 206, 152, 0.16)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(46, 46, size - 92, size - 92);
+  ctx.lineWidth = Math.max(1, size / 256);
+  ctx.strokeRect(inset1, inset1, size - inset1 * 2, size - inset1 * 2);
 
   ctx.strokeStyle = 'rgba(235, 206, 152, 0.08)';
   ctx.lineWidth = 1;
-  ctx.strokeRect(54, 54, size - 108, size - 108);
+  ctx.strokeRect(inset2, inset2, size - inset2 * 2, size - inset2 * 2);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = quality === 'potato' ? 1 : quality === 'balanced' ? 2 : 4;
   tex.needsUpdate = true;
   feltTextureCache.set(cacheKey, tex);
   return tex;
 }
 
 /** Procedural rich lacquered walnut / mahogany wood grain texture (cached) */
-export function createWoodTexture(baseHex: string): THREE.CanvasTexture {
-  const existing = woodTextureCache.get(baseHex);
+export function createWoodTexture(
+  baseHex: string,
+  quality: ResolvedGraphicsTier = 'balanced',
+): THREE.CanvasTexture {
+  const w = quality === 'potato' ? 256 : 512;
+  const h = quality === 'potato' ? 64 : 128;
+  const cacheKey = `${baseHex}:${w}`;
+  const existing = woodTextureCache.get(cacheKey);
   if (existing) return existing;
 
-  const w = 512;
-  const h = 128;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -636,17 +711,19 @@ export function createWoodTexture(baseHex: string): THREE.CanvasTexture {
   ctx.fillRect(0, 0, w, h);
 
   // Flowing natural wood fibers
-  for (let i = 0; i < 64; i += 1) {
-    const y0 = (i / 64) * h;
+  const fibers = quality === 'potato' ? 22 : 56;
+  const stepX = quality === 'potato' ? 48 : 32;
+  for (let i = 0; i < fibers; i += 1) {
+    const y0 = (i / fibers) * h;
     ctx.beginPath();
     ctx.moveTo(0, y0);
-    for (let x = 0; x <= w; x += 32) {
-      const wave = Math.sin(x * 0.015 + i * 0.7) * 3.5 + Math.cos(x * 0.032 - i) * 1.4;
+    for (let x = 0; x <= w; x += stepX) {
+      const wave = Math.sin(x * 0.015 + i * 0.7) * 3.0 + Math.cos(x * 0.032 - i) * 1.2;
       ctx.lineTo(x, y0 + wave);
     }
     ctx.strokeStyle =
       i % 3 === 0 ? 'rgba(24, 12, 5, 0.18)' : 'rgba(255, 224, 178, 0.07)';
-    ctx.lineWidth = i % 5 === 0 ? 2.2 : 1.1;
+    ctx.lineWidth = i % 5 === 0 ? 2.0 : 1.0;
     ctx.stroke();
   }
 
@@ -654,9 +731,9 @@ export function createWoodTexture(baseHex: string): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = quality === 'potato' ? 1 : quality === 'balanced' ? 2 : 4;
   tex.needsUpdate = true;
-  woodTextureCache.set(baseHex, tex);
+  woodTextureCache.set(cacheKey, tex);
   return tex;
 }
 

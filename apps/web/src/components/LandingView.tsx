@@ -13,12 +13,14 @@ import {
 } from 'lucide-react';
 import {
   RULESET_LIST,
-  STAKE_TIERS,
   TURN_TIMER_PRESET_LIST,
-  canEnterStakeTier,
   getRulesetMeta,
+} from '@mahjongnow/engine/rulesets';
+import {
+  STAKE_TIERS,
+  canEnterStakeTier,
   getStakeTier,
-} from '@mahjongnow/engine';
+} from '@mahjongnow/engine/ranking';
 import type {
   MatchIntegrityMode,
   OramaSkillLevel,
@@ -30,7 +32,7 @@ import type {
 } from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
 import { getRegionalRulesetOrder, useLocale } from '../lib/i18n';
-import { soundEngine } from '../lib/sound';
+import { soundCore as soundEngine } from '../lib/soundCore';
 import { MahjongTile } from './MahjongTile';
 import { ChipStackGlyph, KowloonSealBadge } from './icons/ParlorGlyphs';
 import type { ParlorLedgerTab } from './ParlorLedgerModal';
@@ -55,6 +57,7 @@ interface LandingViewProps {
   onCreatePrivate: () => Promise<void>;
   onStartCageMatch?: () => Promise<void>;
   onReplaySeed?: (seed: string, rulesetId?: RulesetId) => Promise<void>;
+  onPrefetchGame?: () => void;
   initialSeed?: string | null;
   onClearInitialSeed?: () => void;
   onJoinRoomCode: (code: string) => void;
@@ -104,6 +107,7 @@ export function LandingView({
   onCreatePrivate,
   onStartCageMatch,
   onReplaySeed,
+  onPrefetchGame,
   initialSeed = null,
   onClearInitialSeed,
   onJoinRoomCode,
@@ -340,6 +344,8 @@ export function LandingView({
               type="button"
               className="mj-tile-cta mj-tile-cta--solo"
               disabled={busyMode !== null}
+              onPointerEnter={onPrefetchGame}
+              onTouchStart={onPrefetchGame}
               onClick={() => {
                 void onPlaySolo();
                 soundEngine.playDiscard();
@@ -366,6 +372,8 @@ export function LandingView({
               type="button"
               className="mj-tile-cta mj-tile-cta--private"
               disabled={busyMode !== null}
+              onPointerEnter={onPrefetchGame}
+              onTouchStart={onPrefetchGame}
               onClick={() => {
                 void onCreatePrivate();
                 soundEngine.playDiscard();

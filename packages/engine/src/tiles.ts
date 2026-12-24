@@ -56,7 +56,7 @@ export const ALL_TILE_KINDS: readonly TileKind[] = [
   'C', 'F', 'B',
 ] as const;
 
-export const TILE_KIND_INDEX: Record<TileKind, number> = Object.fromEntries(
+export const TILE_KIND_INDEX: Record<TileKind, number> = /*#__PURE__*/ Object.fromEntries(
   ALL_TILE_KINDS.map((kind, idx) => [kind, idx]),
 ) as Record<TileKind, number>;
 
@@ -112,8 +112,8 @@ export function isSimpleTile(kind: TileKind): boolean {
   return r >= 2 && r <= 8;
 }
 
-export const GREEN_TILE_KINDS = new Set<TileKind>(['2s', '3s', '4s', '6s', '8s', 'F']);
-export const REVERSIBLE_TILE_KINDS = new Set<TileKind>([
+export const GREEN_TILE_KINDS = /*#__PURE__*/ new Set<TileKind>(['2s', '3s', '4s', '6s', '8s', 'F']);
+export const REVERSIBLE_TILE_KINDS = /*#__PURE__*/ new Set<TileKind>([
   '1p', '2p', '3p', '4p', '5p', '8p', '9p',
   '2s', '4s', '5s', '6s', '8s', '9s',
   'B',

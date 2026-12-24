@@ -180,7 +180,7 @@ export const PlayerRack = React.memo(function PlayerRack({
   // batch before starting animations, including moves across phone rack rows.
   const orderKey = flatIds.join(',');
   useLayoutEffect(() => {
-    if (reducedMotionRef.current) return;
+    if (reducedMotionRef.current || document.documentElement.dataset.graphics === 'potato') return;
     const nextPositions = new Map<number, number>();
     const rows = new Map<number, number>();
     for (const [id, el] of buttonRefs.current.entries()) {
@@ -291,8 +291,9 @@ export const PlayerRack = React.memo(function PlayerRack({
   const handlePointerMove = (tile: TileInstance, e: React.PointerEvent<HTMLButtonElement>) => {
     const active = dragRef.current;
 
-    // Balatro-style live 2-axis specular tilt using cached hover DOMRect (mouse only, zero reflow per move!)
+    // Balatro-style live 2-axis specular tilt using cached hover DOMRect (mouse only, skipped in Potato mode!)
     if (!active && e.pointerType === 'mouse') {
+      if (document.documentElement.dataset.graphics === 'potato') return;
       let cached = hoverRectRef.current;
       if (!cached || cached.tileId !== tile.id) {
         cached = { tileId: tile.id, rect: e.currentTarget.getBoundingClientRect() };

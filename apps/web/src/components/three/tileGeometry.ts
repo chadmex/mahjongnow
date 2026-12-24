@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ResolvedGraphicsTier } from '../../lib/graphicsTier';
 
 export const TILE_W = 0.42;
 export const TILE_H = 0.25; // total thickness when laid flat
@@ -34,6 +35,7 @@ function createBeveledFlatSlab(
   height: number,
   cornerRadius: number,
   bevelSize: number,
+  curveSegments: number,
 ): THREE.BufferGeometry {
   const innerW = Math.max(0.05, width - bevelSize * 2);
   const innerD = Math.max(0.05, depth - bevelSize * 2);
@@ -47,7 +49,7 @@ function createBeveledFlatSlab(
     steps: 1,
     bevelSize,
     bevelThickness: bevelSize,
-    curveSegments: 3,
+    curveSegments,
   });
 
   // ExtrudeGeometry extrudes along +Z; rotate -90° around X so thickness goes along +Y
@@ -61,6 +63,13 @@ function createBeveledFlatSlab(
   return geo;
 }
 
+/** Ultra-fast 12-triangle flat box slab (10.3x fewer tris than ExtrudeGeometry) for Potato tier! */
+function createBoxFlatSlab(width: number, depth: number, height: number): THREE.BufferGeometry {
+  const geo = new THREE.BoxGeometry(width, height, depth);
+  geo.translate(0, height / 2, 0);
+  return geo;
+}
+
 /**
  * Creates a rounded beveled 3D standing slab (width X, height Y centered at 0, thickness Z from 0..thickness).
  */
@@ -70,6 +79,7 @@ function createBeveledStandingSlab(
   thickness: number,
   cornerRadius: number,
   bevelSize: number,
+  curveSegments: number,
 ): THREE.BufferGeometry {
   const innerW = Math.max(0.05, width - bevelSize * 2);
   const innerH = Math.max(0.05, height - bevelSize * 2);
@@ -83,7 +93,7 @@ function createBeveledStandingSlab(
     steps: 1,
     bevelSize,
     bevelThickness: bevelSize,
-    curveSegments: 3,
+    curveSegments,
   });
 
   geo.computeBoundingBox();
@@ -93,6 +103,13 @@ function createBeveledStandingSlab(
     geo.translate(-cx, -cy, -geo.boundingBox.min.z);
   }
   geo.computeVertexNormals();
+  return geo;
+}
+
+/** Ultra-fast 12-triangle standing box slab for Potato tier! */
+function createBoxStandingSlab(width: number, height: number, thickness: number): THREE.BufferGeometry {
+  const geo = new THREE.BoxGeometry(width, height, thickness);
+  geo.translate(0, 0, thickness / 2);
   return geo;
 }
 
@@ -108,10 +125,11 @@ export interface SharedTileGeometries {
   playerStandFacePlate: THREE.PlaneGeometry;
 }
 
-let cachedGeos: SharedTileGeometries | null = null;
+const cachedByTier = new Map<ResolvedGraphicsTier, SharedTileGeometries>();
 
-export function getSharedTileGeometries(): SharedTileGeometries {
-  if (cachedGeos) return cachedGeos;
+export function getSharedTileGeometries(tier: ResolvedGraphicsTier = 'balanced'): SharedTileGeometries {
+  const existing = cachedByTier.get(tier);
+  if (existing) return existing;
 
   const flatIvoryH = TILE_H * 0.62;
   const flatBackH = TILE_H * 0.42;
@@ -131,17 +149,34 @@ export function getSharedTileGeometries(): SharedTileGeometries {
   const standFacePlate = new THREE.PlaneGeometry(STAND_W * 0.88, STAND_H * 0.89);
   const playerStandFacePlate = new THREE.PlaneGeometry(pW * 0.88, pH * 0.89);
 
-  cachedGeos = {
-    flatIvory: createBeveledFlatSlab(TILE_W, TILE_D, flatIvoryH, 0.045, 0.018),
-    flatBack: createBeveledFlatSlab(TILE_W, TILE_D, flatBackH, 0.045, 0.018),
-    flatFacePlate,
-    standIvory: createBeveledStandingSlab(STAND_W, STAND_H, standIvoryT, 0.048, 0.018),
-    standBack: createBeveledStandingSlab(STAND_W, STAND_H, standBackT, 0.048, 0.018),
-    standFacePlate,
-    playerStandIvory: createBeveledStandingSlab(pW, pH, pIvoryT, 0.055, 0.02),
-    playerStandBack: createBeveledStandingSlab(pW, pH, pBackT, 0.055, 0.02),
-    playerStandFacePlate,
-  };
+  let geos: SharedTileGeometries;
+  if (tier === 'potato') {
+    geos = {
+      flatIvory: createBoxFlatSlab(TILE_W * 0.98, TILE_D * 0.98, flatIvoryH),
+      flatBack: createBoxFlatSlab(TILE_W * 0.98, TILE_D * 0.98, flatBackH),
+      flatFacePlate,
+      standIvory: createBoxStandingSlab(STAND_W * 0.98, STAND_H * 0.98, standIvoryT),
+      standBack: createBoxStandingSlab(STAND_W * 0.98, STAND_H * 0.98, standBackT),
+      standFacePlate,
+      playerStandIvory: createBoxStandingSlab(pW * 0.98, pH * 0.98, pIvoryT),
+      playerStandBack: createBoxStandingSlab(pW * 0.98, pH * 0.98, pBackT),
+      playerStandFacePlate,
+    };
+  } else {
+    const curveSegments = tier === 'high' ? 3 : 1;
+    geos = {
+      flatIvory: createBeveledFlatSlab(TILE_W, TILE_D, flatIvoryH, 0.045, 0.018, curveSegments),
+      flatBack: createBeveledFlatSlab(TILE_W, TILE_D, flatBackH, 0.045, 0.018, curveSegments),
+      flatFacePlate,
+      standIvory: createBeveledStandingSlab(STAND_W, STAND_H, standIvoryT, 0.048, 0.018, curveSegments),
+      standBack: createBeveledStandingSlab(STAND_W, STAND_H, standBackT, 0.048, 0.018, curveSegments),
+      standFacePlate,
+      playerStandIvory: createBeveledStandingSlab(pW, pH, pIvoryT, 0.055, 0.02, curveSegments),
+      playerStandBack: createBeveledStandingSlab(pW, pH, pBackT, 0.055, 0.02, curveSegments),
+      playerStandFacePlate,
+    };
+  }
 
-  return cachedGeos;
+  cachedByTier.set(tier, geos);
+  return geos;
 }

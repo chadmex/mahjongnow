@@ -35,8 +35,9 @@ export interface VrAvatarRig {
   root: THREE.Group;
   bodyGroup: THREE.Group;
   headPivot: THREE.Group;
+  hitSphere: THREE.Mesh;
   hatGroup: THREE.Group;
-  leaderCrownGroup: THREE.Group;
+  leaderCrownGroup: THREE.Group | null;
   faceAccGroup: THREE.Group;
   propeller: THREE.Object3D | null;
   skinMat: THREE.MeshStandardMaterial;
@@ -56,8 +57,8 @@ export interface VrAvatarRig {
   rightHand: THREE.Group;
   heldPropGroup: THREE.Group;
   heldPropKind: string | null;
-  rantMegaphone: THREE.Group;
-  censorHandMesh: THREE.Group;
+  rantMegaphone: THREE.Group | null;
+  censorHandMesh: THREE.Group | null;
   rantBubble: THREE.Sprite | null;
   presenceActivity: SeatActivityKind;
   aimSide: ChaosSide | 'bottom' | null;
@@ -73,11 +74,11 @@ export interface VrAvatarRig {
   rantTime: number;
   rudeFingerTime: number;
   starsGroup: THREE.Group;
-  pieSplat: THREE.Group;
-  tomatoSplat: THREE.Group;
-  coffeeSplat: THREE.Group;
-  bobaSplat: THREE.Group;
-  plungerSplat: THREE.Group;
+  pieSplat: THREE.Group | null;
+  tomatoSplat: THREE.Group | null;
+  coffeeSplat: THREE.Group | null;
+  bobaSplat: THREE.Group | null;
+  plungerSplat: THREE.Group | null;
   slapMark: THREE.Mesh;
   hitTime: number;
   hitDuration: number;
@@ -141,6 +142,7 @@ export interface VrChaosSystem {
   group: THREE.Group;
   avatars: Record<ChaosSide, VrAvatarRig>;
   avatarRoots: THREE.Object3D[];
+  avatarHitProxies: THREE.Object3D[];
   povHandsGroup: THREE.Group;
   projectilesGroup: THREE.Group;
   projectiles: ChaosProjectile[];
@@ -1448,7 +1450,59 @@ function applyStyleToRig(rig: VrAvatarRig, style: VrAvatarStyle): void {
   tagSide(rig.faceAccGroup, rig.side);
 }
 
-function buildAvatar(side: ChaosSide): VrAvatarRig {
+interface SharedAvatarAssets {
+  whiteMat: THREE.MeshStandardMaterial;
+  pupilMat: THREE.MeshStandardMaterial;
+  browMat: THREE.MeshStandardMaterial;
+  mouthMat: THREE.MeshStandardMaterial;
+  slapMarkMat: THREE.MeshStandardMaterial;
+  starMat: THREE.MeshStandardMaterial;
+  hitMat: THREE.MeshBasicMaterial;
+  torsoGeo: THREE.CapsuleGeometry;
+  headGeo: THREE.SphereGeometry;
+  hitSphereGeo: THREE.SphereGeometry;
+  earGeo: THREE.SphereGeometry;
+  scleraGeo: THREE.SphereGeometry;
+  pupilGeo: THREE.SphereGeometry;
+  browGeo: THREE.BoxGeometry;
+  noseGeo: THREE.SphereGeometry;
+  normalMouthGeo: THREE.BoxGeometry;
+  shockMouthGeo: THREE.TorusGeometry;
+  slapMarkGeo: THREE.SphereGeometry;
+  starGeo: THREE.OctahedronGeometry;
+}
+
+function createSharedAvatarAssets(lightweight: boolean): SharedAvatarAssets {
+  const seg = lightweight ? 10 : 18;
+  return {
+    whiteMat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 }),
+    pupilMat: new THREE.MeshStandardMaterial({ color: 0x101014, roughness: 0.14 }),
+    browMat: new THREE.MeshStandardMaterial({ color: 0x1f1713, roughness: 0.65 }),
+    mouthMat: new THREE.MeshStandardMaterial({ color: 0x3b1212, roughness: 0.6 }),
+    slapMarkMat: new THREE.MeshStandardMaterial({ color: 0xe62929, roughness: 0.45 }),
+    starMat: new THREE.MeshStandardMaterial({
+      color: 0xffdf36,
+      emissive: 0xaa7600,
+      emissiveIntensity: 0.6,
+      roughness: 0.22,
+    }),
+    hitMat: new THREE.MeshBasicMaterial({ visible: false }),
+    torsoGeo: new THREE.CapsuleGeometry(0.84, 0.74, lightweight ? 4 : 8, lightweight ? 10 : 16),
+    headGeo: new THREE.SphereGeometry(1.0, seg, Math.max(8, seg - 2)),
+    hitSphereGeo: new THREE.SphereGeometry(1.12, 8, 6),
+    earGeo: new THREE.SphereGeometry(0.24, 8, 6),
+    scleraGeo: new THREE.SphereGeometry(0.25, lightweight ? 8 : 12, lightweight ? 6 : 10),
+    pupilGeo: new THREE.SphereGeometry(0.12, 8, 6),
+    browGeo: new THREE.BoxGeometry(0.44, 0.11, 0.1),
+    noseGeo: new THREE.SphereGeometry(0.15, 8, 6),
+    normalMouthGeo: new THREE.BoxGeometry(0.5, 0.11, 0.08),
+    shockMouthGeo: new THREE.TorusGeometry(0.18, 0.07, 6, 12),
+    slapMarkGeo: new THREE.SphereGeometry(0.24, 8, 6),
+    starGeo: new THREE.OctahedronGeometry(0.21, 0),
+  };
+}
+
+function buildAvatar(side: ChaosSide, shared: SharedAvatarAssets, lightweight: boolean): VrAvatarRig {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
@@ -1494,15 +1548,11 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
   const baseSkinColor = new THREE.Color(cfg.skin);
   const skinMat = new THREE.MeshStandardMaterial({ color: cfg.skin, roughness: 0.52 });
   const shirtMat = new THREE.MeshStandardMaterial({ color: cfg.defaultStyle.shirtHex, roughness: 0.62 });
-  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 });
-  const pupilMat = new THREE.MeshStandardMaterial({ color: 0x101014, roughness: 0.14 });
-  const browMat = new THREE.MeshStandardMaterial({ color: 0x1f1713, roughness: 0.65 });
-  const mouthMat = new THREE.MeshStandardMaterial({ color: 0x3b1212, roughness: 0.6 });
 
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.84, 0.74, 8, 16), shirtMat);
+  const torso = new THREE.Mesh(shared.torsoGeo, shirtMat);
   torso.position.y = 0.72;
   torso.scale.set(1.2, 1.0, 0.8);
-  torso.castShadow = true;
+  torso.castShadow = !lightweight;
   bodyGroup.add(torso);
 
   // Oversized Springy Bobble-Head Pivot
@@ -1510,32 +1560,30 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
   headPivot.position.set(0, 1.7, 0);
   bodyGroup.add(headPivot);
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(1.0, 20, 18), skinMat);
+  const head = new THREE.Mesh(shared.headGeo, skinMat);
   head.position.y = 0.82;
   head.scale.set(1.06, 1.02, 0.98);
-  head.castShadow = true;
+  head.castShadow = !lightweight;
   headPivot.add(head);
 
-  // Snug hit-sphere aligned strictly to avatar head so it NEVER blocks clicks on the back-wall Whiteboard!
-  const hitSphere = new THREE.Mesh(
-    new THREE.SphereGeometry(1.12, 10, 10),
-    new THREE.MeshBasicMaterial({ visible: false }),
-  );
+  // Snug hit-sphere aligned strictly to avatar head (fast 3-sphere raycasting instead of ~250 child meshes!)
+  const hitSphere = new THREE.Mesh(shared.hitSphereGeo, shared.hitMat);
   hitSphere.position.set(0, 0.85, 0.05);
+  hitSphere.userData.chaosSide = side;
   headPivot.add(hitSphere);
 
-  const earL = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), skinMat);
+  const earL = new THREE.Mesh(shared.earGeo, skinMat);
   earL.position.set(-1.02, 0.78, -0.02);
-  const earR = earL.clone();
-  earR.position.x = 1.02;
+  const earR = new THREE.Mesh(shared.earGeo, skinMat);
+  earR.position.set(1.02, 0.78, -0.02);
   headPivot.add(earL, earR);
 
   // Giant Bulging Googly Eyes (with tracked pupils!)
   const makeEye = (x: number, pupilOffsetX: number) => {
     const eg = new THREE.Group();
     eg.position.set(x, 0.96, 0.86);
-    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.25, 14, 12), whiteMat);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 10), pupilMat);
+    const sclera = new THREE.Mesh(shared.scleraGeo, shared.whiteMat);
+    const pupil = new THREE.Mesh(shared.pupilGeo, shared.pupilMat);
     pupil.position.set(pupilOffsetX, 0, 0.2);
     eg.add(sclera, pupil);
     return { eg, pupil };
@@ -1544,20 +1592,19 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
   const rightEyeBuild = makeEye(0.36, 0);
   headPivot.add(leftEyeBuild.eg, rightEyeBuild.eg);
 
-  const browGeo = new THREE.BoxGeometry(0.44, 0.11, 0.1);
-  const leftBrow = new THREE.Mesh(browGeo, browMat);
+  const leftBrow = new THREE.Mesh(shared.browGeo, shared.browMat);
   leftBrow.position.set(-0.36, 1.32, 0.9);
-  const rightBrow = new THREE.Mesh(browGeo, browMat);
+  const rightBrow = new THREE.Mesh(shared.browGeo, shared.browMat);
   rightBrow.position.set(0.36, 1.32, 0.9);
   headPivot.add(leftBrow, rightBrow);
 
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 10), skinMat);
+  const nose = new THREE.Mesh(shared.noseGeo, skinMat);
   nose.position.set(0, 0.72, 1.0);
   headPivot.add(nose);
 
-  const normalMouth = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.11, 0.08), mouthMat);
+  const normalMouth = new THREE.Mesh(shared.normalMouthGeo, shared.mouthMat);
   normalMouth.position.set(0, 0.38, 0.92);
-  const shockMouth = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.07, 8, 16), mouthMat);
+  const shockMouth = new THREE.Mesh(shared.shockMouthGeo, shared.mouthMat);
   shockMouth.position.set(0, 0.38, 0.95);
   shockMouth.visible = false;
   headPivot.add(normalMouth, shockMouth);
@@ -1570,38 +1617,19 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
   hatGroup.position.set(0, 1.64, 0);
   headPivot.add(hatGroup);
 
-  const leaderCrownGroup = makeFloatingGoldCrown();
-  leaderCrownGroup.position.set(0, 2.68, 0);
-  headPivot.add(leaderCrownGroup);
-
-  // Persistent 3D Slapstick Face Splats, Wobbling Forehead Plunger & Slap Cheek Mark!
-  const pieSplat = makeFacePieSplat();
-  const tomatoSplat = makeFaceTomatoSplat();
-  const coffeeSplat = makeFaceCoffeeSplat();
-  const bobaSplat = makeFaceBobaSplat();
-  const plungerSplat = makeFacePlungerSplat();
-  const slapMark = new THREE.Mesh(
-    new THREE.SphereGeometry(0.24, 10, 8),
-    new THREE.MeshStandardMaterial({ color: 0xe62929, roughness: 0.45 }),
-  );
+  const slapMark = new THREE.Mesh(shared.slapMarkGeo, shared.slapMarkMat);
   slapMark.scale.set(1.2, 0.85, 0.2);
   slapMark.position.set(0.52, 0.62, 0.86);
   slapMark.visible = false;
-  headPivot.add(pieSplat, tomatoSplat, coffeeSplat, bobaSplat, plungerSplat, slapMark);
+  headPivot.add(slapMark);
 
   // Orbiting Golden Cartoon Dizzy Stars Halo
   const starsGroup = new THREE.Group();
   starsGroup.position.set(0, 2.15, 0);
   starsGroup.visible = false;
-  const starMat = new THREE.MeshStandardMaterial({
-    color: 0xffdf36,
-    emissive: 0xaa7600,
-    emissiveIntensity: 0.6,
-    roughness: 0.22,
-  });
   for (let i = 0; i < 3; i += 1) {
     const angle = (i / 3) * Math.PI * 2;
-    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.21, 0), starMat);
+    const star = new THREE.Mesh(shared.starGeo, shared.starMat);
     star.position.set(Math.cos(angle) * 1.25, 0, Math.sin(angle) * 1.25);
     starsGroup.add(star);
   }
@@ -1609,18 +1637,12 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
 
   const leftHand = makeVrMitten();
   leftHand.position.set(-1.38, 1.32, 0.96);
-  const rantMegaphone = makeMiniMegaphone();
-  rantMegaphone.position.set(0.18, 0.32, 0.35);
-  leftHand.add(rantMegaphone);
 
   const rightHand = makeVrMitten();
   rightHand.position.set(1.38, 1.32, 0.96);
   const heldPropGroup = new THREE.Group();
   heldPropGroup.position.set(0, 0.34, 0.28);
-  const censorHandMesh = makeCensorMosaicHand();
-  censorHandMesh.position.set(0, 0.42, 0.36);
-  censorHandMesh.visible = false;
-  rightHand.add(heldPropGroup, censorHandMesh);
+  rightHand.add(heldPropGroup);
   bodyGroup.add(leftHand, rightHand);
 
   const rig: VrAvatarRig = {
@@ -1628,8 +1650,9 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     root,
     bodyGroup,
     headPivot,
+    hitSphere,
     hatGroup,
-    leaderCrownGroup,
+    leaderCrownGroup: null,
     faceAccGroup,
     propeller: null,
     skinMat,
@@ -1649,8 +1672,8 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     rightHand,
     heldPropGroup,
     heldPropKind: null,
-    rantMegaphone,
-    censorHandMesh,
+    rantMegaphone: null,
+    censorHandMesh: null,
     rantBubble: null,
     presenceActivity: 'idle',
     aimSide: null,
@@ -1666,11 +1689,11 @@ function buildAvatar(side: ChaosSide): VrAvatarRig {
     rantTime: 0,
     rudeFingerTime: 0,
     starsGroup,
-    pieSplat,
-    tomatoSplat,
-    coffeeSplat,
-    bobaSplat,
-    plungerSplat,
+    pieSplat: null,
+    tomatoSplat: null,
+    coffeeSplat: null,
+    bobaSplat: null,
+    plungerSplat: null,
     slapMark,
     hitTime: 0,
     hitDuration: 2.45,
@@ -1729,14 +1752,21 @@ function getTargetFacePos(side: ChaosSide | 'bottom', avatars?: Record<ChaosSide
   return new THREE.Vector3(5.4, 2.75, -0.35);
 }
 
-export function createVrChaosSystem(): VrChaosSystem {
+export function createVrChaosSystem(options?: { lightweight?: boolean }): VrChaosSystem {
+  const lightweight = Boolean(options?.lightweight);
   const group = new THREE.Group();
+  const sharedAvatarAssets = createSharedAvatarAssets(lightweight);
   const avatars: Record<ChaosSide, VrAvatarRig> = {
-    top: buildAvatar('top'),
-    left: buildAvatar('left'),
-    right: buildAvatar('right'),
+    top: buildAvatar('top', sharedAvatarAssets, lightweight),
+    left: buildAvatar('left', sharedAvatarAssets, lightweight),
+    right: buildAvatar('right', sharedAvatarAssets, lightweight),
   };
   const avatarRoots: THREE.Object3D[] = [avatars.top.root, avatars.left.root, avatars.right.root];
+  const avatarHitProxies: THREE.Object3D[] = [
+    avatars.top.hitSphere,
+    avatars.left.hitSphere,
+    avatars.right.hitSphere,
+  ];
   group.add(avatars.top.root, avatars.left.root, avatars.right.root);
 
   // PokerStars-VR style floating POV Player Mittens resting near bottom corners of the table!
@@ -1753,46 +1783,142 @@ export function createVrChaosSystem(): VrChaosSystem {
   povHandsGroup.add(povLeft, povRight);
   group.add(povHandsGroup);
 
-  // VR Parlor 4.0: POV Chrome Cartoon Revolver + Comic "BANG!" Starburst + Smoke Ring!
-  const povWeaponGroup = new THREE.Group();
-  const povRevolver = makeCartoonRevolver();
-  povRevolver.scale.setScalar(1.45);
-  povWeaponGroup.add(povRevolver);
-  const bangFlash = makeComicSpeechSprite('BANG!', 'bang');
-  bangFlash.position.set(0, 0.42, -1.95);
-  bangFlash.visible = false;
-  povWeaponGroup.add(bangFlash);
-  const smokeRingMat = new THREE.MeshBasicMaterial({
-    color: 0xf8fafc,
-    transparent: true,
-    opacity: 0.78,
-  });
-  const smokeRing = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.08, 8, 18), smokeRingMat);
-  smokeRing.position.set(0, 0.35, -1.8);
-  smokeRing.visible = false;
-  povWeaponGroup.add(smokeRing);
-  povWeaponGroup.visible = false;
-  group.add(povWeaponGroup);
+  // Lazy-built rare props (POV Revolver + BANG! canvas, Hot Potato Bomb, Roulette Revolver) — 0 cost on Frame 0!
+  let povWeaponGroup: THREE.Group | null = null;
+  let bangFlash: THREE.Sprite | null = null;
+  let smokeRing: THREE.Mesh | null = null;
+  let smokeRingMat: THREE.MeshBasicMaterial | null = null;
+  const ensurePovWeapon = () => {
+    if (povWeaponGroup) return;
+    povWeaponGroup = new THREE.Group();
+    const povRevolver = makeCartoonRevolver();
+    povRevolver.scale.setScalar(1.45);
+    povWeaponGroup.add(povRevolver);
+    bangFlash = makeComicSpeechSprite('BANG!', 'bang');
+    bangFlash.position.set(0, 0.42, -1.95);
+    bangFlash.visible = false;
+    povWeaponGroup.add(bangFlash);
+    smokeRingMat = new THREE.MeshBasicMaterial({
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0.78,
+    });
+    smokeRing = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.08, 8, 16), smokeRingMat);
+    smokeRing.position.set(0, 0.35, -1.8);
+    smokeRing.visible = false;
+    povWeaponGroup.add(smokeRing);
+    povWeaponGroup.visible = false;
+    group.add(povWeaponGroup);
+  };
+
+  let floatingBombMesh: THREE.Group | null = null;
+  const ensureFloatingBomb = (): THREE.Group => {
+    if (!floatingBombMesh) {
+      floatingBombMesh = makeHotPotatoBomb();
+      floatingBombMesh.scale.setScalar(1.35);
+      floatingBombMesh.visible = false;
+      group.add(floatingBombMesh);
+    }
+    return floatingBombMesh;
+  };
+
+  let rouletteGunMesh: THREE.Group | null = null;
+  const ensureRouletteGun = (): THREE.Group => {
+    if (!rouletteGunMesh) {
+      rouletteGunMesh = makeCartoonRevolver();
+      rouletteGunMesh.scale.setScalar(1.65);
+      rouletteGunMesh.position.set(0, 3.05, 0);
+      rouletteGunMesh.visible = false;
+      group.add(rouletteGunMesh);
+    }
+    return rouletteGunMesh;
+  };
+
+  const ensureLeaderCrown = (rig: VrAvatarRig): THREE.Group => {
+    if (!rig.leaderCrownGroup) {
+      const crown = makeFloatingGoldCrown();
+      crown.position.set(0, 2.68, 0);
+      rig.headPivot.add(crown);
+      rig.leaderCrownGroup = crown;
+    }
+    return rig.leaderCrownGroup;
+  };
+  const ensurePieSplat = (rig: VrAvatarRig): THREE.Group => {
+    if (!rig.pieSplat) {
+      rig.pieSplat = makeFacePieSplat();
+      rig.headPivot.add(rig.pieSplat);
+    }
+    return rig.pieSplat;
+  };
+  const ensureTomatoSplat = (rig: VrAvatarRig): THREE.Group => {
+    if (!rig.tomatoSplat) {
+      rig.tomatoSplat = makeFaceTomatoSplat();
+      rig.headPivot.add(rig.tomatoSplat);
+    }
+    return rig.tomatoSplat;
+  };
+  const ensureCoffeeSplat = (rig: VrAvatarRig): THREE.Group => {
+    if (!rig.coffeeSplat) {
+      rig.coffeeSplat = makeFaceCoffeeSplat();
+      rig.headPivot.add(rig.coffeeSplat);
+    }
+    return rig.coffeeSplat;
+  };
+  const ensureBobaSplat = (rig: VrAvatarRig): THREE.Group => {
+    if (!rig.bobaSplat) {
+      rig.bobaSplat = makeFaceBobaSplat();
+      rig.headPivot.add(rig.bobaSplat);
+    }
+    return rig.bobaSplat;
+  };
+  const ensurePlungerSplat = (rig: VrAvatarRig): THREE.Group => {
+    if (!rig.plungerSplat) {
+      rig.plungerSplat = makeFacePlungerSplat();
+      rig.headPivot.add(rig.plungerSplat);
+    }
+    return rig.plungerSplat;
+  };
+  const ensureRantMegaphone = (rig: VrAvatarRig): THREE.Group => {
+    if (!rig.rantMegaphone) {
+      const mega = makeMiniMegaphone();
+      mega.position.set(0.18, 0.32, 0.35);
+      rig.leftHand.add(mega);
+      rig.rantMegaphone = mega;
+    }
+    return rig.rantMegaphone;
+  };
+  const ensureCensorHand = (rig: VrAvatarRig): THREE.Group => {
+    if (!rig.censorHandMesh) {
+      const hand = makeCensorMosaicHand();
+      hand.position.set(0, 0.42, 0.36);
+      hand.visible = false;
+      rig.rightHand.add(hand);
+      rig.censorHandMesh = hand;
+    }
+    return rig.censorHandMesh;
+  };
 
   const projectilesGroup = new THREE.Group();
   const particlesGroup = new THREE.Group();
   group.add(projectilesGroup, particlesGroup);
 
-  // Fall Guys Hot Potato Bomb hovering above the current holder!
-  const floatingBombMesh = makeHotPotatoBomb();
-  floatingBombMesh.scale.setScalar(1.35);
-  floatingBombMesh.visible = false;
-  group.add(floatingBombMesh);
-
-  // Liar's Bar / Buckshot Roulette hovering chrome revolver above center compass!
-  const rouletteGunMesh = makeCartoonRevolver();
-  rouletteGunMesh.scale.setScalar(1.65);
-  rouletteGunMesh.position.set(0, 3.05, 0);
-  rouletteGunMesh.visible = false;
-  group.add(rouletteGunMesh);
+  // Pooled MeshBasicMaterial cache for opaque burst/confetti particles (zero per-particle shader/material allocs!)
+  const pooledParticleMats = new Map<number, THREE.MeshBasicMaterial>();
+  const getPooledParticleMat = (color: number): THREE.MeshBasicMaterial => {
+    let mat = pooledParticleMats.get(color);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color });
+      mat.userData.pooledParticleMat = true;
+      pooledParticleMats.set(color, mat);
+    }
+    return mat;
+  };
+  const disposeParticleMatIfOwned = (mat: THREE.Material) => {
+    if (!mat.userData?.pooledParticleMat) mat.dispose();
+  };
 
   // Shared lightweight geometries for comic bursts, confetti, cash bills & table-flip tiles (zero GC churn!)
-  const sharedDropGeo = new THREE.SphereGeometry(0.13, 8, 8);
+  const sharedDropGeo = new THREE.SphereGeometry(0.13, 6, 6);
   const sharedStarGeo = new THREE.OctahedronGeometry(0.17, 0);
   const sharedConfettiGeo = new THREE.BoxGeometry(0.26, 0.03, 0.16);
   const sharedMiniTileGeo = new THREE.BoxGeometry(0.36, 0.22, 0.48);
@@ -1830,7 +1956,7 @@ export function createVrChaosSystem(): VrChaosSystem {
     if (particles.length >= MAX_PARTICLES) {
       const oldest = particles.shift()!;
       particlesGroup.remove(oldest.mesh);
-      (oldest.mesh.material as THREE.Material).dispose();
+      disposeParticleMatIfOwned(oldest.mesh.material as THREE.Material);
     }
     particles.push(pt);
   };
@@ -1872,16 +1998,12 @@ export function createVrChaosSystem(): VrChaosSystem {
           ? sharedStarGeo
           : sharedDropGeo;
 
-    for (let i = 0; i < cfg.count; i += 1) {
+    const burstCount = lightweight ? Math.max(6, Math.round(cfg.count * 0.55)) : cfg.count;
+    for (let i = 0; i < burstCount; i += 1) {
       const color = cfg.colors[i % cfg.colors.length]!;
-      const mat = new THREE.MeshStandardMaterial({
-        color,
-        roughness: cfg.smoke ? 0.92 : 0.35,
-        transparent: Boolean(cfg.smoke),
-        opacity: cfg.smoke ? 0.85 : 1,
-        emissive: cfg.shape === 'star' ? color : 0x000000,
-        emissiveIntensity: cfg.shape === 'star' ? 0.35 : 0,
-      });
+      const mat = cfg.smoke
+        ? new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.82 })
+        : getPooledParticleMat(color);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.copy(pos);
       const scale = cfg.scale * (0.7 + Math.random() * 0.75);
@@ -1914,14 +2036,10 @@ export function createVrChaosSystem(): VrChaosSystem {
 
   const spawnRainbowConfetti = (origin: THREE.Vector3, count = 40) => {
     const palette = [0xff4d6d, 0xffbe0b, 0x3a86ff, 0x06d6a0, 0x9b5de5, 0xffffff];
-    for (let i = 0; i < count; i += 1) {
+    const finalCount = lightweight ? Math.max(14, Math.round(count * 0.55)) : count;
+    for (let i = 0; i < finalCount; i += 1) {
       const color = palette[i % palette.length]!;
-      const mat = new THREE.MeshStandardMaterial({
-        color,
-        roughness: 0.3,
-        emissive: color,
-        emissiveIntensity: 0.25,
-      });
+      const mat = getPooledParticleMat(color);
       const mesh = new THREE.Mesh(sharedConfettiGeo, mat);
       mesh.position.copy(origin);
       const scale = 1.15 + Math.random() * 0.9;
@@ -1956,13 +2074,10 @@ export function createVrChaosSystem(): VrChaosSystem {
           new THREE.Vector3(1.12, 0.9, 0).applyMatrix4(rig.headPivot.matrixWorld),
         ];
     for (const [idx, pos] of points.entries()) {
-      const mat = new THREE.MeshStandardMaterial({
+      const mat = new THREE.MeshBasicMaterial({
         color: isFire ? (Math.random() < 0.5 ? 0xff5a1f : 0xffd166) : 0xf4f4f6,
-        emissive: isFire ? 0xff4500 : 0x000000,
-        emissiveIntensity: isFire ? 1.1 : 0,
-        roughness: 0.9,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.82,
       });
       const mesh = new THREE.Mesh(sharedDropGeo, mat);
       mesh.position.copy(pos);
@@ -2001,6 +2116,7 @@ export function createVrChaosSystem(): VrChaosSystem {
     group,
     avatars,
     avatarRoots,
+    avatarHitProxies,
     povHandsGroup,
     projectilesGroup,
     projectiles: [],
@@ -2037,23 +2153,23 @@ export function createVrChaosSystem(): VrChaosSystem {
       rig.rageLevel = Math.min(4, rig.rageLevel + (style === 'boxing_punch' || style === 'bottle_smash' || style === 'chair_throw' ? 2 : 1));
       rig.rageTimer = 8.5;
 
-      // Apply persistent 3D face splats!
+      // Apply persistent 3D face splats (lazy-built on first impact!)
       if (style === 'pie') {
         rig.pieSplatTime = 4.2;
-        rig.pieSplat.visible = true;
+        ensurePieSplat(rig).visible = true;
       } else if (style === 'tomato') {
         rig.tomatoSplatTime = 3.8;
-        rig.tomatoSplat.visible = true;
+        ensureTomatoSplat(rig).visible = true;
       } else if (style === 'coffee') {
         rig.coffeeSplatTime = 4.0;
-        rig.coffeeSplat.visible = true;
+        ensureCoffeeSplat(rig).visible = true;
         rig.rageLevel = Math.max(rig.rageLevel, 2);
       } else if (style === 'boba') {
         rig.bobaSplatTime = 3.4;
-        rig.bobaSplat.visible = true;
+        ensureBobaSplat(rig).visible = true;
       } else if (style === 'plunger') {
         rig.plungerTime = 4.4;
-        rig.plungerSplat.visible = true;
+        ensurePlungerSplat(rig).visible = true;
       } else if (style === 'slap' || style === 'slipper' || style === 'boxing_punch') {
         rig.slapMarkTime = 3.0;
         rig.slapMark.visible = true;
@@ -2091,14 +2207,17 @@ export function createVrChaosSystem(): VrChaosSystem {
 
     /** VR Parlor 4.0: POV Chrome Cartoon Revolver recoil + comic "BANG!" starburst + smoke ring! */
     triggerPovGunShot(targetSide: ChaosSide | 'bottom') {
+      ensurePovWeapon();
       povGunTimer = 0.65;
       povGunTargetX = targetSide === 'left' ? -1.45 : targetSide === 'right' ? 1.45 : 0;
-      povWeaponGroup.visible = true;
-      bangFlash.visible = true;
-      smokeRing.visible = true;
-      smokeRing.position.set(0, 0.35, -1.8);
-      smokeRing.scale.setScalar(0.6);
-      smokeRingMat.opacity = 0.82;
+      if (povWeaponGroup) povWeaponGroup.visible = true;
+      if (bangFlash) bangFlash.visible = true;
+      if (smokeRing && smokeRingMat) {
+        smokeRing.visible = true;
+        smokeRing.position.set(0, 0.35, -1.8);
+        smokeRing.scale.setScalar(0.6);
+        smokeRingMat.opacity = 0.82;
+      }
       system.cameraShakeTime = Math.max(system.cameraShakeTime, 0.28);
       system.cameraShakePower = Math.max(system.cameraShakePower, 0.22);
     },
@@ -2112,7 +2231,7 @@ export function createVrChaosSystem(): VrChaosSystem {
       rig.headPivot.add(bubble);
       rig.rantBubble = bubble;
       rig.rantTime = 3.0;
-      rig.rantMegaphone.visible = true;
+      ensureRantMegaphone(rig).visible = true;
       rig.rageLevel = 4;
       rig.rageTimer = 7.5;
       spawnRageSteam(rig, false);
@@ -2122,7 +2241,7 @@ export function createVrChaosSystem(): VrChaosSystem {
     triggerRudeFinger(side: ChaosSide) {
       const rig = avatars[side];
       rig.rudeFingerTime = 2.6;
-      rig.censorHandMesh.visible = true;
+      ensureCensorHand(rig).visible = true;
       rig.rageLevel = Math.max(rig.rageLevel, 2);
       rig.rageTimer = Math.max(rig.rageTimer, 5.0);
       spawnBurst(getTargetFacePos(side, avatars), 'rude_finger');
@@ -2270,10 +2389,12 @@ export function createVrChaosSystem(): VrChaosSystem {
       for (const s of ['top', 'left', 'right'] as ChaosSide[]) {
         const rig = avatars[s];
         const isNowLeader = s === side;
-        rig.leaderCrownGroup.visible = isNowLeader;
         if (isNowLeader) {
+          ensureLeaderCrown(rig).visible = true;
           rig.crownPopTimer = 0.55;
           spawnBurst(getTargetFacePos(s, avatars).clone().add(new THREE.Vector3(0, 1.3, 0)), 'cash');
+        } else if (rig.leaderCrownGroup) {
+          rig.leaderCrownGroup.visible = false;
         }
       }
     },
@@ -2303,12 +2424,16 @@ export function createVrChaosSystem(): VrChaosSystem {
     setBombHolderSide(side, urgency = 0) {
       bombHolderSide = side;
       bombUrgency = THREE.MathUtils.clamp(urgency, 0, 1);
-      floatingBombMesh.visible = side !== null;
+      if (side !== null) {
+        ensureFloatingBomb().visible = true;
+      } else if (floatingBombMesh) {
+        floatingBombMesh.visible = false;
+      }
     },
 
     triggerBombExplosion(side) {
       bombHolderSide = null;
-      floatingBombMesh.visible = false;
+      if (floatingBombMesh) floatingBombMesh.visible = false;
       const pos =
         side === 'bottom'
           ? new THREE.Vector3(0, 2.6, 4.6)
@@ -2324,7 +2449,11 @@ export function createVrChaosSystem(): VrChaosSystem {
 
     setRouletteAimSide(side) {
       rouletteAimSide = side;
-      rouletteGunMesh.visible = side !== null;
+      if (side !== null) {
+        ensureRouletteGun().visible = true;
+      } else if (rouletteGunMesh) {
+        rouletteGunMesh.visible = false;
+      }
       if (side === 'top') rouletteTargetYaw = 0;
       else if (side === 'left') rouletteTargetYaw = Math.PI / 2;
       else if (side === 'right') rouletteTargetYaw = -Math.PI / 2;
@@ -2353,7 +2482,7 @@ export function createVrChaosSystem(): VrChaosSystem {
 
       for (const pt of particles) {
         particlesGroup.remove(pt.mesh);
-        (pt.mesh.material as THREE.Material).dispose();
+        disposeParticleMatIfOwned(pt.mesh.material as THREE.Material);
       }
       particles.length = 0;
 
@@ -2364,7 +2493,7 @@ export function createVrChaosSystem(): VrChaosSystem {
       povFlipTimer = 0;
       povLaunchTimer = 0;
       povGunTimer = 0;
-      povWeaponGroup.visible = false;
+      if (povWeaponGroup) povWeaponGroup.visible = false;
       tableHopTimer = 0;
 
       for (const side of ['top', 'left', 'right'] as ChaosSide[]) {
@@ -2374,8 +2503,8 @@ export function createVrChaosSystem(): VrChaosSystem {
         rig.gunBlastTime = 0;
         rig.rantTime = 0;
         rig.rudeFingerTime = 0;
-        rig.rantMegaphone.visible = false;
-        rig.censorHandMesh.visible = false;
+        if (rig.rantMegaphone) rig.rantMegaphone.visible = false;
+        if (rig.censorHandMesh) rig.censorHandMesh.visible = false;
         clearRantBubble(rig);
         rig.chairSpinTime = 0;
         rig.hatFireTime = 0;
@@ -2390,11 +2519,11 @@ export function createVrChaosSystem(): VrChaosSystem {
         rig.bobaSplatTime = 0;
         rig.plungerTime = 0;
         rig.slapMarkTime = 0;
-        rig.pieSplat.visible = false;
-        rig.tomatoSplat.visible = false;
-        rig.coffeeSplat.visible = false;
-        rig.bobaSplat.visible = false;
-        rig.plungerSplat.visible = false;
+        if (rig.pieSplat) rig.pieSplat.visible = false;
+        if (rig.tomatoSplat) rig.tomatoSplat.visible = false;
+        if (rig.coffeeSplat) rig.coffeeSplat.visible = false;
+        if (rig.bobaSplat) rig.bobaSplat.visible = false;
+        if (rig.plungerSplat) rig.plungerSplat.visible = false;
         rig.slapMark.visible = false;
         rig.starsGroup.visible = false;
         rig.bodyGroup.position.set(0, 0, 0);
@@ -2595,7 +2724,7 @@ export function createVrChaosSystem(): VrChaosSystem {
       povHandsGroup.visible = !isFreeWalking;
 
       // Animate Fall Guys Hot Potato Bomb hovering above holder with escalating sizzle pulse!
-      if (bombHolderSide !== null) {
+      if (bombHolderSide !== null && floatingBombMesh) {
         floatingBombMesh.visible = true;
         const pulseSpeed = 6 + bombUrgency * 22;
         const pulseScale = 1.3 + Math.sin(t * pulseSpeed) * (0.14 + bombUrgency * 0.18);
@@ -2622,12 +2751,12 @@ export function createVrChaosSystem(): VrChaosSystem {
           bombSpark.rotation.y = t * 18;
           bombSpark.scale.setScalar(0.85 + Math.abs(Math.sin(t * 24)) * 0.65);
         }
-      } else {
+      } else if (floatingBombMesh) {
         floatingBombMesh.visible = false;
       }
 
       // Animate Parlor Roulette giant chrome revolver floating & spinning toward active seat!
-      if (rouletteAimSide !== null) {
+      if (rouletteAimSide !== null && rouletteGunMesh) {
         rouletteGunMesh.visible = true;
         rouletteGunMesh.position.set(0, 3.05 + Math.sin(t * 3.8) * 0.16, 0);
         const dYaw = Math.atan2(
@@ -2636,12 +2765,12 @@ export function createVrChaosSystem(): VrChaosSystem {
         );
         rouletteGunMesh.rotation.y += dYaw * Math.min(1, dtSec * 8.5);
         rouletteGunMesh.rotation.z = Math.sin(t * 2.6) * 0.08;
-      } else {
+      } else if (rouletteGunMesh) {
         rouletteGunMesh.visible = false;
       }
 
       // Animate POV Chrome Cartoon Revolver recoil + comic "BANG!" starburst + smoke ring!
-      if (povGunTimer > 0) {
+      if (povGunTimer > 0 && povWeaponGroup) {
         povGunTimer = Math.max(0, povGunTimer - dtSec);
         const gp = 1 - povGunTimer / 0.65;
         const recoil = Math.sin(Math.min(1, gp * 4.5) * Math.PI) * 0.58;
@@ -2652,13 +2781,17 @@ export function createVrChaosSystem(): VrChaosSystem {
           6.85 + recoil * 0.42,
         );
         povWeaponGroup.rotation.set(recoil * 0.72, -povGunTargetX * 0.24, -0.06);
-        bangFlash.visible = gp < 0.26;
-        const bScale = 1 + gp * 1.4;
-        bangFlash.scale.set(2.4 * bScale, 1.6 * bScale, 1);
-        smokeRing.visible = gp < 0.85;
-        smokeRing.position.set(0, 0.35 + gp * 1.1, -1.8 - gp * 2.2);
-        smokeRing.scale.setScalar(0.6 + gp * 2.1);
-        smokeRingMat.opacity = Math.max(0, (1 - gp / 0.85) * 0.75);
+        if (bangFlash) {
+          bangFlash.visible = gp < 0.26;
+          const bScale = 1 + gp * 1.4;
+          bangFlash.scale.set(2.4 * bScale, 1.6 * bScale, 1);
+        }
+        if (smokeRing && smokeRingMat) {
+          smokeRing.visible = gp < 0.85;
+          smokeRing.position.set(0, 0.35 + gp * 1.1, -1.8 - gp * 2.2);
+          smokeRing.scale.setScalar(0.6 + gp * 2.1);
+          smokeRingMat.opacity = Math.max(0, (1 - gp / 0.85) * 0.75);
+        }
         if (povGunTimer === 0) {
           povWeaponGroup.visible = false;
         }
@@ -2731,7 +2864,7 @@ export function createVrChaosSystem(): VrChaosSystem {
           }
         }
 
-        if (rig.leaderCrownGroup.visible) {
+        if (rig.leaderCrownGroup && rig.leaderCrownGroup.visible) {
           if (rig.crownPopTimer > 0) {
             rig.crownPopTimer = Math.max(0, rig.crownPopTimer - dtSec);
             const cp = 1 - rig.crownPopTimer / 0.55;
@@ -2746,27 +2879,28 @@ export function createVrChaosSystem(): VrChaosSystem {
 
         if (rig.pieSplatTime > 0) {
           rig.pieSplatTime = Math.max(0, rig.pieSplatTime - dtSec);
-          rig.pieSplat.visible = rig.pieSplatTime > 0;
+          if (rig.pieSplat) rig.pieSplat.visible = rig.pieSplatTime > 0;
         }
         if (rig.tomatoSplatTime > 0) {
           rig.tomatoSplatTime = Math.max(0, rig.tomatoSplatTime - dtSec);
-          rig.tomatoSplat.visible = rig.tomatoSplatTime > 0;
+          if (rig.tomatoSplat) rig.tomatoSplat.visible = rig.tomatoSplatTime > 0;
         }
         if (rig.coffeeSplatTime > 0) {
           rig.coffeeSplatTime = Math.max(0, rig.coffeeSplatTime - dtSec);
-          rig.coffeeSplat.visible = rig.coffeeSplatTime > 0;
+          if (rig.coffeeSplat) rig.coffeeSplat.visible = rig.coffeeSplatTime > 0;
         }
         if (rig.bobaSplatTime > 0) {
           rig.bobaSplatTime = Math.max(0, rig.bobaSplatTime - dtSec);
-          rig.bobaSplat.visible = rig.bobaSplatTime > 0;
+          if (rig.bobaSplat) rig.bobaSplat.visible = rig.bobaSplatTime > 0;
         }
         if (rig.plungerTime > 0) {
           rig.plungerTime = Math.max(0, rig.plungerTime - dtSec);
-          rig.plungerSplat.visible = rig.plungerTime > 0;
-          // Springy boing-boing plunger handle wobble!
-          const wob = Math.sin(t * 22 + rig.phaseOffset) * Math.min(1, rig.plungerTime * 0.45);
-          rig.plungerSplat.rotation.x = wob * 0.24;
-          rig.plungerSplat.rotation.z = Math.cos(t * 17) * 0.16;
+          if (rig.plungerSplat) {
+            rig.plungerSplat.visible = rig.plungerTime > 0;
+            const wob = Math.sin(t * 22 + rig.phaseOffset) * Math.min(1, rig.plungerTime * 0.45);
+            rig.plungerSplat.rotation.x = wob * 0.24;
+            rig.plungerSplat.rotation.z = Math.cos(t * 17) * 0.16;
+          }
         }
         if (rig.slapMarkTime > 0) {
           rig.slapMarkTime = Math.max(0, rig.slapMarkTime - dtSec);
@@ -2822,7 +2956,7 @@ export function createVrChaosSystem(): VrChaosSystem {
         // Decay bleeped megaphone rant & pixel-censor hand gesture timers
         if (rig.rantTime > 0) {
           rig.rantTime = Math.max(0, rig.rantTime - dtSec);
-          rig.rantMegaphone.visible = rig.rantTime > 0;
+          if (rig.rantMegaphone) rig.rantMegaphone.visible = rig.rantTime > 0;
           if (rig.rantBubble) {
             rig.rantBubble.position.y = 3.35 + Math.sin(t * 14) * 0.14;
             const mat = rig.rantBubble.material as THREE.SpriteMaterial;
@@ -2836,9 +2970,12 @@ export function createVrChaosSystem(): VrChaosSystem {
           rig.rudeFingerTime = Math.max(0, rig.rudeFingerTime - dtSec);
         }
         const showCensorHand = rig.rudeFingerTime > 0 || rig.emote === 'rude_finger';
-        rig.censorHandMesh.visible = showCensorHand;
         if (showCensorHand) {
-          rig.censorHandMesh.rotation.z = Math.sin(t * 20) * 0.12;
+          const hand = ensureCensorHand(rig);
+          hand.visible = true;
+          hand.rotation.z = Math.sin(t * 20) * 0.12;
+        } else if (rig.censorHandMesh) {
+          rig.censorHandMesh.visible = false;
         }
 
         if (rig.propeller) {
@@ -3250,7 +3387,7 @@ export function createVrChaosSystem(): VrChaosSystem {
         pt.age += dtSec;
         if (pt.age >= pt.life) {
           particlesGroup.remove(pt.mesh);
-          (pt.mesh.material as THREE.Material).dispose();
+          disposeParticleMatIfOwned(pt.mesh.material as THREE.Material);
           particles.splice(i, 1);
           continue;
         }
@@ -3307,9 +3444,13 @@ export function createVrChaosSystem(): VrChaosSystem {
       system.clearActiveChaos();
       for (const pt of particles) {
         particlesGroup.remove(pt.mesh);
-        (pt.mesh.material as THREE.Material).dispose();
+        disposeParticleMatIfOwned(pt.mesh.material as THREE.Material);
       }
       particles.length = 0;
+      for (const mat of pooledParticleMats.values()) {
+        mat.dispose();
+      }
+      pooledParticleMats.clear();
       sharedDropGeo.dispose();
       sharedStarGeo.dispose();
       sharedConfettiGeo.dispose();
@@ -3318,23 +3459,36 @@ export function createVrChaosSystem(): VrChaosSystem {
       for (const side of ['top', 'left', 'right'] as ChaosSide[]) {
         clearRantBubble(avatars[side]);
       }
-      const bangMat = bangFlash.material as THREE.SpriteMaterial;
-      bangMat.map?.dispose();
-      bangMat.dispose();
-      const sharedGeos = new Set<THREE.BufferGeometry>([
+      if (bangFlash) {
+        const bangMat = bangFlash.material as THREE.SpriteMaterial;
+        bangMat.map?.dispose();
+        bangMat.dispose();
+      }
+      const disposedGeos = new Set<THREE.BufferGeometry>([
         sharedDropGeo,
         sharedStarGeo,
         sharedConfettiGeo,
         sharedMiniTileGeo,
       ]);
+      const disposedMats = new Set<THREE.Material>();
       group.traverse((child) => {
         if (child instanceof THREE.Mesh) {
-          if (!sharedGeos.has(child.geometry)) {
+          if (!disposedGeos.has(child.geometry)) {
+            disposedGeos.add(child.geometry);
             child.geometry.dispose();
           }
           const mat = child.material;
-          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-          else mat.dispose();
+          if (Array.isArray(mat)) {
+            mat.forEach((m) => {
+              if (!disposedMats.has(m)) {
+                disposedMats.add(m);
+                m.dispose();
+              }
+            });
+          } else if (!disposedMats.has(mat)) {
+            disposedMats.add(mat);
+            mat.dispose();
+          }
         }
       });
     },

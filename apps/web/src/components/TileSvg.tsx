@@ -1,5 +1,5 @@
 import React from 'react';
-import { getTileRank, getTileSuit, isDragonTile, isWindTile } from '@mahjongnow/engine';
+import { getTileRank, getTileSuit, isDragonTile, isWindTile } from '@mahjongnow/engine/tiles';
 import type { TileKind } from '@mahjongnow/engine';
 
 const CHINESE_NUMERALS = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;

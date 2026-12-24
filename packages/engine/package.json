@@ -3,12 +3,29 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./rulesets": {
+      "types": "./dist/rulesets.d.ts",
+      "import": "./dist/rulesets.js"
+    },
+    "./ranking": {
+      "types": "./dist/ranking.d.ts",
+      "import": "./dist/ranking.js"
+    },
+    "./tiles": {
+      "types": "./dist/tiles.d.ts",
+      "import": "./dist/tiles.js"
+    },
+    "./coach": {
+      "types": "./dist/coach.d.ts",
+      "import": "./dist/coach.js"
     }
   },
   "scripts": {

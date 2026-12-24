@@ -135,13 +135,14 @@ export function useVoiceChat({
   forceRelayRef.current = forceRelay;
   voiceEffectRef.current = voiceEffect;
 
-  // Preload TURN/STUN servers only once user enters a room (never on Landing!)
+  // Fetch TURN/STUN servers lazily only when voice is active or peers are present (never on quiet solo entry!)
+  const hasVoiceActivity = inVoice || voiceParticipants.length > 0;
   useEffect(() => {
-    if (!roomCode) return;
+    if (!roomCode || !hasVoiceActivity) return;
     void getIceServers().then((servers) => {
       iceServersRef.current = servers;
     });
-  }, [roomCode]);
+  }, [roomCode, hasVoiceActivity]);
 
   const ensureAudioCtx = useCallback((): AudioContext | null => {
     if (typeof window === 'undefined') return null;

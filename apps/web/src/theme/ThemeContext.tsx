@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_TABLE_PREFERENCES,
   DEFAULT_THEME_ID,
@@ -10,8 +10,9 @@ import {
   TILE_BACK_PRESETS,
   clampTableZoom,
 } from './themes';
-import type { TablePreferences, ThemeConfig, ThemeId } from './themes';
-import { soundEngine } from '../lib/sound';
+import type { GraphicsQualityPref, TablePreferences, ThemeConfig, ThemeId } from './themes';
+import { soundCore } from '../lib/soundCore';
+import { applyDocumentGraphicsTier, estimateGraphicsTier } from '../lib/graphicsTier';
 
 const THEME_STORAGE_KEY = 'mahjongnow:theme-v3';
 const PREFS_STORAGE_KEY = 'mahjongnow:table-prefs-v2';
@@ -75,6 +76,13 @@ function readInitialPrefs(): TablePreferences {
         typeof parsed.tableZoom === 'number'
           ? clampTableZoom(parsed.tableZoom)
           : DEFAULT_TABLE_PREFERENCES.tableZoom,
+      graphicsQuality:
+        parsed.graphicsQuality === 'auto' ||
+        parsed.graphicsQuality === 'high' ||
+        parsed.graphicsQuality === 'balanced' ||
+        parsed.graphicsQuality === 'potato'
+          ? (parsed.graphicsQuality as GraphicsQualityPref)
+          : DEFAULT_TABLE_PREFERENCES.graphicsQuality,
     };
   } catch {
     return DEFAULT_TABLE_PREFERENCES;
@@ -135,9 +143,10 @@ export function ThemeProvider({ children, practice }: { children: React.ReactNod
   const [prefs, setPrefsState] = useState<TablePreferences>(readInitialPrefs);
   const theme = THEME_CONFIGS[themeId];
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyThemeAndPrefsToDom(theme, prefs);
-    soundEngine.setEnabled(prefs.soundEnabled);
+    applyDocumentGraphicsTier(estimateGraphicsTier(prefs.graphicsQuality));
+    soundCore.setEnabled(prefs.soundEnabled);
     const shouldPersistTheme = !practice && !skipNextThemePersistRef.current;
     skipNextThemePersistRef.current = false;
     try {

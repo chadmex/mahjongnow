@@ -138,6 +138,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
         `Content-Type, ${SESSION_HEADER_NAME}`,
       );
       reply.header('Access-Control-Expose-Headers', SESSION_HEADER_NAME);
+      reply.header('Access-Control-Max-Age', '86400');
     }
 
     if (request.method === 'OPTIONS') {
@@ -297,6 +298,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       emailPreview: Boolean(codes && previewHash),
       detectedCountry: geo.country,
       suggestedLocale: geo.suggestedLocale,
+      liveRoomCount: rooms.listPublicRooms(session.guestId).length,
     };
   });
 
@@ -1353,6 +1355,13 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       root: staticDir,
       prefix: '/',
       wildcard: false,
+      setHeaders: (res, filePath) => {
+        if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
     });
 
     app.setNotFoundHandler((request, reply) => {

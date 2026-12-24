@@ -12,8 +12,9 @@ import {
   TILE_BACK_LIST,
   clampTableZoom,
 } from '../theme/themes';
-import type { DepthLevel, TextScaleId, TileStyleId } from '../theme/themes';
-import { soundEngine } from '../lib/sound';
+import type { DepthLevel, GraphicsQualityPref, TextScaleId, TileStyleId } from '../theme/themes';
+import { soundCore as soundEngine } from '../lib/soundCore';
+import { estimateGraphicsTier } from '../lib/graphicsTier';
 import { MahjongTile } from './MahjongTile';
 
 interface TableSettingsModalProps {
@@ -49,6 +50,8 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
     updatePrefs({ depthLevel });
     soundEngine.playSelect();
   };
+
+  const detectedTier = estimateGraphicsTier('auto');
 
   return (
     <div
@@ -124,6 +127,49 @@ export function TableSettingsModal({ open, onClose }: TableSettingsModalProps) {
                   }}
                 >
                   {opt.nativeLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 0.5. Graphics & Potato-PC Performance Mode */}
+          <div className="mj-setting-row">
+            <div className="mj-setting-label">
+              <strong>
+                {t('Graphics & Speed', 'Grafis & Kecepatan', '畫質與流暢度')}
+                {prefs.graphicsQuality === 'auto'
+                  ? ` (${detectedTier === 'potato' ? 'Fast' : detectedTier === 'balanced' ? 'Balanced' : 'High'})`
+                  : ''}
+              </strong>
+              <span>
+                {t(
+                  'Choose Fast (Potato) for instant load & smooth FPS on older laptops or phones',
+                  'Pilih Cepat (Potato) untuk loading instan & FPS lancar di laptop/HP lama',
+                  '舊電腦或手機可選「極速」以獲得最快載入與流暢度',
+                )}
+              </span>
+            </div>
+            <div className="mj-seg-control mj-seg-control--view" role="radiogroup" aria-label="Graphics Quality">
+              {(
+                [
+                  { id: 'auto', label: t('Auto', 'Otomatis', '自動') },
+                  { id: 'potato', label: t('Fast (Potato)', 'Cepat', '極速') },
+                  { id: 'balanced', label: t('Balanced', 'Seimbang', '平衡') },
+                  { id: 'high', label: t('High', 'Tinggi', '高畫質') },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={prefs.graphicsQuality === opt.id}
+                  className={`mj-seg-btn ${prefs.graphicsQuality === opt.id ? 'is-active' : ''}`}
+                  onClick={() => {
+                    updatePrefs({ graphicsQuality: opt.id as GraphicsQualityPref });
+                    soundEngine.playSelect();
+                  }}
+                >
+                  {opt.label}
                 </button>
               ))}
             </div>

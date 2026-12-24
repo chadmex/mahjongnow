@@ -45,6 +45,14 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
     if (typeof document !== 'undefined') {
       document.documentElement.lang =
         language === 'id' ? 'id' : language === 'zh' ? 'zh-Hant' : 'en';
+      // Load full Noto Serif TC CJK font only when Chinese UI is explicitly enabled (~150-350KB saved for EN/ID!)
+      if (language === 'zh' && !document.getElementById('mj-full-cjk-font')) {
+        const link = document.createElement('link');
+        link.id = 'mj-full-cjk-font';
+        link.rel = 'stylesheet';
+        link.href = 'https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@700&display=swap';
+        document.head.appendChild(link);
+      }
     }
   }, [language]);
 

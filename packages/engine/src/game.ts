@@ -48,86 +48,10 @@ import type {
   TileKind,
   TurnAction,
   TurnTimerPreset,
-  TurnTimerPresetSpec,
   WindCode,
 } from './types.js';
 
 export const CLAIM_WINDOW_MS = 12_000;
-
-export const TURN_TIMER_PRESETS: Record<TurnTimerPreset, TurnTimerPresetSpec> = {
-  off: {
-    id: 'off',
-    label: 'Unlimited',
-    labelId: 'Tanpa Batas',
-    chinese: '無限時',
-    turnMs: 0,
-    claimMs: 12_000,
-  },
-  blitz: {
-    id: 'blitz',
-    label: '15s Blitz',
-    labelId: '15d Kilat',
-    chinese: '15秒快棋',
-    turnMs: 15_000,
-    claimMs: 8_000,
-  },
-  standard: {
-    id: 'standard',
-    label: '25s Classic',
-    labelId: '25d Standar',
-    chinese: '25秒標準',
-    turnMs: 25_000,
-    claimMs: 12_000,
-  },
-  relaxed: {
-    id: 'relaxed',
-    label: '45s Tea',
-    labelId: '45d Santai',
-    chinese: '45秒慢茶',
-    turnMs: 45_000,
-    claimMs: 15_000,
-  },
-  orama_beginner: {
-    id: 'orama_beginner',
-    label: 'ORAMA 8s (Pemula)',
-    labelId: 'ORAMA 8d Pemula',
-    chinese: 'ORAMA 8秒入門',
-    turnMs: 8_000,
-    claimMs: 4_500,
-    extensionCount: 2,
-    extensionMs: 15_000,
-  },
-  orama_pro: {
-    id: 'orama_pro',
-    label: 'ORAMA 5s (Kejuaraan)',
-    labelId: 'ORAMA 5d Kejuaraan',
-    chinese: 'ORAMA 5秒賽制',
-    turnMs: 5_000,
-    claimMs: 3_500,
-    extensionCount: 2,
-    extensionMs: 15_000,
-  },
-};
-
-export const TURN_TIMER_PRESET_LIST: readonly TurnTimerPresetSpec[] = [
-  TURN_TIMER_PRESETS.blitz,
-  TURN_TIMER_PRESETS.standard,
-  TURN_TIMER_PRESETS.relaxed,
-  TURN_TIMER_PRESETS.orama_beginner,
-  TURN_TIMER_PRESETS.orama_pro,
-  TURN_TIMER_PRESETS.off,
-];
-
-export function isValidTurnTimerPreset(value: unknown): value is TurnTimerPreset {
-  return (
-    value === 'off' ||
-    value === 'blitz' ||
-    value === 'standard' ||
-    value === 'relaxed' ||
-    value === 'orama_beginner' ||
-    value === 'orama_pro'
-  );
-}
 
 export interface CreateHandOptions {
   rulesetId?: RulesetId;

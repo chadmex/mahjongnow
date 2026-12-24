@@ -53,12 +53,13 @@ export function useWatchTogether({
   const viewerOfferStartedAtRef = useRef<number>(0);
   const iceServersRef = useRef<RTCIceServer[]>(getIceServersSync());
 
+  const screenShareActive = isHostingScreen || watch?.source === 'screen_share';
   useEffect(() => {
-    if (!roomCode) return;
+    if (!roomCode || !screenShareActive) return;
     void getIceServers().then((servers) => {
       iceServersRef.current = servers;
     });
-  }, [roomCode]);
+  }, [roomCode, screenShareActive]);
 
   const cleanupViewer = useCallback(() => {
     if (viewerPcRef.current) {

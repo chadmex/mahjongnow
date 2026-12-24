@@ -147,8 +147,13 @@ function makeActionId(): string {
   return `act_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function useRoomConnection(roomCode: string | null) {
-  const [roomState, setRoomStateRaw] = useState<ClientRoomState | null>(null);
+export function useRoomConnection(roomCode: string | null, initialRoom?: ClientRoomState | null) {
+  const initialMatches = Boolean(
+    roomCode && initialRoom && initialRoom.roomCode.toUpperCase() === roomCode.toUpperCase(),
+  );
+  const [roomState, setRoomStateRaw] = useState<ClientRoomState | null>(() =>
+    initialMatches ? initialRoom! : null,
+  );
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
   const [loadError, setLoadError] = useState<{ message: string; reason?: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -157,8 +162,10 @@ export function useRoomConnection(roomCode: string | null) {
 
   const wsRef = useRef<WebSocket | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const versionRef = useRef<number | undefined>(undefined);
-  const hydratedRoomCodeRef = useRef<string | null>(null);
+  const versionRef = useRef<number | undefined>(initialMatches ? initialRoom?.hand?.version : undefined);
+  const hydratedRoomCodeRef = useRef<string | null>(initialMatches ? roomCode!.toUpperCase() : null);
+  const initialRoomRef = useRef<ClientRoomState | null | undefined>(initialRoom);
+  initialRoomRef.current = initialRoom;
   const mediaHandlersRef = useRef<RoomMediaHandlers>({});
   const terminalErrorRef = useRef<boolean>(false);
   const reconnectNowRef = useRef<(() => void) | null>(null);
@@ -561,7 +568,16 @@ export function useRoomConnection(roomCode: string | null) {
 
     // If createRoom/joinRoom already hydrated this exact roomCode, open WebSocket immediately
     // without a redundant GET /api/rooms/:code round-trip + second 3D scene rebuild!
-    if (hydratedRoomCodeRef.current === roomCode.toUpperCase()) {
+    const upperCode = roomCode.toUpperCase();
+    if (
+      hydratedRoomCodeRef.current !== upperCode &&
+      initialRoomRef.current &&
+      initialRoomRef.current.roomCode.toUpperCase() === upperCode
+    ) {
+      setRoomState(initialRoomRef.current);
+      hydratedRoomCodeRef.current = upperCode;
+    }
+    if (hydratedRoomCodeRef.current === upperCode) {
       connectSocket();
     } else {
       void fetchRoom(roomCode)

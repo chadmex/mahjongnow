@@ -1,3 +1,5 @@
+import type { GraphicsQualityPref } from '../lib/graphicsTier';
+
 export type ThemeId = 'table-3d' | 'vr-chaos' | 'club' | 'zen';
 
 export type TileStyleId = 'sculpted-3d' | 'classic-flat';
@@ -5,6 +7,7 @@ export type TileBackMaterial = 'jade' | 'cobalt' | 'amber' | 'obsidian';
 export type FeltMaterial = 'crimson' | 'emerald' | 'navy' | 'charcoal';
 export type DepthLevel = 'subtle' | 'standard' | 'deep';
 export type TextScaleId = 'normal' | 'large' | 'xlarge';
+export type { GraphicsQualityPref };
 
 export const MIN_TABLE_ZOOM = 0.75;
 export const MAX_TABLE_ZOOM = 1.6;
@@ -29,6 +32,7 @@ export interface TablePreferences {
   soundEnabled: boolean;
   textScale: TextScaleId;
   tableZoom: number;
+  graphicsQuality: GraphicsQualityPref;
 }
 
 export const DEFAULT_THEME_ID: ThemeId = 'vr-chaos';
@@ -42,6 +46,7 @@ export const DEFAULT_TABLE_PREFERENCES: TablePreferences = {
   soundEnabled: true,
   textScale: 'normal',
   tableZoom: 1,
+  graphicsQuality: 'auto',
 };
 
 export interface FeltPreset {

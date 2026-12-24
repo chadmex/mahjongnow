@@ -351,14 +351,55 @@ export class SessionStore {
     }
   }
 
+  private asyncSaveInFlight = false;
+  private asyncSaveQueued = false;
+
   scheduleSave(): void {
     if (!this.storePath) return;
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
-      this.flushToDisk();
-    }, 800);
+      void this.flushToDiskAsync();
+    }, 2500);
     this.saveTimer.unref?.();
+  }
+
+  private buildSerializedSnapshot(): string {
+    return JSON.stringify({
+      version: 3,
+      accounts: [...this.accounts],
+      rooms: this.snapshotRooms?.() ?? this.savedRooms,
+      savedAt: Date.now(),
+      sessions: Array.from(this.byToken.values()).map((s) => ({
+        ...s,
+        pendingAdSession: null,
+      })),
+    });
+  }
+
+  private async flushToDiskAsync(): Promise<void> {
+    if (!this.storePath) return;
+    if (this.asyncSaveInFlight) {
+      this.asyncSaveQueued = true;
+      return;
+    }
+    this.asyncSaveInFlight = true;
+    try {
+      const dir = path.dirname(this.storePath);
+      await fs.promises.mkdir(dir, { recursive: true });
+      const serialized = this.buildSerializedSnapshot();
+      const tmpPath = `${this.storePath}.tmp`;
+      await fs.promises.writeFile(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
+      await fs.promises.rename(tmpPath, this.storePath);
+    } catch {
+      console.warn('Could not save MahjongNOW profiles and games. Check storage access.');
+    } finally {
+      this.asyncSaveInFlight = false;
+      if (this.asyncSaveQueued) {
+        this.asyncSaveQueued = false;
+        this.scheduleSave();
+      }
+    }
   }
 
   flushToDisk(): boolean {
@@ -366,20 +407,7 @@ export class SessionStore {
     try {
       const dir = path.dirname(this.storePath);
       fs.mkdirSync(dir, { recursive: true });
-      const serialized = JSON.stringify(
-        {
-          version: 3,
-          accounts: [...this.accounts],
-          rooms: this.snapshotRooms?.() ?? this.savedRooms,
-          savedAt: Date.now(),
-          sessions: Array.from(this.byToken.values()).map((s) => ({
-            ...s,
-            pendingAdSession: null,
-          })),
-        },
-        null,
-        2,
-      );
+      const serialized = this.buildSerializedSnapshot();
       const tmpPath = `${this.storePath}.tmp`;
       fs.writeFileSync(tmpPath, serialized, { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(tmpPath, this.storePath);

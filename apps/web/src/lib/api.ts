@@ -34,6 +34,7 @@ export interface GuestProfile {
   wallet?: WalletSummary | null;
   detectedCountry?: string | null;
   suggestedLocale?: LocalePair;
+  liveRoomCount?: number;
 }
 
 export interface WalletOverviewResponse {

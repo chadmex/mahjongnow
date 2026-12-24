@@ -36,7 +36,6 @@ import {
   SEAT_WINDS,
   TURN_TIMER_PRESET_LIST,
   WIND_LABELS,
-  analyzeHandForCoach,
   evaluateWinningHand,
   formatTileName,
   formatTileShort,
@@ -44,6 +43,7 @@ import {
   getRulesetMeta,
   getWaitingTiles,
 } from '@mahjongnow/engine';
+import type { analyzeHandForCoach } from '@mahjongnow/engine/coach';
 import type {
   BotSpeedMode,
   ClientRoomState,
@@ -86,9 +86,7 @@ import type {
 import { MahjongTile } from './MahjongTile';
 import { PlayerRack } from './PlayerRack';
 import { ShotClock } from './ShotClock';
-import { DiceThrowDrawer } from './DiceThrowDrawer';
 import { ThemeSwitcher } from './ThemeSwitcher';
-import { RoundResultModal } from './RoundResultModal';
 import { ArcadeItemBox } from './ArcadeItemBox';
 import { AvatarVideoBubble } from './AvatarVideoBubble';
 import { ChipStackGlyph, HankoStamp, KowloonSealBadge, RankTabletBadge } from './icons/ParlorGlyphs';
@@ -96,6 +94,13 @@ import type { ParlorLedgerTab } from './ParlorLedgerModal';
 import { ParlorSponsorSlot } from './ParlorSponsorSlot';
 import { computeSeatStandings, formatRankOrdinal } from '../lib/arcadeRank';
 import type { ArcadeItemDef, RankOrdinal } from '../lib/arcadeRank';
+
+const DiceThrowDrawer = React.lazy(() =>
+  import('./DiceThrowDrawer').then((m) => ({ default: m.DiceThrowDrawer })),
+);
+const RoundResultModal = React.lazy(() =>
+  import('./RoundResultModal').then((m) => ({ default: m.RoundResultModal })),
+);
 
 type Renderer = typeof import('./three/MahjongTable3D').MahjongTable3D;
 const MahjongTable3D = React.lazy<React.ComponentType<React.ComponentProps<Renderer>>>(() =>
@@ -958,20 +963,47 @@ export function GameTable({
   const activeHighlightKind: TileKind | null =
     highlightedWaitKind ?? previewTile?.kind ?? null;
 
-  // Zero-cost local Hand Advisor (locked off during Ranked Parlor Stakes to protect competitive integrity!)
+  // Zero-cost local Hand Advisor (lazy-loaded ONLY when enabled; locked off during Ranked Parlor Stakes!)
   const coachLockedByRanked = (room.integrityMode ?? 'parlor_stakes') === 'parlor_stakes';
+  const [coachFn, setCoachFn] = useState<typeof analyzeHandForCoach | null>(null);
+  useEffect(() => {
+    if (coachLockedByRanked || coachMode === 'off' || coachFn) return;
+    let cancelled = false;
+    void import('@mahjongnow/engine/coach')
+      .then((m) => {
+        if (!cancelled) setCoachFn(() => m.analyzeHandForCoach);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [coachLockedByRanked, coachMode, coachFn]);
+
   const coachSuggestion = useMemo(() => {
     if (
       coachLockedByRanked ||
       coachMode === 'off' ||
+      !coachFn ||
       !hand ||
       room.viewerSeat === null ||
       hand.phase === 'finished'
     ) {
       return null;
     }
-    return analyzeHandForCoach(hand, room.viewerSeat, coachMode);
-  }, [coachLockedByRanked, coachMode, hand, room.viewerSeat]);
+    return coachFn(hand, room.viewerSeat, coachMode);
+  }, [coachLockedByRanked, coachMode, coachFn, hand, room.viewerSeat]);
+
+  // Cache tenpai calculations per (hand.version, previewTileKind) so sweeping the mouse across 14 tiles
+  // never recalculates getWaitingTiles + evaluateWinningHand redundantly on potato CPUs!
+  const tenpaiCacheRef = useRef<{
+    versionKey: string;
+    entries: Map<
+      string,
+      { mode: 'none' | 'ready' | 'preview'; items: { kind: TileKind; validRon: boolean; validTsumo: boolean }[] }
+    >;
+  }>({ versionKey: '', entries: new Map() });
+  const previewTileKind = previewTile?.kind ?? null;
+  const previewTileIdForTenpai = previewTile?.id ?? null;
 
   // Yaku & Min-Fan Aware Tenpai / Ready-hand waiting tiles helper (flags No-Yaku / <Min Fan waits in amber!)
   const tenpaiWaits = useMemo(() => {
@@ -981,6 +1013,14 @@ export function GameTable({
         items: [] as { kind: TileKind; validRon: boolean; validTsumo: boolean }[],
       };
     }
+    const versionKey = `${hand.handNumber}:${hand.version}:${room.viewerSeat}:${myTiles.length}:${myHandView.melds.length}:${myHandView.isRiichi ? 1 : 0}`;
+    if (tenpaiCacheRef.current.versionKey !== versionKey) {
+      tenpaiCacheRef.current = { versionKey, entries: new Map() };
+    }
+    const cacheKey = previewTileKind ?? '__ready__';
+    const cached = tenpaiCacheRef.current.entries.get(cacheKey);
+    if (cached) return cached;
+
     const meldsCount = myHandView.melds.length;
     const requiredMelds = room.rulesetId === 'tw-16' ? 5 : 4;
     const expectedReadyCount = (requiredMelds - meldsCount) * 3 + 1;
@@ -1032,6 +1072,11 @@ export function GameTable({
         };
       });
 
+    let result: {
+      mode: 'none' | 'ready' | 'preview';
+      items: { kind: TileKind; validRon: boolean; validTsumo: boolean }[];
+    } = { mode: 'none', items: [] };
+
     if (myTiles.length === expectedReadyCount) {
       const waits = getWaitingTiles(
         myTiles,
@@ -1040,13 +1085,11 @@ export function GameTable({
         myHandView.melds,
         hand.jokerTileKind ?? null,
       );
-      return waits.length > 0
-        ? { mode: 'ready' as const, items: annotate(myTiles, waits) }
-        : { mode: 'none' as const, items: [] };
-    }
-
-    if (previewTile && myTiles.length === expectedReadyCount + 1) {
-      const remaining = myTiles.filter((t) => t.id !== previewTile.id);
+      if (waits.length > 0) {
+        result = { mode: 'ready', items: annotate(myTiles, waits) };
+      }
+    } else if (previewTileKind && previewTileIdForTenpai !== null && myTiles.length === expectedReadyCount + 1) {
+      const remaining = myTiles.filter((t) => t.id !== previewTileIdForTenpai);
       const waits = getWaitingTiles(
         remaining,
         meldsCount,
@@ -1054,13 +1097,24 @@ export function GameTable({
         myHandView.melds,
         hand.jokerTileKind ?? null,
       );
-      return waits.length > 0
-        ? { mode: 'preview' as const, items: annotate(remaining, waits) }
-        : { mode: 'none' as const, items: [] };
+      if (waits.length > 0) {
+        result = { mode: 'preview', items: annotate(remaining, waits) };
+      }
     }
 
-    return { mode: 'none' as const, items: [] };
-  }, [hand, myHandView, myTiles, room.viewerSeat, room.rulesetId, previewTile, showWaitHints]);
+    tenpaiCacheRef.current.entries.set(cacheKey, result);
+    return result;
+  }, [
+    hand,
+    myHandView,
+    myTiles,
+    room.viewerSeat,
+    room.rulesetId,
+    room.oramaLevel,
+    previewTileKind,
+    previewTileIdForTenpai,
+    showWaitHints,
+  ]);
 
   // Guaranteed-safe (Genbutsu) tiles in hand when any opponent is in Riichi!
   const safeTileKinds = useMemo(() => {
@@ -1387,6 +1441,89 @@ export function GameTable({
     btn?.click();
   }, []);
 
+  const handleConsumeItemCharge = useCallback(() => setItemCharge(0), []);
+
+  const showTableJokerPill = Boolean(
+    hand &&
+      room.tableJoker &&
+      themeId === 'vr-chaos' &&
+      hand.phase !== 'finished' &&
+      !hand.pendingClaim?.canViewerAct &&
+      !(hand.phase === 'discard' && hand.activeSeat === room.viewerSeat),
+  );
+  const memoItemBoxNode = useMemo(() => {
+    if (!hand || themeId !== 'vr-chaos' || room.viewerSeat === null) return null;
+    return (
+      <ArcadeItemBox
+        chargeCount={itemCharge}
+        maxCharges={3}
+        viewerRank={viewerRank}
+        enabled={hand.phase !== 'finished'}
+        onUseItem={handleUseArcadeItem}
+        onConsumeCharge={handleConsumeItemCharge}
+      />
+    );
+  }, [hand?.phase, themeId, room.viewerSeat, itemCharge, viewerRank, handleUseArcadeItem, handleConsumeItemCharge]);
+
+  const loanOfferActive =
+    Boolean(room.loanSharkOffer) &&
+    !room.loanSharkOffer!.accepted &&
+    room.loanSharkOffer!.targetSeat === room.viewerSeat &&
+    dismissedLoanId !== room.loanSharkOffer!.id &&
+    Date.now() <= room.loanSharkOffer!.expiresAt &&
+    loanExpiredTick >= 0;
+
+  const memoRightColumnExtra = useMemo(() => {
+    if (!hand || (!showTableJokerPill && !(loanOfferActive && room.loanSharkOffer))) return null;
+    return (
+      <>
+        {showTableJokerPill && room.tableJoker && (
+          <div
+            className="mj-joker-mini-pill"
+            title={`Hand #${hand.handNumber} Table Bounty: ${room.tableJoker.title} — ${room.tableJoker.desc} (+${room.tableJoker.bonusPoints})`}
+          >
+            <HankoStamp char="賞" tone="brass" size={20} />
+            <span className="mj-joker-mini-pill__text">
+              <strong>{room.tableJoker.title}</strong>
+              <small className="mj-tabular">+{room.tableJoker.bonusPoints}</small>
+            </span>
+          </div>
+        )}
+        {loanOfferActive && room.loanSharkOffer ? (
+          <div className="mj-loanshark-toast" role="alert">
+            <div className="mj-loanshark-toast__body">
+              <strong>Boss Ah Fatt · House Credit</strong>
+              <span>
+                Take <strong>+{room.loanSharkOffer.amount} pts</strong> credit
+                (wears the Lucky Metal Pot).
+              </span>
+            </div>
+            <div className="mj-loanshark-toast__actions">
+              <button
+                type="button"
+                className="mj-btn mj-btn--primary mj-btn--sm"
+                onClick={() => {
+                  soundEngine.playLuckyCatBell();
+                  onAcceptLoanShark?.();
+                }}
+              >
+                Take +{room.loanSharkOffer.amount}
+              </button>
+              <button
+                type="button"
+                className="mj-icon-btn"
+                aria-label="Decline loan offer"
+                onClick={() => setDismissedLoanId(room.loanSharkOffer?.id ?? null)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </>
+    );
+  }, [hand?.handNumber, showTableJokerPill, room.tableJoker, loanOfferActive, room.loanSharkOffer, onAcceptLoanShark]);
+
   if (!hand) return null;
 
   const isClaimWindowForMe = Boolean(hand.pendingClaim?.canViewerAct);
@@ -1671,14 +1808,6 @@ export function GameTable({
     </button>
   );
 
-  const loanOfferActive =
-    Boolean(room.loanSharkOffer) &&
-    !room.loanSharkOffer!.accepted &&
-    room.loanSharkOffer!.targetSeat === room.viewerSeat &&
-    dismissedLoanId !== room.loanSharkOffer!.id &&
-    Date.now() <= room.loanSharkOffer!.expiresAt &&
-    loanExpiredTick >= 0;
-
   return (
     <div
       ref={shellRef}
@@ -1826,16 +1955,18 @@ export function GameTable({
               </button>
               {diceDrawerOpen && (
                 <div className="mj-media-popover" style={{ padding: 0, border: 'none', background: 'transparent' }}>
-                  <DiceThrowDrawer
-                    open={diceDrawerOpen}
-                    onClose={() => setDiceDrawerOpen(false)}
-                    defaultDiceCount={rulesetMeta.diceCount}
-                    canControlDice={canControlDice}
-                    lastRoll={liveDiceRoll ?? hand.diceRoll ?? null}
-                    jokerIndicator={hand.jokerIndicator}
-                    jokerTileKind={hand.jokerTileKind}
-                    onThrow={(input) => onThrowDice(input)}
-                  />
+                  <React.Suspense fallback={null}>
+                    <DiceThrowDrawer
+                      open={diceDrawerOpen}
+                      onClose={() => setDiceDrawerOpen(false)}
+                      defaultDiceCount={rulesetMeta.diceCount}
+                      canControlDice={canControlDice}
+                      lastRoll={liveDiceRoll ?? hand.diceRoll ?? null}
+                      jokerIndicator={hand.jokerIndicator}
+                      jokerTileKind={hand.jokerTileKind}
+                      onThrow={(input) => onThrowDice(input)}
+                    />
+                  </React.Suspense>
                 </div>
               )}
             </div>
@@ -2668,73 +2799,12 @@ export function GameTable({
                     onRequestDiceRoll={handleRequestDiceRoll}
                     clockOffsetMs={clockOffsetMs}
                     externalChaosActionRef={externalChaosActionRef}
-                    itemBoxNode={
-                      themeId === 'vr-chaos' && room.viewerSeat !== null ? (
-                        <ArcadeItemBox
-                          chargeCount={itemCharge}
-                          maxCharges={3}
-                          viewerRank={viewerRank}
-                          enabled={hand.phase !== 'finished'}
-                          onUseItem={handleUseArcadeItem}
-                          onConsumeCharge={() => setItemCharge(0)}
-                        />
-                      ) : null
-                    }
+                    itemBoxNode={memoItemBoxNode}
                     onEnterChaos={handleEnterChaos}
                     onExitChaos={handleExitChaos}
                     onFallbackToClub={handleFallbackToClub}
                     bottomHudRef={bottomHudRef}
-                    rightColumnExtra={
-                      <>
-                        {room.tableJoker &&
-                          themeId === 'vr-chaos' &&
-                          hand.phase !== 'finished' &&
-                          !isClaimWindowForMe &&
-                          !isMyTurn && (
-                          <div
-                            className="mj-joker-mini-pill"
-                            title={`Hand #${hand.handNumber} Table Bounty: ${room.tableJoker.title} — ${room.tableJoker.desc} (+${room.tableJoker.bonusPoints})`}
-                          >
-                            <HankoStamp char="賞" tone="brass" size={20} />
-                            <span className="mj-joker-mini-pill__text">
-                              <strong>{room.tableJoker.title}</strong>
-                              <small className="mj-tabular">+{room.tableJoker.bonusPoints}</small>
-                            </span>
-                          </div>
-                        )}
-                        {loanOfferActive && room.loanSharkOffer ? (
-                          <div className="mj-loanshark-toast" role="alert">
-                            <div className="mj-loanshark-toast__body">
-                              <strong>Boss Ah Fatt · House Credit</strong>
-                              <span>
-                                Take <strong>+{room.loanSharkOffer.amount} pts</strong> credit
-                                (wears the Lucky Metal Pot).
-                              </span>
-                            </div>
-                            <div className="mj-loanshark-toast__actions">
-                              <button
-                                type="button"
-                                className="mj-btn mj-btn--primary mj-btn--sm"
-                                onClick={() => {
-                                  soundEngine.playLuckyCatBell();
-                                  onAcceptLoanShark?.();
-                                }}
-                              >
-                                Take +{room.loanSharkOffer.amount}
-                              </button>
-                              <button
-                                type="button"
-                                className="mj-icon-btn"
-                                aria-label="Decline loan offer"
-                                onClick={() => setDismissedLoanId(room.loanSharkOffer?.id ?? null)}
-                              >
-                                <X size={14} />
-                              </button>
-                            </div>
-                          </div>
-                        ) : null}
-                      </>
-                    }
+                    rightColumnExtra={memoRightColumnExtra}
                   />
                   </React.Suspense>
 
@@ -3125,19 +3195,21 @@ export function GameTable({
       </div>
 
       {hand.phase === 'finished' && hand.result && celebratingHandNum !== hand.handNumber && (
-        <RoundResultModal
-          room={room}
-          wallet={wallet}
-          onOpenLedger={onOpenLedger}
-          onVoteRematch={onVoteRematch}
-          chaosMode={themeId === 'vr-chaos'}
-          onFlipTable={() => setExternalFlipNonce((n) => n + 1)}
-          onReplaySeed={onReplaySeed}
-          onNextHand={() => void onNextHand()}
-          onExit={onGoHome}
-          loadingNext={loadingNext}
-          hideSponsor={hideSponsor}
-        />
+        <React.Suspense fallback={null}>
+          <RoundResultModal
+            room={room}
+            wallet={wallet}
+            onOpenLedger={onOpenLedger}
+            onVoteRematch={onVoteRematch}
+            chaosMode={themeId === 'vr-chaos'}
+            onFlipTable={() => setExternalFlipNonce((n) => n + 1)}
+            onReplaySeed={onReplaySeed}
+            onNextHand={() => void onNextHand()}
+            onExit={onGoHome}
+            loadingNext={loadingNext}
+            hideSponsor={hideSponsor}
+          />
+        </React.Suspense>
       )}
     </div>
   );

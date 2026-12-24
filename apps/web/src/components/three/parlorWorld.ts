@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { WhiteboardStroke } from '@mahjongnow/engine';
-import { createChaosPropMesh } from './vrChaosScene';
+import type { ResolvedGraphicsTier } from '../../lib/graphicsTier';
 import type { ChaosSide, VrChaosPropKind } from './vrChaosScene';
 
 export interface GrabbableRoomProp {
@@ -55,42 +55,44 @@ export interface ParlorWorld {
   dispose: () => void;
 }
 
-function createNeonSignTexture(): THREE.CanvasTexture {
+function createNeonSignTexture(compact = false): THREE.CanvasTexture {
+  const scale = compact ? 0.5 : 1;
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 192;
+  canvas.width = Math.round(512 * scale);
+  canvas.height = Math.round(192 * scale);
   const ctx = canvas.getContext('2d')!;
+  if (scale !== 1) ctx.scale(scale, scale);
 
   ctx.fillStyle = '#120b09';
   ctx.fillRect(0, 0, 512, 192);
 
-  // Authentic 1990s Mong Kok / Kowloon vermilion glass neon frame
+  // Authentic 1990s Mong Kok / Kowloon vermilion glass neon frame (layered glow avoids slow Canvas2D shadowBlur!)
+  ctx.strokeStyle = 'rgba(214, 44, 28, 0.32)';
+  ctx.lineWidth = 15;
+  ctx.strokeRect(14, 14, 484, 164);
   ctx.strokeStyle = '#e83929';
-  ctx.lineWidth = 7;
-  ctx.shadowColor = '#d62c1c';
-  ctx.shadowBlur = 20;
+  ctx.lineWidth = 6;
   ctx.strokeRect(14, 14, 484, 164);
 
   // Inner warm tungsten brass hairline
+  ctx.strokeStyle = 'rgba(217, 154, 50, 0.34)';
+  ctx.lineWidth = 7;
+  ctx.strokeRect(26, 26, 460, 140);
   ctx.strokeStyle = '#f4be5e';
   ctx.lineWidth = 2.5;
-  ctx.shadowColor = '#d99a32';
-  ctx.shadowBlur = 12;
   ctx.strokeRect(26, 26, 460, 140);
 
   // Cantonese parlor title
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  ctx.font = '700 66px "Noto Serif TC", Georgia, serif';
+  ctx.fillStyle = 'rgba(244, 190, 94, 0.32)';
+  ctx.fillText('九龍雀館', 256, 80);
   ctx.fillStyle = '#fff3d6';
-  ctx.shadowColor = '#f4be5e';
-  ctx.shadowBlur = 22;
-  ctx.font = '900 66px "Noto Serif TC", Georgia, serif';
   ctx.fillText('九龍雀館', 256, 78);
 
-  ctx.fillStyle = '#38d399';
-  ctx.shadowColor = '#1aa36f';
-  ctx.shadowBlur = 12;
   ctx.font = '700 24px "IBM Plex Mono", monospace';
+  ctx.fillStyle = '#38d399';
   ctx.fillText('KOWLOON PARLOR · 24H', 256, 138);
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -101,18 +103,20 @@ function createNeonSignTexture(): THREE.CanvasTexture {
 
 function createExitSignTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 160;
+  canvas.width = 256;
+  canvas.height = 80;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(0.5, 0.5);
   ctx.fillStyle = '#072215';
   ctx.fillRect(0, 0, 512, 160);
+  ctx.strokeStyle = 'rgba(0, 230, 118, 0.34)';
+  ctx.lineWidth = 16;
+  ctx.strokeRect(10, 10, 492, 140);
   ctx.strokeStyle = '#22ff88';
-  ctx.lineWidth = 8;
-  ctx.shadowColor = '#00e676';
-  ctx.shadowBlur = 18;
+  ctx.lineWidth = 7;
   ctx.strokeRect(10, 10, 492, 140);
   ctx.fillStyle = '#6bffad';
-  ctx.font = '900 66px "Noto Serif TC", system-ui, sans-serif';
+  ctx.font = '700 66px "Noto Serif TC", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('出口  EXIT', 256, 84);
@@ -200,16 +204,27 @@ function createFloorTileTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function makeChairPair(brokeSignTex: THREE.CanvasTexture): {
+interface SharedChairAssets {
+  wood: THREE.Material;
+  cushion: THREE.Material;
+  redPlastic: THREE.Material;
+  brokeSignMat: THREE.Material;
+  seatGeo: THREE.BoxGeometry;
+  backGeo: THREE.BoxGeometry;
+  legGeo: THREE.CylinderGeometry;
+  topDiscGeo: THREE.CylinderGeometry;
+  stoolLegGeo: THREE.CylinderGeometry;
+  brokeSignGeo: THREE.BoxGeometry;
+}
+
+function makeChairPair(assets: SharedChairAssets): {
   niceChair: THREE.Group;
   plasticStool: THREE.Group;
 } {
   const niceChair = new THREE.Group();
-  const wood = new THREE.MeshStandardMaterial({ color: 0x4a2916, roughness: 0.5 });
-  const cushion = new THREE.MeshStandardMaterial({ color: 0x7c1d24, roughness: 0.65 });
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.28, 2.1), cushion);
+  const seat = new THREE.Mesh(assets.seatGeo, assets.cushion);
   seat.position.y = -1.65;
-  const back = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.2, 0.24), wood);
+  const back = new THREE.Mesh(assets.backGeo, assets.wood);
   back.position.set(0, -0.55, -0.95);
   niceChair.add(seat, back);
   for (const [lx, lz] of [
@@ -218,29 +233,25 @@ function makeChairPair(brokeSignTex: THREE.CanvasTexture): {
     [-0.95, 0.85],
     [0.95, 0.85],
   ] as [number, number][]) {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 2.4, 8), wood);
+    const leg = new THREE.Mesh(assets.legGeo, assets.wood);
     leg.position.set(lx, -2.85, lz);
     niceChair.add(leg);
   }
 
   // Iconic Red Plastic Kopitiam Stool + Cardboard "BROKE" Sign for last-place/negative player!
   const plasticStool = new THREE.Group();
-  const redPlastic = new THREE.MeshStandardMaterial({ color: 0xd92626, roughness: 0.36 });
-  const topDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.88, 0.22, 16), redPlastic);
+  const topDisc = new THREE.Mesh(assets.topDiscGeo, assets.redPlastic);
   topDisc.position.y = -1.75;
   plasticStool.add(topDisc);
   for (let i = 0; i < 4; i += 1) {
     const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.06, 2.35, 8), redPlastic);
+    const leg = new THREE.Mesh(assets.stoolLegGeo, assets.redPlastic);
     leg.position.set(Math.cos(a) * 0.66, -2.88, Math.sin(a) * 0.66);
     leg.rotation.z = -Math.cos(a) * 0.12;
     leg.rotation.x = Math.sin(a) * 0.12;
     plasticStool.add(leg);
   }
-  const brokeSign = new THREE.Mesh(
-    new THREE.BoxGeometry(1.55, 0.58, 0.06),
-    new THREE.MeshStandardMaterial({ map: brokeSignTex, roughness: 0.7 }),
-  );
+  const brokeSign = new THREE.Mesh(assets.brokeSignGeo, assets.brokeSignMat);
   brokeSign.position.set(0, -1.2, 0.92);
   brokeSign.rotation.z = -0.08;
   plasticStool.add(brokeSign);
@@ -257,8 +268,25 @@ function makeChairPair(brokeSignTex: THREE.CanvasTexture): {
  * - Physical table chip stacks + Red Plastic Kopitiam Stool for broke players
  * - Roaming 5th NPC "Boss Ah Fatt" (Parlor Boss / Loan Shark) carrying a milk-tea tray!
  */
-export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWorld {
-  const lightweight = Boolean(options?.lightweight);
+export function createParlorWorld(options?: {
+  lightweight?: boolean;
+  quality?: ResolvedGraphicsTier;
+  propMeshFactory?: ((kind: VrChaosPropKind) => THREE.Group) | null;
+}): ParlorWorld {
+  const quality: ResolvedGraphicsTier = options?.quality ?? (options?.lightweight ? 'balanced' : 'high');
+  const isPotato = quality === 'potato';
+  const lightweight = quality !== 'high';
+  const makeMat = (params: THREE.MeshStandardMaterialParameters): THREE.Material =>
+    isPotato
+      ? new THREE.MeshLambertMaterial({
+          color: params.color,
+          map: params.map,
+          emissive: params.emissive,
+          emissiveMap: params.emissiveMap,
+          emissiveIntensity: params.emissiveIntensity,
+          side: params.side,
+        })
+      : new THREE.MeshStandardMaterial(params);
   const group = new THREE.Group();
   const clickablesGroup = new THREE.Group();
   const grabbablesGroup = new THREE.Group();
@@ -271,22 +299,22 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
   disposableTextures.push(floorTex);
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(46, 46),
-    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.78, metalness: 0.06 }),
+    makeMat({ map: floorTex, roughness: 0.78, metalness: 0.06 }),
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -4.1;
-  floor.receiveShadow = true;
+  floor.receiveShadow = !lightweight;
   group.add(floor);
 
   // Heavy teak table pedestal under the mahjong table so it never floats in mid-air!
-  const pedestalMat = new THREE.MeshStandardMaterial({ color: 0x24160e, roughness: 0.6 });
+  const pedestalMat = makeMat({ color: 0x24160e, roughness: 0.6 });
   const pedestal = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.6, 3.4), pedestalMat);
   pedestal.position.y = -2.32;
   group.add(pedestal);
 
   // 2. Warm Teahouse Walls + Wainscoting
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0x221b18, roughness: 0.88 });
-  const wainscotMat = new THREE.MeshStandardMaterial({ color: 0x3a2114, roughness: 0.65 });
+  const wallMat = makeMat({ color: 0x221b18, roughness: 0.88 });
+  const wainscotMat = makeMat({ color: 0x3a2114, roughness: 0.65 });
   const wallBack = new THREE.Mesh(new THREE.BoxGeometry(44, 17, 0.6), wallMat);
   wallBack.position.set(0, 4.3, -15.5);
   const wallLeft = new THREE.Mesh(new THREE.BoxGeometry(0.6, 17, 36), wallMat);
@@ -297,74 +325,70 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
   wainscotBack.position.set(0, -1.5, -15.2);
   group.add(wallBack, wallLeft, wallRight, wainscotBack);
 
-  // 2B. One-Sided South Exit Wall + Parlor Ceiling (invisible from seated camera behind wall, 360° immersive in Freeroam!)
-  const southWallMat = new THREE.MeshStandardMaterial({
-    color: 0x221b18,
-    roughness: 0.88,
-    side: THREE.FrontSide,
-  });
-  const southWainscotMat = new THREE.MeshStandardMaterial({
-    color: 0x3a2114,
-    roughness: 0.65,
-    side: THREE.FrontSide,
-  });
-  const wallSouth = new THREE.Mesh(new THREE.PlaneGeometry(38, 17), southWallMat);
-  wallSouth.position.set(0, 4.3, 18.2);
-  wallSouth.rotation.y = Math.PI;
-  const wainscotSouth = new THREE.Mesh(new THREE.PlaneGeometry(37.8, 5.2), southWainscotMat);
-  wainscotSouth.position.set(0, -1.5, 18.14);
-  wainscotSouth.rotation.y = Math.PI;
+  // 2B. Freeroam-Only South Wall / Exit Sign / No-Flip Poster / Ceiling (lazy-built ONLY when walking!)
+  let freeroamShellBuilt = false;
+  let bottomChairNice: THREE.Group | null = null;
+  const ensureFreeroamShellBuilt = (chairAssets: SharedChairAssets) => {
+    if (freeroamShellBuilt) return;
+    freeroamShellBuilt = true;
+    const southWallMat = makeMat({ color: 0x221b18, roughness: 0.88, side: THREE.FrontSide });
+    const southWainscotMat = makeMat({ color: 0x3a2114, roughness: 0.65, side: THREE.FrontSide });
+    const wallSouth = new THREE.Mesh(new THREE.PlaneGeometry(38, 17), southWallMat);
+    wallSouth.position.set(0, 4.3, 18.2);
+    wallSouth.rotation.y = Math.PI;
+    const wainscotSouth = new THREE.Mesh(new THREE.PlaneGeometry(37.8, 5.2), southWainscotMat);
+    wainscotSouth.position.set(0, -1.5, 18.14);
+    wainscotSouth.rotation.y = Math.PI;
 
-  const exitTex = createExitSignTexture();
-  disposableTextures.push(exitTex);
-  const exitSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.8, 1.5),
-    new THREE.MeshStandardMaterial({
-      map: exitTex,
-      emissive: 0x16a34a,
-      emissiveMap: exitTex,
-      emissiveIntensity: 0.95,
-      side: THREE.FrontSide,
-    }),
-  );
-  exitSign.position.set(0, 7.6, 18.08);
-  exitSign.rotation.y = Math.PI;
+    const exitTex = createExitSignTexture();
+    disposableTextures.push(exitTex);
+    const exitSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(4.8, 1.5),
+      makeMat({
+        map: exitTex,
+        emissive: 0x16a34a,
+        emissiveMap: exitTex,
+        emissiveIntensity: 0.95,
+        side: THREE.FrontSide,
+      }),
+    );
+    exitSign.position.set(0, 7.6, 18.08);
+    exitSign.rotation.y = Math.PI;
 
-  const posterTex = createNoFlipPosterTexture();
-  disposableTextures.push(posterTex);
-  const noFlipPoster = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.6, 3.5),
-    new THREE.MeshStandardMaterial({
-      map: posterTex,
-      roughness: 0.55,
-      side: THREE.FrontSide,
-    }),
-  );
-  noFlipPoster.position.set(0, 4.1, 18.08);
-  noFlipPoster.rotation.y = Math.PI;
+    const posterTex = createNoFlipPosterTexture();
+    disposableTextures.push(posterTex);
+    const noFlipPoster = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.6, 3.5),
+      makeMat({ map: posterTex, roughness: 0.55, side: THREE.FrontSide }),
+    );
+    noFlipPoster.position.set(0, 4.1, 18.08);
+    noFlipPoster.rotation.y = Math.PI;
 
-  const ceiling = new THREE.Mesh(
-    new THREE.PlaneGeometry(38, 35),
-    new THREE.MeshStandardMaterial({
-      color: 0x1a1310,
-      roughness: 0.92,
-      side: THREE.FrontSide,
-    }),
-  );
-  ceiling.position.set(0, 11.4, 1.3);
-  ceiling.rotation.x = Math.PI / 2;
-  group.add(wallSouth, wainscotSouth, exitSign, noFlipPoster, ceiling);
+    const ceiling = new THREE.Mesh(
+      new THREE.PlaneGeometry(38, 35),
+      makeMat({ color: 0x1a1310, roughness: 0.92, side: THREE.FrontSide }),
+    );
+    ceiling.position.set(0, 11.4, 1.3);
+    ceiling.rotation.x = Math.PI / 2;
+    const bottomChairPair = makeChairPair(chairAssets);
+    bottomChairPair.niceChair.position.set(0, 0, 7.85);
+    bottomChairPair.niceChair.rotation.y = Math.PI;
+    bottomChairPair.niceChair.visible = true;
+    bottomChairPair.plasticStool.visible = false;
+    bottomChairNice = bottomChairPair.niceChair;
+    group.add(wallSouth, wainscotSouth, exitSign, noFlipPoster, ceiling, bottomChairPair.niceChair, bottomChairPair.plasticStool);
+  };
 
   // 3. Glowing Kowloon Neon Sign ("九龍雀館 · MAHJONG NOW 24H") mounted high above the Whiteboard!
-  const neonTex = createNeonSignTexture();
+  const neonTex = createNeonSignTexture(isPotato);
   disposableTextures.push(neonTex);
-  const neonMat = new THREE.MeshStandardMaterial({
+  const neonMat = makeMat({
     map: neonTex,
     emissive: 0xff6b9d,
     emissiveMap: neonTex,
     emissiveIntensity: 1.15,
     roughness: 0.3,
-  });
+  }) as THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
   const neonSign = new THREE.Mesh(new THREE.PlaneGeometry(7.8, 2.15), neonMat);
   neonSign.position.set(0, 8.42, -15.05);
   group.add(neonSign);
@@ -523,12 +547,14 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
     wbSurfaceMat.emissiveIntensity = 0.55;
   }
 
-  // 3C. Two Parlor Side Tables + Physical Draggable & Throwable Room Props!
-  const sideTableMat = new THREE.MeshStandardMaterial({ color: 0x4b2b18, roughness: 0.56 });
+  // 3C. Two Parlor Side Tables + Physical Draggable & Throwable Room Props (shared geometries!)
+  const sideTableMat = makeMat({ color: 0x4b2b18, roughness: 0.56 });
+  const sideTableTopGeo = new THREE.BoxGeometry(3.1, 0.26, 4.4);
+  const sideTableLegGeo = new THREE.CylinderGeometry(0.1, 0.08, 4.1, 8);
   for (const sx of [-10.2, 10.2]) {
     const stGroup = new THREE.Group();
     stGroup.position.set(sx, -1.6, -3.8);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.26, 4.4), sideTableMat);
+    const top = new THREE.Mesh(sideTableTopGeo, sideTableMat);
     top.position.y = 1.65;
     stGroup.add(top);
     for (const [lx, lz] of [
@@ -537,7 +563,7 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
       [-1.3, 1.9],
       [1.3, 1.9],
     ] as [number, number][]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.08, 4.1, 8), sideTableMat);
+      const leg = new THREE.Mesh(sideTableLegGeo, sideTableMat);
       leg.position.set(lx, -0.45, lz);
       stGroup.add(leg);
     }
@@ -545,7 +571,9 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
   }
 
   const grabbableProps: GrabbableRoomProp[] = [];
-  let grabbablesBuilt = false;
+  let grabbablesBuiltCount = 0;
+  let propFactoryRef: ((kind: VrChaosPropKind) => THREE.Group) | null = options?.propMeshFactory ?? null;
+  let propFactoryLoading = false;
   const propSpecs: ReadonlyArray<{
     id: string;
     kind: VrChaosPropKind;
@@ -570,12 +598,26 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
     { id: 'room_firecracker', kind: 'firecracker', label: 'Firecrackers', emoji: '🧨', pos: [-9.6, 0.72, -5.2], rotY: 0.4, scale: 0.92 },
   ];
 
-  // Lazy-build the 12 physical chaos props ONLY when Backroom Chaos mode is actually entered!
-  const ensureGrabbablesBuilt = () => {
-    if (grabbablesBuilt) return;
-    grabbablesBuilt = true;
-    for (const spec of propSpecs) {
-      const mesh = createChaosPropMesh(spec.kind);
+  // Stagger-build the 12 physical chaos props (2 per frame, skipped on Potato tier so Frame 1 stays <150ms!)
+  const stepBuildGrabbables = () => {
+    if (isPotato || grabbablesBuiltCount >= propSpecs.length) return;
+    if (!propFactoryRef) {
+      if (!propFactoryLoading) {
+        propFactoryLoading = true;
+        void import('./vrChaosScene')
+          .then((m) => {
+            propFactoryRef = m.createChaosPropMesh;
+          })
+          .catch(() => {
+            propFactoryLoading = false;
+          });
+      }
+      return;
+    }
+    const end = Math.min(propSpecs.length, grabbablesBuiltCount + 2);
+    for (; grabbablesBuiltCount < end; grabbablesBuiltCount += 1) {
+      const spec = propSpecs[grabbablesBuiltCount]!;
+      const mesh = propFactoryRef(spec.kind);
       mesh.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
       mesh.rotation.y = spec.rotY;
       mesh.scale.setScalar(spec.scale);
@@ -600,40 +642,45 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
   };
   let hoveredPropId: string | null = null;
 
-  // 4. Two Swaying Red Silk Parlor Lanterns
+  // 4. Two Swaying Red Silk Parlor Lanterns (shared geometries!)
   const lanterns: THREE.Group[] = [];
-  const lanternRedMat = new THREE.MeshStandardMaterial({
+  const lanternRedMat = makeMat({
     color: 0xd92525,
     emissive: 0x8f140b,
     emissiveIntensity: 0.85,
     roughness: 0.5,
   });
-  const brassMat = new THREE.MeshStandardMaterial({ color: 0xe6bc63, roughness: 0.25, metalness: 0.85 });
+  const brassMat = makeMat({ color: 0xe6bc63, roughness: 0.25, metalness: 0.85 });
+  const lanternCordGeo = new THREE.CylinderGeometry(0.04, 0.04, 2.2, 6);
+  const lanternGlobeGeo = new THREE.SphereGeometry(0.95, isPotato ? 8 : 14, isPotato ? 6 : 12);
+  const lanternCapGeo = new THREE.CylinderGeometry(0.42, 0.48, 0.2, 8);
+  const lanternTasselGeo = new THREE.ConeGeometry(0.16, 0.85, 6);
   for (const lx of [-8.8, 8.8]) {
     const lGroup = new THREE.Group();
     lGroup.position.set(lx, 9.6, -10.5);
-    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.2, 6), brassMat);
+    const cord = new THREE.Mesh(lanternCordGeo, brassMat);
     cord.position.y = -1.1;
-    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.95, 14, 12), lanternRedMat);
+    const globe = new THREE.Mesh(lanternGlobeGeo, lanternRedMat);
     globe.scale.set(1.05, 0.82, 1.05);
     globe.position.y = -2.5;
-    const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.2, 12), brassMat);
+    const capTop = new THREE.Mesh(lanternCapGeo, brassMat);
     capTop.position.y = -1.78;
-    const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.85, 8), brassMat);
+    const tassel = new THREE.Mesh(lanternTasselGeo, brassMat);
     tassel.position.y = -3.65;
     lGroup.add(cord, globe, capTop, tassel);
     group.add(lGroup);
     lanterns.push(lGroup);
   }
 
-  // 5. Spinning Parlor Ceiling Fan (positioned cleanly above Kowloon Neon Sign on both Desktop & Portrait Mobile!)
+  // 5. Spinning Parlor Ceiling Fan (shared blade geometry!)
   const fanPivot = new THREE.Group();
   fanPivot.position.set(0, 9.65, -7.8);
-  const fanHub = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.55, 0.45, 14), brassMat);
+  const fanHub = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.55, 0.45, 10), brassMat);
   fanPivot.add(fanHub);
-  const bladeMat = new THREE.MeshStandardMaterial({ color: 0x5c361d, roughness: 0.55 });
+  const bladeMat = makeMat({ color: 0x5c361d, roughness: 0.55 });
+  const bladeGeo = new THREE.BoxGeometry(3.6, 0.08, 0.56);
   for (let i = 0; i < 4; i += 1) {
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.08, 0.56), bladeMat);
+    const blade = new THREE.Mesh(bladeGeo, bladeMat);
     const a = (i / 4) * Math.PI * 2;
     blade.position.set(Math.cos(a) * 1.95, -0.05, Math.sin(a) * 1.95);
     blade.rotation.y = -a;
@@ -709,13 +756,25 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
   });
   clickablesGroup.add(dimSum);
 
-  // 9. Chairs & Visible Poverty Stools behind Top / Left / Right seats + Table Chip Stacks
+  // 9. Chairs & Visible Poverty Stools behind Top / Left / Right seats (ALL sharing 6 geometries & 4 materials!)
   const brokeSignTex = createBrokeSignTexture();
   disposableTextures.push(brokeSignTex);
+  const sharedChairAssets: SharedChairAssets = {
+    wood: makeMat({ color: 0x4a2916, roughness: 0.5 }),
+    cushion: makeMat({ color: 0x7c1d24, roughness: 0.65 }),
+    redPlastic: makeMat({ color: 0xd92626, roughness: 0.36 }),
+    brokeSignMat: makeMat({ map: brokeSignTex, roughness: 0.7 }),
+    seatGeo: new THREE.BoxGeometry(2.4, 0.28, 2.1),
+    backGeo: new THREE.BoxGeometry(2.4, 2.2, 0.24),
+    legGeo: new THREE.CylinderGeometry(0.09, 0.08, 2.4, 6),
+    topDiscGeo: new THREE.CylinderGeometry(0.95, 0.88, 0.22, 12),
+    stoolLegGeo: new THREE.CylinderGeometry(0.08, 0.06, 2.35, 6),
+    brokeSignGeo: new THREE.BoxGeometry(1.55, 0.58, 0.06),
+  };
   const chairs: Record<ChaosSide, { niceChair: THREE.Group; plasticStool: THREE.Group }> = {
-    top: makeChairPair(brokeSignTex),
-    left: makeChairPair(brokeSignTex),
-    right: makeChairPair(brokeSignTex),
+    top: makeChairPair(sharedChairAssets),
+    left: makeChairPair(sharedChairAssets),
+    right: makeChairPair(sharedChairAssets),
   };
   const chairPos: Record<ChaosSide, { x: number; z: number; rotY: number }> = {
     top: { x: 0, z: -7.85, rotY: 0 },
@@ -731,55 +790,47 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
     group.add(chairs[side].niceChair, chairs[side].plasticStool);
   }
 
-  // Viewer's own empty bottom chair — revealed when standing up in 360° Freeroam!
-  const bottomChairPair = makeChairPair(brokeSignTex);
-  bottomChairPair.niceChair.position.set(0, 0, 7.85);
-  bottomChairPair.niceChair.rotation.y = Math.PI;
-  bottomChairPair.niceChair.visible = false;
-  bottomChairPair.plasticStool.visible = false;
-  group.add(bottomChairPair.niceChair, bottomChairPair.plasticStool);
+  // 10. Roaming 5th NPC: "Boss Ah Fatt" (skipped on Potato tier to cut idle CPU/draw calls)
+  let bossNpc: THREE.Group | null = null;
+  let tray: THREE.Mesh | null = null;
+  let teaCup: THREE.Mesh | null = null;
+  if (!isPotato) {
+    bossNpc = new THREE.Group();
+    const bossSuit = makeMat({ color: 0x3b1f2b, roughness: 0.55 });
+    const bossSkin = makeMat({ color: 0xf4c496, roughness: 0.5 });
+    const bossTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.74, 1.95, 10), bossSuit);
+    bossTorso.position.y = -0.8;
+    const bossHead = new THREE.Mesh(new THREE.SphereGeometry(0.56, 10, 8), bossSkin);
+    bossHead.position.y = 0.68;
+    const bossShades = new THREE.Mesh(
+      new THREE.BoxGeometry(0.86, 0.2, 0.14),
+      makeMat({ color: 0x111114, roughness: 0.2, metalness: 0.6 }),
+    );
+    bossShades.position.set(0, 0.72, 0.52);
+    const bossHat = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.64, 0.72, 0.28, 12),
+      makeMat({ color: 0xd9a02b, roughness: 0.35, metalness: 0.5 }),
+    );
+    bossHat.position.y = 1.24;
+    tray = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.58, 0.52, 0.08, 12),
+      makeMat({ color: 0xd1d5db, roughness: 0.25, metalness: 0.85 }),
+    );
+    tray.position.set(0.65, -0.25, 0.68);
+    teaCup = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.11, 0.28, 8),
+      makeMat({ color: 0xc27b48, roughness: 0.35 }),
+    );
+    teaCup.position.set(0.65, -0.06, 0.68);
+    bossNpc.add(bossTorso, bossHead, bossShades, bossHat, tray, teaCup);
+    bossNpc.position.set(-10.5, -1.65, -10.5);
+    bossNpc.traverse((obj) => {
+      obj.userData.parlorAction = 'boss_npc';
+    });
+    clickablesGroup.add(bossNpc);
+  }
 
-  // 10. Roaming 5th NPC: "Boss Ah Fatt" (Parlor Boss / Loan Shark carrying a Hong Kong Milk-Tea Tray!)
-  const bossNpc = new THREE.Group();
-  const bossSuit = new THREE.MeshStandardMaterial({ color: 0x3b1f2b, roughness: 0.55 });
-  const bossSkin = new THREE.MeshStandardMaterial({ color: 0xf4c496, roughness: 0.5 });
-  const bossTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.74, 1.95, 12), bossSuit);
-  bossTorso.position.y = -0.8;
-  const bossHead = new THREE.Mesh(new THREE.SphereGeometry(0.56, 12, 10), bossSkin);
-  bossHead.position.y = 0.68;
-  const bossShades = new THREE.Mesh(
-    new THREE.BoxGeometry(0.86, 0.2, 0.14),
-    new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.2, metalness: 0.6 }),
-  );
-  bossShades.position.set(0, 0.72, 0.52);
-  const bossHat = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.64, 0.72, 0.28, 14),
-    new THREE.MeshStandardMaterial({ color: 0xd9a02b, roughness: 0.35, metalness: 0.5 }),
-  );
-  bossHat.position.y = 1.24;
-  // Milk tea tray!
-  const tray = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.58, 0.52, 0.08, 14),
-    new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.25, metalness: 0.85 }),
-  );
-  tray.position.set(0.65, -0.25, 0.68);
-  const teaCup = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.11, 0.28, 10),
-    new THREE.MeshStandardMaterial({ color: 0xc27b48, roughness: 0.35 }),
-  );
-  teaCup.position.set(0.65, -0.06, 0.68);
-  bossNpc.add(bossTorso, bossHead, bossShades, bossHat, tray, teaCup);
-  bossNpc.position.set(-10.5, -1.65, -10.5);
-  bossNpc.traverse((obj) => {
-    obj.userData.parlorAction = 'boss_npc';
-  });
-  clickablesGroup.add(bossNpc);
-
-  // 11. Police Raid Siren Lights & Blackout Flashlight — attached lazily ONLY while active so normal shaders compile with 4 fewer lights!
-  let policeRedLight: THREE.PointLight | null = null;
-  let policeBlueLight: THREE.PointLight | null = null;
-  let flashlight: THREE.SpotLight | null = null;
-  let flashlightTarget: THREE.Object3D | null = null;
+  // 11. Zero dynamic light add/remove mid-game (Police Raid & Blackout tint existing scene lights in MahjongTable3D!)
 
   // 12. Riichi Excalibur Aura Ring (dramatic golden burst when someone slams a Riichi stick!)
   const excaliburMat = new THREE.MeshBasicMaterial({
@@ -879,16 +930,20 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
     update(nowMs, dtSec, state) {
       const t = nowMs * 0.001;
 
-      // Sway lanterns gently
-      lanterns.forEach((l, idx) => {
-        l.rotation.z = Math.sin(t * 1.2 + idx * 1.7) * (state.fanCranked ? 0.14 : 0.045);
-      });
+      // Sway lanterns gently (skipped on Potato tier to keep idle frames cheap)
+      if (!isPotato) {
+        lanterns.forEach((l, idx) => {
+          l.rotation.z = Math.sin(t * 1.2 + idx * 1.7) * (state.fanCranked ? 0.14 : 0.045);
+        });
+      }
 
-      // Spin ceiling fan (fast turbo spin when cranked!)
-      fanPivot.rotation.y += dtSec * (state.fanCranked ? 14.5 : 2.8);
+      // Spin ceiling fan (fast turbo spin when cranked; slower on Potato)
+      if (!isPotato || state.fanCranked) {
+        fanPivot.rotation.y += dtSec * (state.fanCranked ? 14.5 : 2.8);
+      }
 
       // Flicker Kowloon neon slightly for lived-in HK parlor charm (dims during Blackout)
-      const neonBase = state.blackoutActive ? 0.12 : 1.05 + Math.sin(t * 7.3) * 0.06;
+      const neonBase = state.blackoutActive ? 0.12 : isPotato ? 1.05 : 1.05 + Math.sin(t * 7.3) * 0.06;
       neonMat.emissiveIntensity = neonBase;
       if (neonGlowLight) neonGlowLight.intensity = state.blackoutActive ? 0.15 : 1.25;
       switchToggle.rotation.x = state.blackoutActive ? 0.55 : -0.45;
@@ -897,9 +952,11 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
       if (luckyCatExcited > 0) {
         luckyCatExcited = Math.max(0, luckyCatExcited - dtSec);
       }
-      const catFreq = luckyCatExcited > 0 ? 18 : 3.6;
-      catPaw.rotation.x = -0.35 + Math.sin(t * catFreq) * (luckyCatExcited > 0 ? 0.65 : 0.35);
-      luckyCat.position.y = 0.29 + (luckyCatExcited > 0 ? Math.abs(Math.sin(t * 12)) * 0.18 : 0);
+      if (!isPotato || luckyCatExcited > 0) {
+        const catFreq = luckyCatExcited > 0 ? 18 : 3.6;
+        catPaw.rotation.x = -0.35 + Math.sin(t * catFreq) * (luckyCatExcited > 0 ? 0.65 : 0.35);
+        luckyCat.position.y = 0.29 + (luckyCatExcited > 0 ? Math.abs(Math.sin(t * 12)) * 0.18 : 0);
+      }
 
       // Dim Sum steamer lid rattle!
       if (dimSumBounce > 0) {
@@ -917,38 +974,44 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
         chairs[side].niceChair.visible = !isBroke;
         chairs[side].plasticStool.visible = isBroke;
       }
-      bottomChairPair.niceChair.visible = Boolean(state.isFreeWalking);
-      if (state.chaosMode) ensureGrabbablesBuilt();
+      if (state.isFreeWalking) {
+        ensureFreeroamShellBuilt(sharedChairAssets);
+      }
+      if (bottomChairNice) {
+        bottomChairNice.visible = Boolean(state.isFreeWalking);
+      }
+      if (state.chaosMode) stepBuildGrabbables();
       grabbablesGroup.visible = state.chaosMode;
 
       // Roaming 5th NPC "Boss Ah Fatt" smooth patrol around the back/sides of the parlor!
-      const patrolAngle = t * 0.24;
-      const px = Math.sin(patrolAngle) * 11.4;
-      const pz = -10.8 + Math.cos(patrolAngle * 2) * 1.8;
-      if (bossSpillTimer > 0) {
-        bossSpillTimer = Math.max(0, bossSpillTimer - dtSec);
-        const bp = 1 - bossSpillTimer / 1.65;
-        const hop = Math.sin(Math.min(1, bp * 2.2) * Math.PI) * 1.1;
-        bossNpc.position.set(px, -1.65 + Math.max(0, hop), pz);
-        bossNpc.rotation.z = Math.sin(t * 28) * 0.2 * (bossSpillTimer / 1.65);
-        // Milk-tea tray & cup go flying into the air before landing back in his hand!
-        const arc = Math.sin(bp * Math.PI);
-        tray.position.set(0.65 + arc * 0.85, -0.25 + arc * 2.6, 0.68 + arc * 0.6);
-        tray.rotation.set(bp * Math.PI * 3, 0, bp * Math.PI * 2);
-        teaCup.position.set(0.65 + arc * 1.1, -0.06 + arc * 3.15, 0.68 + arc * 0.9);
-        teaCup.rotation.set(bp * Math.PI * 4, bp * Math.PI * 2, 0);
-      } else {
-        bossNpc.position.set(px, -1.65 + Math.abs(Math.sin(t * 4.2)) * 0.14, pz);
-        bossNpc.rotation.z = 0;
-        tray.position.set(0.65, -0.25, 0.68);
-        tray.rotation.set(0, 0, 0);
-        teaCup.position.set(0.65, -0.06, 0.68);
-        teaCup.rotation.set(0, 0, 0);
+      if (bossNpc && tray && teaCup) {
+        const patrolAngle = t * 0.24;
+        const px = Math.sin(patrolAngle) * 11.4;
+        const pz = -10.8 + Math.cos(patrolAngle * 2) * 1.8;
+        if (bossSpillTimer > 0) {
+          bossSpillTimer = Math.max(0, bossSpillTimer - dtSec);
+          const bp = 1 - bossSpillTimer / 1.65;
+          const hop = Math.sin(Math.min(1, bp * 2.2) * Math.PI) * 1.1;
+          bossNpc.position.set(px, -1.65 + Math.max(0, hop), pz);
+          bossNpc.rotation.z = Math.sin(t * 28) * 0.2 * (bossSpillTimer / 1.65);
+          const arc = Math.sin(bp * Math.PI);
+          tray.position.set(0.65 + arc * 0.85, -0.25 + arc * 2.6, 0.68 + arc * 0.6);
+          tray.rotation.set(bp * Math.PI * 3, 0, bp * Math.PI * 2);
+          teaCup.position.set(0.65 + arc * 1.1, -0.06 + arc * 3.15, 0.68 + arc * 0.9);
+          teaCup.rotation.set(bp * Math.PI * 4, bp * Math.PI * 2, 0);
+        } else {
+          bossNpc.position.set(px, -1.65 + Math.abs(Math.sin(t * 4.2)) * 0.14, pz);
+          bossNpc.rotation.z = 0;
+          tray.position.set(0.65, -0.25, 0.68);
+          tray.rotation.set(0, 0, 0);
+          teaCup.position.set(0.65, -0.06, 0.68);
+          teaCup.rotation.set(0, 0, 0);
+        }
+        bossNpc.rotation.y = Math.atan2(-px, -pz);
       }
-      bossNpc.rotation.y = Math.atan2(-px, -pz);
 
       // Animate physical grabbable room props only while VR Chaos mode is active!
-      if (state.chaosMode) {
+      if (state.chaosMode && grabbableProps.length > 0) {
         const nowPerf = performance.now();
         for (let i = 0; i < grabbableProps.length; i += 1) {
           const prop = grabbableProps[i]!;
@@ -978,43 +1041,6 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
       // Blackout dims whiteboard lamp slightly too
       if (wbLamp) wbLamp.intensity = state.blackoutActive ? 0.25 : 1.45;
 
-      // Police Raid strobes (skipped on lightweight mobile to avoid synchronous PointLight shader recompiles!)
-      if (state.policeRaidActive && !lightweight) {
-        if (!policeRedLight) {
-          policeRedLight = new THREE.PointLight(0xff1e2d, 0, 26, 1.4);
-          policeRedLight.position.set(-6.5, 6.5, -6.5);
-          policeBlueLight = new THREE.PointLight(0x1e6bff, 0, 26, 1.4);
-          policeBlueLight.position.set(6.5, 6.5, -6.5);
-          group.add(policeRedLight, policeBlueLight);
-        }
-        const flash = Math.sin(t * 18) > 0;
-        policeRedLight.intensity = flash ? 6.5 : 0.4;
-        if (policeBlueLight) policeBlueLight.intensity = flash ? 0.4 : 6.5;
-      } else if (policeRedLight) {
-        group.remove(policeRedLight);
-        if (policeBlueLight) group.remove(policeBlueLight);
-        policeRedLight = null;
-        policeBlueLight = null;
-      }
-
-      // Blackout cursor-tracking Flashlight (lazy-attached ONLY during blackout!)
-      if (state.blackoutActive) {
-        if (!flashlight) {
-          flashlight = new THREE.SpotLight(0xfff4d6, 5.5, 28, Math.PI / 6, 0.5, 1.2);
-          flashlight.position.set(0, 9.5, 7.5);
-          flashlightTarget = new THREE.Object3D();
-          flashlight.target = flashlightTarget;
-          group.add(flashlight, flashlightTarget);
-        }
-        flashlight.intensity = 5.5;
-        flashlightTarget?.position.set(state.pointerNdcX * 6.5, 0.2, -state.pointerNdcY * 5.2);
-      } else if (flashlight) {
-        group.remove(flashlight);
-        if (flashlightTarget) group.remove(flashlightTarget);
-        flashlight = null;
-        flashlightTarget = null;
-      }
-
       // Riichi Excalibur golden aura ring!
       if (excaliburTimer > 0) {
         excaliburTimer = Math.max(0, excaliburTimer - dtSec);
@@ -1029,12 +1055,26 @@ export function createParlorWorld(options?: { lightweight?: boolean }): ParlorWo
       for (const tex of disposableTextures) {
         tex.dispose();
       }
+      const disposedGeos = new Set<THREE.BufferGeometry>();
+      const disposedMats = new Set<THREE.Material>();
       group.traverse((child) => {
         if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
+          if (!disposedGeos.has(child.geometry)) {
+            disposedGeos.add(child.geometry);
+            child.geometry.dispose();
+          }
           const mat = child.material;
-          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-          else mat.dispose();
+          if (Array.isArray(mat)) {
+            mat.forEach((m) => {
+              if (!disposedMats.has(m)) {
+                disposedMats.add(m);
+                m.dispose();
+              }
+            });
+          } else if (!disposedMats.has(mat)) {
+            disposedMats.add(mat);
+            mat.dispose();
+          }
         }
       });
     },

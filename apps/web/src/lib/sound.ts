@@ -1,62 +1,24 @@
+import { soundCore } from './soundCore';
+
 /**
  * Procedural Web Audio synthesizer for authentic physical Mahjong tile acoustics
  * plus slapstick VR Chaos sound effects. Zero external audio assets needed.
  */
 
 class MahjongSoundEngine {
-  private ctx: AudioContext | null = null;
-  private masterLimiter: DynamicsCompressorNode | null = null;
   private parlorReverb: ConvolverNode | null = null;
   private reverbSend: GainNode | null = null;
-  private noiseBuffer: AudioBuffer | null = null;
   private spatialBuses = new Map<string, AudioNode>();
   private recordDest: MediaStreamAudioDestinationNode | null = null;
   private duckListener: ((depth: number, holdMs: number) => void) | null = null;
-  private enabled = true;
   private voiceCalloutsEnabled = false;
-  private gestureUnlocked = false;
-  private lowPowerAudio = false;
-
-  constructor() {
-    if (typeof window !== 'undefined') {
-      const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-      const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-      this.lowPowerAudio = coarse || (mem !== undefined && mem <= 4);
-      const unlock = () => {
-        this.gestureUnlocked = true;
-        if (!this.enabled) return;
-        if (!this.ctx) {
-          const AudioCtx =
-            window.AudioContext ||
-            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-          if (AudioCtx) {
-            try {
-              this.ctx = new AudioCtx();
-            } catch {
-              return;
-            }
-          }
-        }
-        // iOS Safari transitions AudioContext to non-standard 'interrupted' after app switch/calls.
-        if (this.ctx && (this.ctx.state as string) !== 'running' && (this.ctx.state as string) !== 'closed') {
-          void this.ctx.resume().catch(() => {});
-        }
-      };
-      window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
-      window.addEventListener('keydown', unlock, { capture: true, passive: true });
-      window.addEventListener('touchstart', unlock, { capture: true, passive: true });
-    }
-  }
 
   setEnabled(value: boolean): void {
-    this.enabled = value;
-    if (!value && this.ctx && this.ctx.state === 'running') {
-      void this.ctx.suspend().catch(() => {});
-    }
+    soundCore.setEnabled(value);
   }
 
   isEnabled(): boolean {
-    return this.enabled;
+    return soundCore.isEnabled();
   }
 
   setVoiceCalloutsEnabled(value: boolean): void {
@@ -69,7 +31,7 @@ class MahjongSoundEngine {
 
   /** Optional Cantonese/English dramatic callouts ("PENG!", "CHI!", "RIICHI!", "HU!") */
   speakCallout(call: 'pong' | 'chow' | 'kong' | 'riichi' | 'win'): void {
-    if (!this.enabled || !this.voiceCalloutsEnabled || typeof window === 'undefined') return;
+    if (!soundCore.enabled || !this.voiceCalloutsEnabled || typeof window === 'undefined') return;
     if (!('speechSynthesis' in window)) return;
     try {
       const phrases: Record<typeof call, string> = {
@@ -92,14 +54,7 @@ class MahjongSoundEngine {
 
   /** Subtle mobile haptic pulse where supported */
   haptic(ms: number | number[] = 8): void {
-    if (!this.enabled || typeof navigator === 'undefined') return;
-    try {
-      if (typeof navigator.vibrate === 'function') {
-        navigator.vibrate(ms);
-      }
-    } catch {
-      // ignore unsupported browsers
-    }
+    soundCore.haptic(ms);
   }
 
   /** Returns a live MediaStream of all synthesized game audio for the 9:16 15s Clip Recorder! */
@@ -128,29 +83,19 @@ class MahjongSoundEngine {
   }
 
   private getOutputNode(ctx: AudioContext): AudioNode {
-    if (!this.masterLimiter) {
-      const comp = ctx.createDynamicsCompressor();
-      comp.threshold.setValueAtTime(-12, ctx.currentTime);
-      comp.knee.setValueAtTime(16, ctx.currentTime);
-      comp.ratio.setValueAtTime(6, ctx.currentTime);
-      comp.attack.setValueAtTime(0.003, ctx.currentTime);
-      comp.release.setValueAtTime(0.14, ctx.currentTime);
-      comp.connect(ctx.destination);
-      this.masterLimiter = comp;
-    }
-    return this.masterLimiter;
+    return soundCore.getOutputNode(ctx);
   }
 
   private reverbInitializing = false;
 
   /** Procedural 190ms exponentially-decayed stereo Kowloon parlor room impulse response (deferred to idle so first click never stutters!) */
   private getParlorReverbSend(ctx: AudioContext): AudioNode | null {
-    if (this.lowPowerAudio) return null;
+    if (soundCore.lowPowerAudio) return null;
     if (this.reverbSend) return this.reverbSend;
     if (!this.reverbInitializing) {
       this.reverbInitializing = true;
       const buildReverb = () => {
-        if (this.reverbSend || this.ctx !== ctx) return;
+        if (this.reverbSend || soundCore.ctx !== ctx) return;
         try {
           const convolver = ctx.createConvolver();
           const length = Math.floor(ctx.sampleRate * 0.19);
@@ -187,17 +132,7 @@ class MahjongSoundEngine {
   }
 
   private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
-    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
-      return this.noiseBuffer;
-    }
-    const len = Math.floor(ctx.sampleRate * 0.25);
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i += 1) {
-      d[i] = Math.random() * 2 - 1;
-    }
-    this.noiseBuffer = buf;
-    return buf;
+    return soundCore.getNoiseBuffer(ctx);
   }
 
   private routeSpatial(ctx: AudioContext, pan: number, withReverb = true): AudioNode {
@@ -232,27 +167,7 @@ class MahjongSoundEngine {
   }
 
   private getContext(allowSuspended = false): AudioContext | null {
-    if (!this.enabled || typeof window === 'undefined') return null;
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
-    }
-    const ctxState = this.ctx.state as string;
-    if (ctxState === 'closed') {
-      return null;
-    }
-    if (ctxState !== 'running') {
-      void this.ctx.resume().catch(() => {});
-      // Prevent piling up dozens of delayed audio nodes while browser autoplay lock is still active,
-      // but once a user gesture has occurred, let the sound play immediately as AudioContext resumes!
-      if (!allowSuspended && !this.gestureUnlocked) {
-        return null;
-      }
-    }
-    return this.ctx;
+    return soundCore.getContext(allowSuspended);
   }
 
   /** Crisp carved-ivory fingernail tap when selecting a tile */

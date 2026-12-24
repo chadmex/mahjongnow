@@ -1706,3 +1706,126 @@
     display: none;
   }
 }
+
+/* --------------------------------------------------------------------------
+   8. Balanced & Potato-PC Desktop Acceleration (kills WebGL blur readbacks!)
+   -------------------------------------------------------------------------- */
+:root[data-graphics='balanced'],
+:root[data-graphics='potato'] {
+  --mj-blur-disabled: 1;
+}
+
+:root[data-graphics='balanced'] :is(
+  .mj-topbar--game::before,
+  .mj-3d-badge,
+  .mj-3d-zoom-pill,
+  .mj-3d-discard-banner,
+  .mj-last-discard-card,
+  .mj-chaos-dock,
+  .mj-chaos-mobile-dock-bar,
+  .mj-chaos-mobile-backdrop,
+  .mj-chaos-mobile-fab-wrap .mj-btn,
+  .mj-chaos-banner,
+  .mj-parry-prompt,
+  .mj-grab-hint-pill,
+  .mj-hover-world-tip,
+  .mj-turn-bar,
+  .mj-claim-bar,
+  .mj-rack-wrapper,
+  .mj-rack-dock,
+  .mj-spectator-bar,
+  .mj-mobile-menu,
+  .mj-media-popover,
+  .mj-auto-popover,
+  .mj-modal-backdrop,
+  .mj-history-drawer,
+  .mj-drawer-backdrop,
+  .mj-joker-mini-pill,
+  .mj-loanshark-toast,
+  .mj-round-ribbon,
+  .mj-win-cutin,
+  .mj-vr-quick-bar,
+  .mj-table-toast,
+  .mj-coach-bar
+),
+:root[data-graphics='potato'] :is(
+  .mj-topbar--game::before,
+  .mj-3d-badge,
+  .mj-3d-zoom-pill,
+  .mj-3d-discard-banner,
+  .mj-last-discard-card,
+  .mj-chaos-dock,
+  .mj-chaos-mobile-dock-bar,
+  .mj-chaos-mobile-backdrop,
+  .mj-chaos-mobile-fab-wrap .mj-btn,
+  .mj-chaos-banner,
+  .mj-parry-prompt,
+  .mj-grab-hint-pill,
+  .mj-hover-world-tip,
+  .mj-turn-bar,
+  .mj-claim-bar,
+  .mj-rack-wrapper,
+  .mj-rack-dock,
+  .mj-spectator-bar,
+  .mj-mobile-menu,
+  .mj-media-popover,
+  .mj-auto-popover,
+  .mj-modal-backdrop,
+  .mj-history-drawer,
+  .mj-drawer-backdrop,
+  .mj-joker-mini-pill,
+  .mj-loanshark-toast,
+  .mj-round-ribbon,
+  .mj-win-cutin,
+  .mj-vr-quick-bar,
+  .mj-table-toast,
+  .mj-coach-bar
+) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+:root[data-graphics='balanced'] .mj-topbar--game::before,
+:root[data-graphics='potato'] .mj-topbar--game::before {
+  background: rgba(15, 11, 9, 0.94);
+}
+:root[data-graphics='balanced'] :is(.mj-3d-badge, .mj-last-discard-card, .mj-chaos-dock, .mj-vr-quick-bar, .mj-grab-hint-pill),
+:root[data-graphics='potato'] :is(.mj-3d-badge, .mj-last-discard-card, .mj-chaos-dock, .mj-vr-quick-bar, .mj-grab-hint-pill) {
+  background: rgba(16, 12, 9, 0.94);
+}
+:root[data-graphics='balanced'] .mj-rack-tile-btn,
+:root[data-graphics='potato'] .mj-rack-tile-btn {
+  filter: none !important;
+}
+
+/* Potato tier: drop decorative idle animations, fixed landing noise layer & expensive 3D CSS transforms */
+:root[data-graphics='potato'] .mj-landing::before {
+  display: none;
+}
+:root[data-graphics='potato'] :is(.mj-turn-beacon, .mj-live-dot, .mj-item-box, .mj-balatro-flame) {
+  animation: none !important;
+}
+:root[data-graphics='potato'] .mj-table-3d-stage,
+:root[data-graphics='potato'] .mj-table-surface {
+  transform-style: flat !important;
+}
+:root[data-graphics='potato'] .mj-rack-tile-btn .mj-tile {
+  transform: none !important;
+}
+.mj-potato-2d-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 166, 83, 0.45);
+  background: rgba(18, 13, 10, 0.95);
+  color: #f4d38b;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.mj-potato-2d-chip:hover {
+  background: rgba(34, 24, 17, 0.98);
+  border-color: rgba(212, 166, 83, 0.78);
+}

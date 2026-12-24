@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatTileName } from '@mahjongnow/engine';
+import { formatTileName } from '@mahjongnow/engine/tiles';
 import type { TileKind } from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
 import { TileSvg } from './TileSvg';

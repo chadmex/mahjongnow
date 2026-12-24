@@ -28,48 +28,49 @@
   --tile-3d-table-depth: 4.5px;
   --table-3d-tilt: 12deg;
 
-  /* Club Parlor default tokens */
-  --bg-app: #121614;
-  --bg-app-radial: radial-gradient(ellipse at 50% 18%, #212b25 0%, #141916 58%, #0c0f0d 100%);
-  --bg-surface: #191f1c;
-  --bg-surface-elevated: #212925;
-  --bg-surface-muted: #131815;
-  --border-subtle: rgba(218, 198, 158, 0.14);
-  --border-strong: rgba(218, 198, 158, 0.28);
-  --text-primary: #f2ece0;
-  --text-secondary: #bfb9ab;
-  --text-muted: #8a8579;
-  --accent-primary: #21795c;
-  --accent-primary-hover: #1a644c;
-  --accent-primary-fg: #f7f4ec;
-  --accent-warm: #c43a2d;
-  --accent-gold: #cfa556;
-  --accent-gold-bg: rgba(207, 165, 86, 0.14);
-  --stamp-ink: #f06553;
-  --stamp-bg: rgba(214, 58, 43, 0.14);
-  --landing-card-bg: rgba(26, 22, 19, 0.84);
-  --landing-card-hover: rgba(34, 29, 25, 0.95);
-  --landing-card-highlight: rgba(255, 240, 214, 0.09);
-  --landing-aura-primary: rgba(180, 74, 48, 0.22);
-  --landing-aura-secondary: rgba(217, 169, 89, 0.1);
-  --landing-brass-line: rgba(217, 169, 89, 0.38);
-  --landing-chaos-glow: rgba(216, 102, 52, 0.18);
-  --table-frame-bg: linear-gradient(155deg, #5c3a23 0%, #3d2414 38%, #4c2d19 68%, #2a170c 100%);
-  --table-frame-border: rgba(207, 165, 86, 0.36);
-  --table-felt-bg: #154a38;
-  --table-felt-pattern: radial-gradient(ellipse at 50% 42%, rgba(36, 114, 86, 0.34) 0%, rgba(16, 61, 45, 0.72) 66%, rgba(9, 38, 28, 0.96) 100%);
-  --table-center-bg: #10241c;
-  --table-center-border: rgba(207, 165, 86, 0.32);
-  --tile-face-bg: linear-gradient(180deg, #fffdf7 0%, #f3ead7 100%);
-  --tile-face-border: #d7ccb4;
-  --tile-shadow: 0 4px 9px rgba(0, 0, 0, 0.44), 0 1px 2px rgba(0, 0, 0, 0.32);
-  --tile-shadow-hover: 0 14px 26px rgba(0, 0, 0, 0.56);
-  --tile-shadow-selected: 0 18px 34px rgba(0, 0, 0, 0.64), 0 0 0 1.5px rgba(207, 165, 86, 0.65);
-  --rack-bg: linear-gradient(180deg, #362113 0%, #24150c 100%);
-  --rack-border: rgba(207, 165, 86, 0.34);
-  --hud-bg: rgba(18, 22, 20, 0.9);
-  --modal-backdrop: rgba(8, 10, 9, 0.74);
-  --focus-ring: #cfa556;
+  /* Default VR-Chaos Kowloon Parlor tokens match <html data-theme="vr-chaos"> on Frame 0 (zero flash!) */
+  --bg-app: #0f0a09;
+  --bg-app-radial: radial-gradient(ellipse at 50% 22%, #221412 0%, #110b0a 58%, #090605 100%);
+  --bg-surface: #16110e;
+  --bg-surface-elevated: #211914;
+  --bg-surface-muted: #100c09;
+  --border-subtle: rgba(212, 166, 83, 0.16);
+  --border-strong: rgba(212, 166, 83, 0.34);
+  --text-primary: #f3ead8;
+  --text-secondary: #c5b8a2;
+  --text-muted: #8f816d;
+  --accent-primary: #c43025;
+  --accent-primary-hover: #ab271d;
+  --accent-primary-fg: #fbf5ea;
+  --accent-warm: #c43025;
+  --accent-gold: #d4a653;
+  --accent-gold-bg: rgba(212, 166, 83, 0.14);
+  --stamp-ink: #c43025;
+  --stamp-bg: rgba(196, 48, 37, 0.14);
+  --landing-card-bg: #17110d;
+  --landing-card-hover: #221a14;
+  --landing-card-highlight: rgba(243, 234, 216, 0.06);
+  --landing-aura-primary: rgba(196, 48, 37, 0.16);
+  --landing-aura-secondary: rgba(212, 166, 83, 0.1);
+  --landing-brass-line: rgba(212, 166, 83, 0.24);
+  --landing-chaos-glow: rgba(196, 48, 37, 0.24);
+  --table-frame-bg: linear-gradient(155deg, #633e22 0%, #432714 38%, #54331b 68%, #2a170b 100%);
+  --table-frame-border: rgba(212, 166, 83, 0.42);
+  --table-felt-bg: #6e2620;
+  --table-felt-pattern: radial-gradient(ellipse at 50% 42%, rgba(154, 58, 46, 0.36) 0%, rgba(102, 34, 27, 0.74) 66%, rgba(62, 19, 15, 0.96) 100%);
+  --table-center-bg: #17120e;
+  --table-center-border: rgba(212, 166, 83, 0.38);
+  --tile-face-bg: linear-gradient(180deg, #fcf7ec 0%, #eee2cb 100%);
+  --tile-face-border: #d2c4a8;
+  --tile-ivory-side: #dfd0b3;
+  --tile-shadow: 0 4px 10px rgba(0, 0, 0, 0.48), 0 1px 2px rgba(0, 0, 0, 0.36);
+  --tile-shadow-hover: 0 14px 26px rgba(0, 0, 0, 0.6);
+  --tile-shadow-selected: 0 18px 34px rgba(0, 0, 0, 0.68), 0 0 0 1.5px rgba(212, 166, 83, 0.85);
+  --rack-bg: linear-gradient(180deg, #241b15 0%, #140f0b 100%);
+  --rack-border: rgba(212, 166, 83, 0.28);
+  --hud-bg: rgba(16, 12, 9, 0.94);
+  --modal-backdrop: rgba(8, 6, 5, 0.82);
+  --focus-ring: #d4a653;
 }
 
 html,
@@ -664,7 +665,9 @@ input:focus-visible {
 
 .mj-landing.is-chaos .mj-poster-fan__tile--1 {
   transform: translateY(-7px) rotate(3deg);
-  filter: drop-shadow(0 8px 20px rgba(224, 58, 45, 0.35));
+}
+.mj-landing.is-chaos .mj-poster-fan__tile--1 .mj-tile__body {
+  box-shadow: 0 10px 24px rgba(196, 48, 37, 0.38), var(--tile-shadow);
 }
 
 /* Bold Poster Typography */

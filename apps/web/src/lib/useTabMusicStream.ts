@@ -68,12 +68,13 @@ export function useTabMusicStream({
   const listenerOfferStartedAtRef = useRef<number>(0);
   const iceServersRef = useRef<RTCIceServer[]>(getIceServersSync());
 
+  const tabStreamActive = isDj || music?.source === 'tab_stream';
   useEffect(() => {
-    if (!roomCode) return;
+    if (!roomCode || !tabStreamActive) return;
     void getIceServers().then((servers) => {
       iceServersRef.current = servers;
     });
-  }, [roomCode]);
+  }, [roomCode, tabStreamActive]);
   const isListeningRef = useRef(false);
   const volumeRef = useRef<{ vol: number; muted: boolean }>({ vol: 0.55, muted: false });
 

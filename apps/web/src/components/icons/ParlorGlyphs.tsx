@@ -1,6 +1,6 @@
 import React from 'react';
 import type { RankTierId } from '@mahjongnow/engine';
-import { getRankTierById } from '@mahjongnow/engine';
+import { getRankTierById } from '@mahjongnow/engine/ranking';
 
 interface SealProps {
   tierId: RankTierId;

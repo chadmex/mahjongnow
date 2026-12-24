@@ -44,16 +44,53 @@ export function ParlorSponsorSlot({
   const isAads = !customSrc?.trim();
   const [iframeReady, setIframeReady] = useState(variant === 'intermission');
 
-  // Defer third-party ad iframe hydration by 750ms on Landing/Table/Ledger so it never competes
-  // with first paint, WebSocket handshake, or WebGL table initialization!
+  // Defer third-party ad iframe hydration until after page load + idle so it never competes
+  // with first paint, WebSocket handshake, or WebGL table initialization on slow connections!
   useEffect(() => {
     if (variant === 'intermission') {
       setIframeReady(true);
       return;
     }
     setIframeReady(false);
-    const id = window.setTimeout(() => setIframeReady(true), 750);
-    return () => window.clearTimeout(id);
+    let cancelled = false;
+    let idleId: number | null = null;
+    let timerId: number | null = null;
+    const win = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const schedule = () => {
+      if (cancelled) return;
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(() => {
+          if (!cancelled) setIframeReady(true);
+        }, { timeout: 1800 });
+      } else {
+        timerId = window.setTimeout(() => {
+          if (!cancelled) setIframeReady(true);
+        }, 1400);
+      }
+    };
+    if (document.readyState === 'complete') {
+      schedule();
+      return () => {
+        cancelled = true;
+        if (idleId !== null) win.cancelIdleCallback?.(idleId);
+        if (timerId !== null) window.clearTimeout(timerId);
+      };
+    }
+    const onLoad = () => schedule();
+    window.addEventListener('load', onLoad, { once: true });
+    // Safety cap if an external asset stalls window.load
+    timerId = window.setTimeout(() => {
+      if (!cancelled) setIframeReady(true);
+    }, 2600);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('load', onLoad);
+      if (idleId !== null) win.cancelIdleCallback?.(idleId);
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
   }, [variant, src]);
 
   const label =
