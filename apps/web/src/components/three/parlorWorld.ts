@@ -536,7 +536,7 @@ export function createParlorWorld(options?: {
     roughness: 0.3,
   }) as THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
   const neonSign = new THREE.Mesh(new THREE.PlaneGeometry(7.8, 2.15), neonMat);
-  neonSign.position.set(0, 8.42, -15.05);
+  neonSign.position.set(0, 6.75, -14.85);
   group.add(neonSign);
 
   const neonGlowLight = lightweight ? null : new THREE.PointLight(0xff7b47, 2.8, 24, 1.5);
@@ -595,83 +595,88 @@ export function createParlorWorld(options?: {
     strokes: readonly WhiteboardStroke[],
     liveStroke?: WhiteboardStroke | null,
   ) => {
-    // Authentic dark slate Hong Kong parlor chalkboard (黑板)
+    // Bright crisp warm-ivory parlor whiteboard (pops unmistakably against the dark Kowloon wall!)
     const grad = wbCtx.createLinearGradient(0, 0, 0, 512);
-    grad.addColorStop(0, '#18221e');
-    grad.addColorStop(1, '#111815');
+    grad.addColorStop(0, '#f8f4eb');
+    grad.addColorStop(1, '#eae2d0');
     wbCtx.fillStyle = grad;
     wbCtx.fillRect(0, 0, 1024, 512);
 
-    // Hairline inlaid brass chalk border
-    wbCtx.strokeStyle = 'rgba(212, 166, 83, 0.24)';
-    wbCtx.lineWidth = 2;
-    wbCtx.strokeRect(18, 18, 988, 476);
+    // Hairline inlaid brass border
+    wbCtx.strokeStyle = 'rgba(138, 102, 48, 0.35)';
+    wbCtx.lineWidth = 3;
+    wbCtx.strokeRect(16, 16, 992, 480);
 
-    // Subtle chalk ledger header
-    wbCtx.fillStyle = 'rgba(243, 234, 216, 0.52)';
-    wbCtx.font = '700 20px "Noto Serif TC", Georgia, serif';
+    // Bold parlor whiteboard header
+    wbCtx.fillStyle = '#4a321e';
+    wbCtx.font = '800 24px "Noto Serif TC", Georgia, serif';
     wbCtx.textAlign = 'left';
     wbCtx.textBaseline = 'top';
-    wbCtx.fillText('雀館黑板 · PARLOR CHALKBOARD', 34, 28);
+    wbCtx.fillText('雀館白板 · PARLOR WHITEBOARD', 34, 28);
 
     if (strokes.length === 0 && !liveStroke) {
-      wbCtx.fillStyle = 'rgba(243, 234, 216, 0.45)';
-      wbCtx.font = '700 38px "Cormorant Garamond", Georgia, serif';
+      wbCtx.fillStyle = '#2d241c';
+      wbCtx.font = '700 44px "Cormorant Garamond", Georgia, serif';
       wbCtx.textAlign = 'center';
       wbCtx.textBaseline = 'middle';
-      wbCtx.fillText('Click Chalkboard to Write House Notes', 512, 258);
+      wbCtx.fillText('Click Whiteboard to Draw Together', 512, 260);
+      wbCtx.fillStyle = '#8b5e2a';
+      wbCtx.font = '700 20px "IBM Plex Mono", monospace';
+      wbCtx.fillText('LIVE SHARED MARKERS & STAMPS', 512, 326);
     } else {
       for (const st of strokes) drawSingleStroke(st);
       if (liveStroke) drawSingleStroke(liveStroke);
-      wbCtx.fillStyle = 'rgba(212, 166, 83, 0.14)';
-      wbCtx.fillRect(764, 452, 224, 34);
-      wbCtx.fillStyle = 'rgba(243, 234, 216, 0.78)';
-      wbCtx.font = '600 17px "IBM Plex Mono", monospace';
+      wbCtx.fillStyle = 'rgba(138, 102, 48, 0.14)';
+      wbCtx.fillRect(736, 448, 254, 38);
+      wbCtx.fillStyle = '#4a321e';
+      wbCtx.font = '700 18px "IBM Plex Mono", monospace';
       wbCtx.textAlign = 'right';
       wbCtx.textBaseline = 'middle';
-      wbCtx.fillText('WRITE ON CHALKBOARD', 972, 470);
+      wbCtx.fillText('CLICK TO DRAW', 974, 468);
     }
     wbTex.needsUpdate = true;
   };
 
   const wbGroup = new THREE.Group();
-  wbGroup.position.set(0, 4.68, -14.82);
+  // Positioned cleanly in the 3D camera frustum right behind the top player so players see it immediately!
+  wbGroup.position.set(0, 3.15, -13.4);
 
-  // Aged teak wood frame instead of corporate aluminum
+  // Aged teak wood frame
   const wbFrameMat = new THREE.MeshStandardMaterial({
-    color: 0x3f2515,
+    color: 0x4c2d19,
     roughness: 0.48,
     metalness: 0.15,
   });
-  const wbBackFrame = new THREE.Mesh(new THREE.BoxGeometry(10.9, 4.8, 0.24), wbFrameMat);
+  const wbBackFrame = new THREE.Mesh(new THREE.BoxGeometry(10.6, 4.45, 0.24), wbFrameMat);
   wbBackFrame.position.z = -0.06;
   const wbSurfaceMat = new THREE.MeshStandardMaterial({
     map: wbTex,
-    roughness: 0.78,
+    roughness: 0.65,
     metalness: 0.02,
-    emissive: 0x16201c,
+    emissive: 0xffffff,
     emissiveMap: wbTex,
-    emissiveIntensity: 0.22,
+    emissiveIntensity: 0.72,
+    fog: false,
   });
-  const whiteboardMesh = new THREE.Mesh(new THREE.PlaneGeometry(10.4, 4.35), wbSurfaceMat);
+  const whiteboardMesh = new THREE.Mesh(new THREE.PlaneGeometry(10.1, 4.0), wbSurfaceMat);
   whiteboardMesh.position.z = 0.07;
   whiteboardMesh.userData.parlorAction = 'whiteboard';
   wbBackFrame.userData.parlorAction = 'whiteboard';
 
-  // Oiled teak chalk tray + pastel chalk sticks & felt duster
+  // Oiled teak marker tray + bright markers & felt eraser
   const wbTray = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.16, 0.45), wbFrameMat);
-  wbTray.position.set(0, -2.36, 0.22);
+  wbTray.position.set(0, -2.18, 0.22);
   wbTray.userData.parlorAction = 'whiteboard';
   wbGroup.add(wbBackFrame, whiteboardMesh, wbTray);
 
-  const markerColors = [0xf3ead8, 0xe05344, 0xe5be67, 0x5ca987];
+  const markerColors = [0x18181b, 0xc92a22, 0x12704b, 0x1d4ed8];
   markerColors.forEach((hex, idx) => {
     const mk = new THREE.Mesh(
       new THREE.CylinderGeometry(0.055, 0.055, 0.72, 8),
-      new THREE.MeshStandardMaterial({ color: hex, roughness: 0.85 }),
+      new THREE.MeshStandardMaterial({ color: hex, roughness: 0.75 }),
     );
     mk.rotation.z = Math.PI / 2;
-    mk.position.set(-2.2 + idx * 1.05, -2.23, 0.28);
+    mk.position.set(-2.2 + idx * 1.05, -2.05, 0.28);
     mk.userData.parlorAction = 'whiteboard';
     wbGroup.add(mk);
   });
@@ -679,18 +684,18 @@ export function createParlorWorld(options?: {
     new THREE.BoxGeometry(0.7, 0.18, 0.26),
     new THREE.MeshStandardMaterial({ color: 0x4b2e1b, roughness: 0.82 }),
   );
-  eraser.position.set(2.4, -2.22, 0.26);
+  eraser.position.set(2.4, -2.04, 0.26);
   eraser.userData.parlorAction = 'whiteboard';
   wbGroup.add(eraser);
   clickablesGroup.add(wbGroup);
 
-  // Soft overhead whiteboard lamp so drawings stay super bright & readable (emissive boost on mobile skips extra PointLight!)
-  const wbLamp = lightweight ? null : new THREE.PointLight(0xffe8c2, 3.2, 18, 1.4);
+  // Soft overhead whiteboard lamp on high tier; bright self-lit emissive keeps it crisp on all tiers!
+  const wbLamp = lightweight ? null : new THREE.PointLight(0xffe8c2, 2.2, 18, 1.4);
   if (wbLamp) {
-    wbLamp.position.set(0, 5.9, -12.4);
+    wbLamp.position.set(0, 5.2, -11.4);
     group.add(wbLamp);
   } else {
-    wbSurfaceMat.emissiveIntensity = 0.58;
+    wbSurfaceMat.emissiveIntensity = 0.82;
   }
 
   // 3C. Two Parlor Side Tables + Physical Draggable & Throwable Room Props (shared geometries!)
@@ -1011,7 +1016,7 @@ export function createParlorWorld(options?: {
     },
 
     setWhiteboardHover(hovered) {
-      wbSurfaceMat.emissiveIntensity = hovered ? 0.38 : 0.26;
+      wbSurfaceMat.emissiveIntensity = hovered ? 0.94 : lightweight ? 0.82 : 0.72;
     },
 
     pickUpProp(id) {

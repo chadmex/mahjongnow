@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Eraser, Trash2, X } from 'lucide-react';
 import type { WhiteboardStroke } from '@mahjongnow/engine';
 import { soundEngine } from '../lib/sound';
+import '../styles/whiteboard.css';
 
 interface WhiteboardOverlayProps {
   open: boolean;
@@ -15,13 +16,15 @@ interface WhiteboardOverlayProps {
   onClose: () => void;
 }
 
+const BOARD_BG = '#f6f2e8';
+
 const COLORS = [
-  { hex: '#f3ead8', label: 'Chalk Ivory' },
-  { hex: '#e05344', label: 'Vermilion Chalk' },
-  { hex: '#e5be67', label: 'Brass Gold' },
-  { hex: '#5ca987', label: 'Jade Chalk' },
-  { hex: '#7aa7d9', label: 'Porcelain Blue' },
-  { hex: '#18211d', label: 'Slate Eraser' },
+  { hex: '#18181b', label: 'Ink Charcoal' },
+  { hex: '#c92a22', label: 'Vermilion Red' },
+  { hex: '#12704b', label: 'Jade Green' },
+  { hex: '#1d4ed8', label: 'Porcelain Blue' },
+  { hex: '#b8730e', label: 'Brass Gold' },
+  { hex: BOARD_BG, label: 'Eraser' },
 ] as const;
 
 const STAMPS = ['中', '發', '糊', '輸', '莊', '聽'] as const;
@@ -72,7 +75,7 @@ export function WhiteboardOverlay({
   onClose,
 }: WhiteboardOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [color, setColor] = useState<string>('#f3ead8');
+  const [color, setColor] = useState<string>('#18181b');
   const [brushWidth, setBrushWidth] = useState<number>(6);
   const [activeStamp, setActiveStamp] = useState<string | null>(null);
   const drawingRef = useRef<WhiteboardStroke | null>(null);
@@ -88,15 +91,15 @@ export function WhiteboardOverlay({
     const H = canvas.height;
 
     const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, '#18211d');
-    grad.addColorStop(1, '#121916');
+    grad.addColorStop(0, '#f8f4eb');
+    grad.addColorStop(1, '#ede5d5');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
-    ctx.strokeStyle = 'rgba(212, 166, 83, 0.14)';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(138, 102, 48, 0.24)';
+    ctx.lineWidth = 1.5;
     ctx.strokeRect(12, 12, W - 24, H - 24);
-    ctx.fillStyle = 'rgba(243, 234, 216, 0.06)';
+    ctx.fillStyle = 'rgba(42, 30, 18, 0.08)';
     for (let y = 32; y < H - 16; y += 32) {
       for (let x = 32; x < W - 16; x += 32) {
         ctx.fillRect(x, y, 1.5, 1.5);
@@ -150,7 +153,7 @@ export function WhiteboardOverlay({
       soundEngine.playSelect();
       const stampStroke: Omit<WhiteboardStroke, 'guestId' | 'name'> = {
         id: `wb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        color: color === '#f8fafc' ? '#18181b' : color,
+        color: color === BOARD_BG ? '#18181b' : color,
         width: brushWidth,
         points: [pt],
         stamp: activeStamp,
@@ -171,7 +174,7 @@ export function WhiteboardOverlay({
       guestId: localGuestId,
       name: localName,
       color,
-      width: color === '#f8fafc' ? Math.max(16, brushWidth * 2.4) : brushWidth,
+      width: color === BOARD_BG ? Math.max(18, brushWidth * 2.6) : brushWidth,
       points: [pt],
     };
     drawingRef.current = stroke;
@@ -246,8 +249,8 @@ export function WhiteboardOverlay({
       <div className="mj-wb-card">
         <div className="mj-wb-head">
           <div className="mj-wb-title">
-            <strong>Parlor Slate Chalkboard · 雀館黑板</strong>
-            <span>Chalk notes appear live on the back wall for everyone seated</span>
+            <strong>Parlor Whiteboard · 雀館白板</strong>
+            <span>Draw notes &amp; stamps live — synced on the table wall for everyone seated</span>
           </div>
           <button
             type="button"
@@ -275,7 +278,7 @@ export function WhiteboardOverlay({
         <div className="mj-wb-tools">
           <div className="mj-wb-colors" role="radiogroup" aria-label="Marker colors">
             {COLORS.map((c) => {
-              const isEraser = c.hex === '#18211d';
+              const isEraser = c.hex === BOARD_BG;
               const active = !activeStamp && color === c.hex;
               return (
                 <button
@@ -291,7 +294,7 @@ export function WhiteboardOverlay({
                     soundEngine.playSelect();
                   }}
                 >
-                  {isEraser && <Eraser size={13} color="#f3ead8" />}
+                  {isEraser && <Eraser size={13} color="#18181b" />}
                 </button>
               );
             })}

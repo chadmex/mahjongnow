@@ -174,6 +174,9 @@ interface MahjongTable3DProps {
   }) => void;
   onSendWhiteboardStroke?: (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) => void;
   onSendWhiteboardClear?: () => void;
+  whiteboardOpen?: boolean;
+  onToggleWhiteboard?: (open: boolean) => void;
+  whiteboardStrokes?: readonly WhiteboardStroke[];
   onSendReaction?: (emoji: string, label: string) => void;
   onTriggerRaid?: (kind: 'police_raid' | 'blackout' | 'musical_chairs' | 'hot_bomb') => void;
   onRaidHide?: () => void;
@@ -807,6 +810,9 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   onSendPresence,
   onSendWhiteboardStroke,
   onSendWhiteboardClear,
+  whiteboardOpen: externalWhiteboardOpen,
+  onToggleWhiteboard,
+  whiteboardStrokes: externalWhiteboardStrokes,
   onSendReaction,
   onTriggerRaid,
   onRaidHide,
@@ -862,7 +868,13 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   const [armedWeapon, setArmedWeapon] = useState<ArmedChaosWeapon>('slap');
   const [soundboardOpen, setSoundboardOpen] = useState(false);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
-  const [whiteboardOpen, setWhiteboardOpen] = useState(false);
+  const [internalWhiteboardOpen, setInternalWhiteboardOpen] = useState(false);
+  const whiteboardOpen = externalWhiteboardOpen ?? internalWhiteboardOpen;
+  const setWhiteboardOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(whiteboardOpen) : next;
+    if (onToggleWhiteboard) onToggleWhiteboard(resolved);
+    else setInternalWhiteboardOpen(resolved);
+  };
   const [dockTab, setDockTab] = useState<'chaos' | 'rant' | 'roam'>('chaos');
   const [isFreeWalking, setIsFreeWalking] = useState(false);
   const [activeEmote, setActiveEmote] = useState<VrEmoteKind | null>(null);
@@ -909,9 +921,12 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   } | null>(null);
   const [grabAimSide, setGrabAimSide] = useState<ChaosSide | null>(null);
   const [freeroamSpot, setFreeroamSpot] = useState<FreeroamSpot>('seat');
-  const wbStrokes = room.whiteboardStrokes ?? EMPTY_STROKES;
+  const wbStrokes = externalWhiteboardStrokes ?? room.whiteboardStrokes ?? EMPTY_STROKES;
   const wbStrokesRef = useRef<readonly WhiteboardStroke[]>(wbStrokes);
   wbStrokesRef.current = wbStrokes;
+  const potatoWbRedrawRef = useRef<
+    ((strokes: readonly WhiteboardStroke[], live?: WhiteboardStroke | null) => void) | null
+  >(null);
   const discardBackdropDownRef = useRef(false);
   const [localBlackout, setLocalBlackout] = useState(false);
   const [fanCranked, setFanCranked] = useState(false);
@@ -1368,9 +1383,10 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     return () => window.removeEventListener('keydown', onKey);
   }, [chaosMode]);
 
-  // Keep 3D Back-Wall Whiteboard texture live-synced with shared room strokes
+  // Keep 3D Back-Wall Whiteboard texture live-synced with shared room strokes (both full parlor & lean potato board!)
   useEffect(() => {
     parlorWorldRef.current?.redrawWhiteboard(wbStrokes, liveWbStrokeRef.current);
+    potatoWbRedrawRef.current?.(wbStrokes, liveWbStrokeRef.current);
   }, [wbStrokes]);
 
   // Keep 3D Opponents animated with live presence (holding props, aiming, drawing, typing, peeking, roaming & emotes!)
@@ -2389,6 +2405,94 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       rippleLayer,
     );
 
+    // Ultra-lightweight 2-mesh Back-Wall Whiteboard on Potato tier (0 room clutter, always visible & clickable!)
+    let potatoWbGroup: THREE.Group | null = null;
+    let potatoWbFrameMat: THREE.MeshLambertMaterial | null = null;
+    let potatoWbSurfaceMat: THREE.MeshBasicMaterial | null = null;
+    let potatoWbTex: THREE.CanvasTexture | null = null;
+    if (isPotato) {
+      const pCanvas = document.createElement('canvas');
+      pCanvas.width = 512;
+      pCanvas.height = 256;
+      const pCtx = pCanvas.getContext('2d')!;
+      potatoWbTex = new THREE.CanvasTexture(pCanvas);
+      potatoWbTex.colorSpace = THREE.SRGBColorSpace;
+      const repaintPotatoWb = (
+        strokes: readonly WhiteboardStroke[],
+        live?: WhiteboardStroke | null,
+      ) => {
+        pCtx.fillStyle = '#f5f0e5';
+        pCtx.fillRect(0, 0, 512, 256);
+        pCtx.strokeStyle = 'rgba(138, 102, 48, 0.36)';
+        pCtx.lineWidth = 2;
+        pCtx.strokeRect(8, 8, 496, 240);
+        pCtx.fillStyle = '#4a321e';
+        pCtx.font = '700 13px "Noto Serif TC", Georgia, serif';
+        pCtx.textAlign = 'left';
+        pCtx.textBaseline = 'top';
+        pCtx.fillText('雀館白板 · PARLOR WHITEBOARD', 16, 14);
+        const drawStroke = (s: WhiteboardStroke) => {
+          if (s.stamp && s.points[0]) {
+            const [nx, ny] = s.points[0];
+            pCtx.save();
+            pCtx.font = `900 ${Math.round(22 + s.width * 1.5)}px "Noto Serif TC", sans-serif`;
+            pCtx.textAlign = 'center';
+            pCtx.textBaseline = 'middle';
+            pCtx.fillStyle = s.color;
+            pCtx.fillText(s.stamp, nx * 512, ny * 256);
+            pCtx.restore();
+            return;
+          }
+          if (s.points.length === 0) return;
+          pCtx.save();
+          pCtx.strokeStyle = s.color;
+          pCtx.fillStyle = s.color;
+          pCtx.lineWidth = Math.max(2, s.width * 0.72);
+          pCtx.lineCap = 'round';
+          pCtx.lineJoin = 'round';
+          if (s.points.length === 1) {
+            const [nx, ny] = s.points[0]!;
+            pCtx.beginPath();
+            pCtx.arc(nx * 512, ny * 256, pCtx.lineWidth / 2, 0, Math.PI * 2);
+            pCtx.fill();
+          } else {
+            pCtx.beginPath();
+            pCtx.moveTo(s.points[0]![0] * 512, s.points[0]![1] * 256);
+            for (let i = 1; i < s.points.length; i += 1) {
+              pCtx.lineTo(s.points[i]![0] * 512, s.points[i]![1] * 256);
+            }
+            pCtx.stroke();
+          }
+          pCtx.restore();
+        };
+        if (strokes.length === 0 && !live) {
+          pCtx.fillStyle = '#2d241c';
+          pCtx.font = '700 22px Georgia, serif';
+          pCtx.textAlign = 'center';
+          pCtx.textBaseline = 'middle';
+          pCtx.fillText('Click Whiteboard to Draw Together', 256, 134);
+        } else {
+          for (const st of strokes) drawStroke(st);
+          if (live) drawStroke(live);
+        }
+        potatoWbTex!.needsUpdate = true;
+      };
+      potatoWbFrameMat = new THREE.MeshLambertMaterial({ color: 0x4c2d19 });
+      potatoWbSurfaceMat = new THREE.MeshBasicMaterial({ map: potatoWbTex, fog: false });
+      const pFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.6, 4.45, 0.24)), potatoWbFrameMat);
+      pFrame.position.z = -0.06;
+      pFrame.userData.parlorAction = 'whiteboard';
+      const pSurf = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(10.1, 4.0)), potatoWbSurfaceMat);
+      pSurf.position.z = 0.07;
+      pSurf.userData.parlorAction = 'whiteboard';
+      potatoWbGroup = new THREE.Group();
+      potatoWbGroup.position.set(0, 3.15, -13.4);
+      potatoWbGroup.add(pFrame, pSurf);
+      scene.add(potatoWbGroup);
+      potatoWbRedrawRef.current = repaintPotatoWb;
+      repaintPotatoWb(wbStrokesRef.current, liveWbStrokeRef.current);
+    }
+
     // Defer Parlor Room, HDRI, Shaders & VrChaosSystem to lazy chunks so Frame 1 shows the playable table instantly
     // and Potato PCs NEVER download hdriEnvironment, parlorShaders, or parlorWorld!
     let sceneDisposed = false;
@@ -2570,6 +2674,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       const targets: THREE.Object3D[] = [];
       if (diceRef.current) targets.push(...diceRef.current.meshes);
       if (compassBlockRef.current) targets.push(compassBlockRef.current);
+      if (potatoWbGroup) targets.push(potatoWbGroup);
       if (parlorWorldRef.current) {
         targets.push(parlorWorldRef.current.clickablesGroup);
         if (includeGrabbables && chaosModeRef.current && !isPotato) {
@@ -3902,6 +4007,10 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       brassMat.dispose();
       plinthMat.dispose();
       potatoPedestalMat?.dispose();
+      potatoWbFrameMat?.dispose();
+      potatoWbSurfaceMat?.dispose();
+      potatoWbTex?.dispose();
+      potatoWbRedrawRef.current = null;
       hubSideMat.dispose();
       hubTopMat.dispose();
       turnLedMat.dispose();
@@ -7289,6 +7398,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
               onLiveStrokePreview={(live) => {
                 liveWbStrokeRef.current = live;
                 parlorWorldRef.current?.redrawWhiteboard(wbStrokesRef.current, live);
+                potatoWbRedrawRef.current?.(wbStrokesRef.current, live);
               }}
               onClear={() => {
                 liveWbStrokeRef.current = null;

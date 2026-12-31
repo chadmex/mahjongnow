@@ -15,6 +15,7 @@ import {
   MicOff,
   MoreVertical,
   Music,
+  Palette,
   Send,
   SlidersHorizontal,
   Sparkles,
@@ -103,6 +104,9 @@ const DiceThrowDrawer = React.lazy(() =>
 );
 const RoundResultModal = React.lazy(() =>
   import('./RoundResultModal').then((m) => ({ default: m.RoundResultModal })),
+);
+const LazyWhiteboardOverlay = React.lazy(() =>
+  import('./WhiteboardOverlay').then((m) => ({ default: m.WhiteboardOverlay })),
 );
 
 type Renderer = typeof import('./three/MahjongTable3D').MahjongTable3D;
@@ -468,6 +472,26 @@ export function GameTable({
   } | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [callBanner, setCallBanner] = useState<CallBannerState | null>(null);
+  const [whiteboardOpen, setWhiteboardOpen] = useState(false);
+  const [localWbStrokes, setLocalWbStrokes] = useState<WhiteboardStroke[]>([]);
+  const effectiveWbStrokes = onSendWhiteboardStroke ? (room.whiteboardStrokes ?? []) : localWbStrokes;
+  const handleWbStroke = useCallback(
+    (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) => {
+      if (onSendWhiteboardStroke) {
+        onSendWhiteboardStroke(stroke);
+      } else {
+        setLocalWbStrokes((prev) => [
+          ...prev.slice(-149),
+          { ...stroke, guestId: room.viewerGuestId, name: room.viewerName },
+        ]);
+      }
+    },
+    [onSendWhiteboardStroke, room.viewerGuestId, room.viewerName],
+  );
+  const handleWbClear = useCallback(() => {
+    if (onSendWhiteboardClear) onSendWhiteboardClear();
+    else setLocalWbStrokes([]);
+  }, [onSendWhiteboardClear]);
   const [itemCharge, setItemCharge] = useState<number>(2);
   const [finalLapRibbon, setFinalLapRibbon] = useState<{ id: number; remaining: number } | null>(null);
   const [roundRibbon, setRoundRibbon] = useState<{
@@ -2043,6 +2067,24 @@ export function GameTable({
 
           {mediaControls}
 
+          {/* 1-Tap Shared Parlor Whiteboard (Works in 2D, 3D Classic, 3D VR & Potato PC!) */}
+          <button
+            type="button"
+            className={`mj-media-pill ${whiteboardOpen ? 'is-open' : ''}`}
+            onClick={() => {
+              soundEngine.playSelect();
+              setDrawerOpen(false);
+              setMobileMenuOpen(false);
+              setDiceDrawerOpen(false);
+              setWhiteboardOpen((v) => !v);
+            }}
+            aria-pressed={whiteboardOpen}
+            title={pick('Open Shared Parlor Whiteboard', 'Buka Papan Tulis Bersama')}
+          >
+            <Palette size={14} />
+            <span className="mj-media-pill__label">{pick('Board', 'Papan')}</span>
+          </button>
+
           {/* Interactive 3D Dice Throw / Control Tray */}
           {onThrowDice && (
             <div ref={diceMenuRef} className="mj-media-anchor mj-media-anchor--dice">
@@ -2224,6 +2266,18 @@ export function GameTable({
                   ))}
                 </div>
                 <div className="mj-mobile-menu__grid">
+                  <button
+                    type="button"
+                    className="mj-btn mj-btn--secondary mj-btn--sm"
+                    onClick={() => {
+                      soundEngine.playSelect();
+                      setMobileMenuOpen(false);
+                      setWhiteboardOpen((v) => !v);
+                    }}
+                  >
+                    <Palette size={14} />
+                    <span>{pick('Whiteboard', 'Papan Tulis')}</span>
+                  </button>
                   {onThrowDice && (
                     <button
                       type="button"
@@ -2920,8 +2974,11 @@ export function GameTable({
                     onDiscardTile={handleDiscardOrRiichi}
                     onSendChaos={onSendChaos}
                     onSendPresence={onSendPresence}
-                    onSendWhiteboardStroke={onSendWhiteboardStroke}
-                    onSendWhiteboardClear={onSendWhiteboardClear}
+                    onSendWhiteboardStroke={handleWbStroke}
+                    onSendWhiteboardClear={handleWbClear}
+                    whiteboardOpen={whiteboardOpen}
+                    onToggleWhiteboard={setWhiteboardOpen}
+                    whiteboardStrokes={effectiveWbStrokes}
                     onSendReaction={onSendReaction}
                     onTriggerRaid={onTriggerRaid}
                     onRaidHide={onRaidHide}
@@ -3317,6 +3374,20 @@ export function GameTable({
             )}
         </aside>
       </div>
+
+      {!isWebGl3D && whiteboardOpen && (
+        <React.Suspense fallback={null}>
+          <LazyWhiteboardOverlay
+            open={whiteboardOpen}
+            strokes={effectiveWbStrokes}
+            localGuestId={room.viewerGuestId}
+            localName={room.viewerName}
+            onStroke={handleWbStroke}
+            onClear={handleWbClear}
+            onClose={() => setWhiteboardOpen(false)}
+          />
+        </React.Suspense>
+      )}
 
       {hand.phase === 'finished' && hand.result && celebratingHandNum !== hand.handNumber && (
         <React.Suspense fallback={null}>
