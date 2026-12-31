@@ -38,11 +38,12 @@ function readInitialTheme(): ThemeId {
   } catch {
     // ignore storage errors
   }
-  // Instant zero-WebGL default on compact touch mobile devices (0 KB Three.js, instant 60fps 2D Parlor)
+  // Instant zero-WebGL default on compact touch mobile devices AND potato-tier PCs
+  // (0 KB Three.js, 0ms WebGL compile, instant 60fps 2D Parlor)
   if (
     typeof window !== 'undefined' &&
-    Boolean(window.matchMedia?.('(pointer: coarse)').matches) &&
-    window.innerWidth <= 820
+    ((Boolean(window.matchMedia?.('(pointer: coarse)').matches) && window.innerWidth <= 820) ||
+      estimateGraphicsTier('auto') === 'potato')
   ) {
     return 'club';
   }

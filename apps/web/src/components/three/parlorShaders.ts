@@ -316,8 +316,8 @@ export function createGameplayBurstSystem(
   quality: ResolvedGraphicsTier,
   pixelRatio: number,
 ): GameplayBurstSystem {
-  const capacity = quality === 'high' ? 240 : quality === 'balanced' ? 120 : 48;
-  const countScale = quality === 'high' ? 1.0 : quality === 'balanced' ? 0.65 : 0.4;
+  const capacity = quality === 'high' ? 240 : 48;
+  const countScale = quality === 'high' ? 1.0 : quality === 'balanced' ? 0.55 : 0.4;
 
   const positions = new Float32Array(capacity * 3);
   const origins = new Float32Array(capacity * 3);

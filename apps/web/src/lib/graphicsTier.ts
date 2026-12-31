@@ -17,7 +17,7 @@ const SOFTWARE_RENDERER_RE =
   /swiftshader|llvmpipe|softpipe|basic render driver|microsoft basic|software|warp|mesa offscreen|angle.*d3d11.*warp/i;
 
 const POTATO_GPU_RE =
-  /intel(?:\(r\))?\s*(?:hd\s*graphics\s*(?:[2345]\d{2,3}|400|405|500|505|510|515|520|530|5500|4600|4400|4000|3000|2500|2000)?\b|uhd\s*graphics\s*60[05]\b|gma|bay\s*trail|cherry|apollo|gemini|jasper|celeron|pentium)|mali-(?:4\d\d|t\d+|g3\d|g5[127])|adreno(?:\(tm\))?\s*[345]\d\d|adreno(?:\(tm\))?\s*61\d|powervr|radeon(?:\(tm\))?\s*r[2345]\b|vivante|tegra\s*[234]/i;
+  /intel(?:\(r\))?\s*(?:hd\s*graphics\s*(?:[2-6]\d{2,3}|400|405|500|505|510|515|520|530|610|615|620|630|5500|4600|4400|4000|3000|2500|2000)?\b|uhd\s*graphics\s*(?:600|605|610|615|617|620|630)\b|gma|bay\s*trail|cherry|apollo|gemini|jasper|celeron|pentium)|mali-(?:4\d\d|t\d+|g3\d|g5[127])|adreno(?:\(tm\))?\s*[345]\d\d|adreno(?:\(tm\))?\s*61\d|powervr|radeon(?:\(tm\))?\s*(?:r[2-7]\b|vega\s*[23]\b)|angle.*d3d9|vivante|tegra\s*[234]/i;
 
 const INTEGRATED_OR_MOBILE_GPU_RE =
   /intel(?:\(r\))?\s*(?:uhd|iris|hd|graphics)|mesa\s*intel|radeon(?:\(tm\))?\s*(?:vega\s*[3678]|graphics\b)|amd\s*radeon\s*graphics|mali-g|adreno|apple\s*gpu/i;

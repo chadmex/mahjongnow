@@ -327,8 +327,9 @@ export function createParlorWorld(options?: {
   // 1. Parlor Mosaic Tile Floor & Mahogany Table Pedestal + Pedestal Contact-AO Skirt
   const floorTex = createFloorTileTexture();
   disposableTextures.push(floorTex);
+  const isHighQuality = quality === 'high';
   let floorRoughMap: THREE.CanvasTexture | undefined;
-  if (!isPotato) {
+  if (isHighQuality) {
     floorRoughMap = createFloorRoughnessMap();
     disposableTextures.push(floorRoughMap);
   }
@@ -336,17 +337,23 @@ export function createParlorWorld(options?: {
     new THREE.PlaneGeometry(46, 46),
     isPotato
       ? makeMat({ map: floorTex })
-      : makeMat({
-          map: floorTex,
-          roughnessMap: floorRoughMap,
-          roughness: 1.0,
-          metalness: 0.08,
-          envMapIntensity: 0.9,
-        }),
+      : isHighQuality
+        ? makeMat({
+            map: floorTex,
+            roughnessMap: floorRoughMap,
+            roughness: 1.0,
+            metalness: 0.08,
+            envMapIntensity: 0.9,
+          })
+        : makeMat({
+            map: floorTex,
+            roughness: 0.44,
+            metalness: 0.08,
+          }),
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -4.1;
-  floor.receiveShadow = !isPotato;
+  floor.receiveShadow = isHighQuality;
   group.add(floor);
 
   // Static pedestal contact-AO skirt at y = -4.09 (grounds the heavy teak pedestal on the mosaic floor)

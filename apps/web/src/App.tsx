@@ -21,6 +21,7 @@ import {
   verifyStripeCheckout,
 } from './lib/api';
 import { LocaleProvider } from './lib/i18n';
+import { estimateGraphicsTier } from './lib/graphicsTier';
 import { ThemeProvider, useTheme } from './theme/ThemeContext';
 import { LandingView } from './components/LandingView';
 import type { ParlorLedgerTab } from './components/ParlorLedgerModal';
@@ -160,13 +161,13 @@ function MahjongNowApp({
   }, [preloadRoomAndTable]);
 
   // Immediately preload RoomSessionView if landing directly on /room/:code;
-  // on Landing, prefetch RoomSessionView + PracticeTable gently on idle (never WebGL 3D on 2D mobile!).
+  // on Landing, prefetch RoomSessionView + PracticeTable gently on idle (skip on potato PCs & slow networks!).
   useEffect(() => {
     if (roomCode) {
       preloadRoomAndTable(theme.perspective === 'webgl-3d');
       return;
     }
-    if (!shouldPrefetchOnNetwork()) return;
+    if (!shouldPrefetchOnNetwork() || estimateGraphicsTier('auto') === 'potato') return;
     const win = window as unknown as {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;

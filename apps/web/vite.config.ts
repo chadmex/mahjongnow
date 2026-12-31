@@ -27,7 +27,13 @@ export default defineConfig(({ mode }) => {
         },
       },
     ],
+    esbuild: {
+      drop: mode === 'production' ? ['debugger'] : [],
+    },
     build: {
+      target: 'es2020',
+      cssMinify: 'esbuild',
+      modulePreload: { polyfill: false },
       rollupOptions: {
         output: {
           manualChunks(id) {

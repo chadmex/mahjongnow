@@ -65,15 +65,14 @@ import type {
 } from '../../lib/useRoomSocket';
 import type { ChaosSide, VrChaosPropKind, VrChaosSystem } from './vrChaosScene';
 import type { RankOrdinal } from '../../lib/arcadeRank';
-import { createParlorWorld } from './parlorWorld';
+import '../../styles/table3d.css';
 import type { ParlorWorld } from './parlorWorld';
-import { createParlorHdriEnvironment } from './hdriEnvironment';
-import {
-  createGameplayBurstSystem,
-  createParlorDustMotes,
-  createVolumetricLightCone,
+import type { ParlorHdriRig } from './hdriEnvironment';
+import type {
+  GameplayBurstSystem,
+  ParlorDustMotes,
+  VolumetricLightCone,
 } from './parlorShaders';
-import type { GameplayBurstSystem } from './parlorShaders';
 import {
   createBrushedBrassRoughnessMap,
   createContactShadowTexture,
@@ -89,6 +88,24 @@ import {
   getCachedBonusTileFaceMaterial,
   getCachedTileFaceMaterial,
 } from './tileTextures';
+
+let parlorWorldModulePromise: Promise<typeof import('./parlorWorld')> | null = null;
+function loadParlorWorldModule(): Promise<typeof import('./parlorWorld')> {
+  parlorWorldModulePromise ??= import('./parlorWorld');
+  return parlorWorldModulePromise;
+}
+
+let hdriEnvironmentModulePromise: Promise<typeof import('./hdriEnvironment')> | null = null;
+function loadHdriEnvironmentModule(): Promise<typeof import('./hdriEnvironment')> {
+  hdriEnvironmentModulePromise ??= import('./hdriEnvironment');
+  return hdriEnvironmentModulePromise;
+}
+
+let parlorShadersModulePromise: Promise<typeof import('./parlorShaders')> | null = null;
+function loadParlorShadersModule(): Promise<typeof import('./parlorShaders')> {
+  parlorShadersModulePromise ??= import('./parlorShaders');
+  return parlorShadersModulePromise;
+}
 
 const LazyWhiteboardOverlay = lazy(() =>
   import('../WhiteboardOverlay').then((m) => ({ default: m.WhiteboardOverlay })),
@@ -404,6 +421,7 @@ interface FlyingTileAnim {
   startTime: number;
   duration: number;
   revealOnLand?: THREE.Object3D | null;
+  onRevealLand?: (() => void) | null;
   spawnRippleOnLand?: boolean;
   impactSound?: { side: RelSide; isRiichi?: boolean; hasNeighbor?: boolean };
   impactFired?: boolean;
@@ -413,6 +431,91 @@ interface ImpactRipple {
   mesh: THREE.Mesh;
   startTime: number;
   duration: number;
+}
+
+interface DiscardTileMeta {
+  tileId: number;
+  faceMesh: THREE.Mesh;
+  ivoryIdx: number;
+  backIdx: number;
+  x: number;
+  baseY: number;
+  z: number;
+  rotX: number;
+  rotY: number;
+  scale: number;
+  kind: TileKind;
+  hidden: boolean;
+}
+
+const discardMatrixDummy = new THREE.Object3D();
+const discardLocalUp = new THREE.Vector3();
+
+function writeDiscardTileTransform(
+  inst: { ivory: THREE.InstancedMesh; back: THREE.InstancedMesh } | null,
+  meta: DiscardTileMeta,
+  isPotatoTier: boolean,
+  liftY = 0,
+): void {
+  const flatIvoryH = TILE_H * 0.62;
+  const flatBackH = TILE_H * 0.42;
+  const s = meta.scale;
+  const basePosY = meta.baseY + liftY;
+
+  if (meta.hidden) {
+    meta.faceMesh.visible = false;
+    if (inst) {
+      discardMatrixDummy.position.set(meta.x, -10, meta.z);
+      discardMatrixDummy.rotation.set(0, 0, 0);
+      discardMatrixDummy.scale.set(0, 0, 0);
+      discardMatrixDummy.updateMatrix();
+      if (meta.ivoryIdx >= 0) inst.ivory.setMatrixAt(meta.ivoryIdx, discardMatrixDummy.matrix);
+      if (meta.backIdx >= 0) inst.back.setMatrixAt(meta.backIdx, discardMatrixDummy.matrix);
+    }
+    return;
+  }
+
+  discardMatrixDummy.rotation.order = 'YXZ';
+  discardMatrixDummy.rotation.set(meta.rotX, meta.rotY, 0);
+  discardLocalUp.set(0, 1, 0).applyEuler(discardMatrixDummy.rotation);
+
+  const faceLocalY = (isPotatoTier ? TILE_H + 0.004 : flatBackH + flatIvoryH - 0.015) * s;
+  meta.faceMesh.visible = true;
+  meta.faceMesh.rotation.order = 'YXZ';
+  meta.faceMesh.rotation.set(meta.rotX, meta.rotY, 0);
+  meta.faceMesh.position.set(
+    meta.x + discardLocalUp.x * faceLocalY,
+    basePosY + discardLocalUp.y * faceLocalY,
+    meta.z + discardLocalUp.z * faceLocalY,
+  );
+  meta.faceMesh.scale.setScalar(s);
+
+  if (inst) {
+    if (!isPotatoTier) {
+      if (meta.backIdx >= 0) {
+        discardMatrixDummy.position.set(meta.x, basePosY, meta.z);
+        discardMatrixDummy.scale.setScalar(s);
+        discardMatrixDummy.updateMatrix();
+        inst.back.setMatrixAt(meta.backIdx, discardMatrixDummy.matrix);
+      }
+      if (meta.ivoryIdx >= 0) {
+        const ivoryLocalY = (flatBackH - 0.018) * s;
+        discardMatrixDummy.position.set(
+          meta.x + discardLocalUp.x * ivoryLocalY,
+          basePosY + discardLocalUp.y * ivoryLocalY,
+          meta.z + discardLocalUp.z * ivoryLocalY,
+        );
+        discardMatrixDummy.scale.setScalar(s);
+        discardMatrixDummy.updateMatrix();
+        inst.ivory.setMatrixAt(meta.ivoryIdx, discardMatrixDummy.matrix);
+      }
+    } else if (meta.ivoryIdx >= 0) {
+      discardMatrixDummy.position.set(meta.x, basePosY, meta.z);
+      discardMatrixDummy.scale.set(s, s * (TILE_H / flatIvoryH), s);
+      discardMatrixDummy.updateMatrix();
+      inst.ivory.setMatrixAt(meta.ivoryIdx, discardMatrixDummy.matrix);
+    }
+  }
 }
 
 interface PlayerTileEntry {
@@ -454,7 +557,7 @@ function createBeveledTileGroup(options: {
 }): THREE.Group {
   const geos = getSharedTileGeometries(options.quality);
   const isPotato = options.quality === 'potato';
-  const castsShadow = !isPotato;
+  const castsShadow = options.quality === 'high';
   const group = new THREE.Group();
   const ivoryMat = options.dimmed ? options.mats.ivoryDim : options.mats.ivory;
   const backMat = options.mats.back;
@@ -731,6 +834,9 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   const { prefs, updatePrefs } = useTheme();
   const [runtimeTierOverride, setRuntimeTierOverride] = useState<ResolvedGraphicsTier | null>(null);
   const [isSoftwareWebgl, setIsSoftwareWebgl] = useState(false);
+  const [activeTierState, setActiveTierState] = useState<ResolvedGraphicsTier>(() =>
+    estimateGraphicsTier(prefs.graphicsQuality),
+  );
   const [sceneEpoch, setSceneEpoch] = useState(0);
   useEffect(() => {
     setRuntimeTierOverride(null);
@@ -888,9 +994,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   const parryWindowRef = useRef(parryWindow);
   parryWindowRef.current = parryWindow;
   const lastRaidIdRef = useRef<string | null>(null);
-  const discardMetaRef = useRef<
-    Array<{ group: THREE.Group; kind: TileKind; baseY: number }>
-  >([]);
+  const discardMetaRef = useRef<DiscardTileMeta[]>([]);
 
   useEffect(() => {
     const onResize = () => setIsMobileViewport(isCompactPhoneViewport());
@@ -966,6 +1070,9 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   const playerRackGroupRef = useRef<THREE.Group | null>(null);
   const playerFaceMeshesRef = useRef<THREE.Object3D[]>([]);
   const discardsGroupRef = useRef<THREE.Group | null>(null);
+  const discardBodyInstRef = useRef<{ ivory: THREE.InstancedMesh; back: THREE.InstancedMesh } | null>(
+    null,
+  );
   const meldsGroupRef = useRef<THREE.Group | null>(null);
   const meldBodyInstRef = useRef<{ ivory: THREE.InstancedMesh; back: THREE.InstancedMesh } | null>(null);
   const riichiSticksGroupRef = useRef<THREE.Group | null>(null);
@@ -1018,7 +1125,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     key: THREE.DirectionalLight;
     hemi: THREE.HemisphereLight;
     spot: THREE.SpotLight | null;
-    rim: THREE.DirectionalLight;
+    rim: THREE.DirectionalLight | null;
   } | null>(null);
   const burstSystemRef = useRef<GameplayBurstSystem | null>(null);
   const contactAoInstRef = useRef<THREE.InstancedMesh | null>(null);
@@ -1095,7 +1202,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
   const prevHandNumRef = useRef<number>(room.hand?.handNumber ?? 0);
   const prevHistoryIdRef = useRef<number>(0);
   const prevWallCountRef = useRef<number>(room.hand?.wallRemaining ?? 83);
-  const discardMeshMapRef = useRef<Map<number, THREE.Group>>(new Map());
+  const discardMeshMapRef = useRef<Map<number, DiscardTileMeta>>(new Map());
 
   selectedTileIdRef.current = selectedTileId;
   canDiscardRef.current = canDiscard;
@@ -1638,23 +1745,24 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     const isPotato = activeTier === 'potato';
     const isHigh = activeTier === 'high';
     graphicsTierRef.current = activeTier;
+    setActiveTierState(activeTier);
     applyDocumentGraphicsTier(activeTier);
     setIsSoftwareWebgl(gpuProbe.isSoftwareRenderer);
 
     const targetDpr = isPotato
       ? gpuProbe.isSoftwareRenderer
-        ? Math.min(dprRaw, 0.85)
-        : Math.min(dprRaw, 1)
+        ? Math.min(dprRaw, 0.75)
+        : Math.min(dprRaw, 0.9)
       : isHigh
         ? Math.min(dprRaw, 2)
-        : Math.min(dprRaw, coarse ? 1.35 : 1.5);
+        : Math.min(dprRaw, coarse ? 1.15 : 1.25);
     renderer.setPixelRatio(targetDpr);
-    renderer.shadowMap.enabled = !isPotato;
+    renderer.shadowMap.enabled = isHigh;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
-    renderer.shadowMap.needsUpdate = !isPotato;
+    renderer.shadowMap.needsUpdate = isHigh;
     renderer.toneMapping = isPotato ? THREE.NoToneMapping : THREE.AgXToneMapping;
-    renderer.toneMappingExposure = isPotato ? 1.0 : 1.24;
+    renderer.toneMappingExposure = isPotato ? 1.0 : isHigh ? 1.24 : 1.22;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
@@ -1694,24 +1802,16 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x1f171d);
+    scene.background = new THREE.Color(isPotato ? 0x241a18 : isHigh ? 0x1f171d : 0x261d24);
+    scene.fog = null;
     sceneRef.current = scene;
 
-    // Golden-Hour Kowloon Twilight HDRI Sky Dome + Single-Pass Pre-Frame-1 PMREM Bake (High & Balanced)
-    const hdriRig = createParlorHdriEnvironment(renderer, activeTier);
-    const baseEnvIntensity = isHigh ? 0.85 : 0.68;
-    if (!isPotato) {
-      if (hdriRig.envTarget) {
-        scene.environment = hdriRig.envTarget.texture;
-        scene.environmentIntensity = baseEnvIntensity;
-      }
-      if (hdriRig.skyDome) {
-        scene.add(hdriRig.skyDome);
-      }
-      scene.fog = hdriRig.fog;
-    } else {
-      scene.fog = null;
-    }
+    // Lazy HDRI Sky Dome + PMREM Bake on HIGH tier ONLY (Balanced & Potato skip PMREM/HDRI/Fog completely!)
+    const baseEnvIntensity = 0.85;
+    let hdriRig: ParlorHdriRig | null = null;
+    let volumetricCone: VolumetricLightCone | null = null;
+    let dustMotes: ParlorDustMotes | null = null;
+    let burstSystem: GameplayBurstSystem | null = null;
 
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 130);
     cameraRef.current = camera;
@@ -1771,18 +1871,18 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
           };
     sharedMatsRef.current = sharedMats;
 
-    // 4-Light Calibrated Cinema Rig (0 dynamic light add/remove mid-game!)
-    const baseKeyIntensity = isPotato ? 1.15 : isHigh ? 2.35 : 2.25;
-    const baseSpotIntensity = isHigh ? 46 : 42;
-    const baseHemiIntensity = isPotato ? 1.05 : isHigh ? 1.05 : 1.15;
-    const baseRimIntensity = isPotato ? 0.55 : isHigh ? 0.88 : 0.82;
+    // Tier-Calibrated Bright Parlor Lighting Rig (High: 4 lights + soft shadow; Balanced: bright 3 lights, 0 shadow pass; Potato: 2 cheap lights!)
+    const baseKeyIntensity = isPotato ? 1.15 : 2.35;
+    const baseSpotIntensity = 46;
+    const baseHemiIntensity = isHigh ? 1.05 : isPotato ? 1.15 : 1.2;
+    const baseRimIntensity = isHigh ? 0.88 : 0.82;
 
     const keyDirLight = new THREE.DirectionalLight(
-      isPotato ? 0xfff0d6 : 0xffe3ba,
+      isPotato ? 0xfff0d6 : isHigh ? 0xffe3ba : 0xffe6c2,
       baseKeyIntensity,
     );
     keyDirLight.position.set(2.2, 14.0, 3.6);
-    if (!isPotato) {
+    if (isHigh) {
       keyDirLight.castShadow = true;
       keyDirLight.shadow.camera.left = -7.2;
       keyDirLight.shadow.camera.right = 7.2;
@@ -1790,19 +1890,23 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       keyDirLight.shadow.camera.bottom = -7.2;
       keyDirLight.shadow.camera.near = 4;
       keyDirLight.shadow.camera.far = 24;
-      keyDirLight.shadow.mapSize.set(isHigh ? 2048 : 1024, isHigh ? 2048 : 1024);
+      keyDirLight.shadow.mapSize.set(2048, 2048);
       keyDirLight.shadow.bias = -0.00025;
       keyDirLight.shadow.normalBias = 0.022;
-      keyDirLight.shadow.radius = isHigh ? 3.2 : 2.4;
-      keyDirLight.shadow.intensity = isHigh ? 0.58 : 0.52;
+      keyDirLight.shadow.radius = 3.2;
+      keyDirLight.shadow.intensity = 0.58;
     }
     scene.add(keyDirLight);
 
-    const hemiLight = new THREE.HemisphereLight(0xffecd2, 0x5c3824, baseHemiIntensity);
+    const hemiLight = new THREE.HemisphereLight(
+      0xffecd2,
+      isHigh ? 0x5c3824 : 0x68422b,
+      baseHemiIntensity,
+    );
     scene.add(hemiLight);
 
     let overheadSpot: THREE.SpotLight | null = null;
-    if (!isPotato) {
+    if (isHigh) {
       overheadSpot = new THREE.SpotLight(0xffcf87, baseSpotIntensity, 36, Math.PI / 2.65, 0.85, 1.4);
       overheadSpot.position.set(0, 12.8, 0.4);
       overheadSpot.target.position.set(0, 0, 0.2);
@@ -1810,12 +1914,12 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       scene.add(overheadSpot, overheadSpot.target);
     }
 
-    const rimLight = new THREE.DirectionalLight(
-      isPotato ? 0xdceef5 : 0x7ec8d9,
-      baseRimIntensity,
-    );
-    rimLight.position.set(-8.5, 7.5, -10.5);
-    scene.add(rimLight);
+    let rimLight: THREE.DirectionalLight | null = null;
+    if (!isPotato) {
+      rimLight = new THREE.DirectionalLight(0x7ec8d9, baseRimIntensity);
+      rimLight.position.set(-8.5, 7.5, -10.5);
+      scene.add(rimLight);
+    }
     lightsRef.current = { key: keyDirLight, hemi: hemiLight, spot: overheadSpot, rim: rimLight };
 
     // Track all static table frame geometries so cleanup disposes 100% of GPU buffers
@@ -1825,7 +1929,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       return g;
     };
 
-    // Table Felt Surface with Velvet Sheen (High), Roughness Map & Contact AO Map (Baked into Albedo on Potato)
+    // Table Felt Surface (High: Physical Velvet Sheen + Roughness/AO maps; Balanced & Potato: Baked AO albedo, 0 extra samplers!)
     const feltPreset = FELT_PRESETS[prefs.feltColor];
     const feltTex = createFeltTexture(feltPreset.centerHex, feltPreset.edgeHex, activeTier);
     const feltMat = isPotato
@@ -1844,17 +1948,14 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
           })
         : new THREE.MeshStandardMaterial({
             map: feltTex,
-            roughnessMap: createFeltRoughnessMap('balanced'),
-            roughness: 1.0,
+            roughness: 0.88,
             metalness: 0.02,
-            aoMap: createFeltAoMap('balanced'),
-            aoMapIntensity: 0.72,
           });
     feltMatRef.current = feltMat;
 
     const feltMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(11.3, 0.32, 11.3)), feltMat);
     feltMesh.position.y = -0.16;
-    feltMesh.receiveShadow = !isPotato;
+    feltMesh.receiveShadow = isHigh;
     scene.add(feltMesh);
 
     // Lacquered Walnut / Rosewood Wood Grain Rails + Brushed Brass Trim & Corner Brackets
@@ -1874,20 +1975,25 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
           })
         : new THREE.MeshStandardMaterial({
             map: woodTex,
-            roughnessMap: createWoodRoughnessMap('balanced'),
-            roughness: 1.0,
+            roughness: 0.36,
             metalness: 0.06,
           });
     woodMatRef.current = woodMat;
 
     const brassMat = isPotato
       ? new THREE.MeshLambertMaterial({ color: 0xd6b066 })
-      : new THREE.MeshStandardMaterial({
-          color: 0xd6b066,
-          roughnessMap: createBrushedBrassRoughnessMap(),
-          roughness: 1.0,
-          metalness: 0.88,
-        });
+      : isHigh
+        ? new THREE.MeshStandardMaterial({
+            color: 0xd6b066,
+            roughnessMap: createBrushedBrassRoughnessMap(),
+            roughness: 1.0,
+            metalness: 0.88,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: 0xd6b066,
+            roughness: 0.28,
+            metalness: 0.84,
+          });
 
     const plinthMat = isPotato
       ? new THREE.MeshLambertMaterial({ color: 0x16110e })
@@ -1899,8 +2005,20 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
 
     const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.5, 0.52, 12.5)), plinthMat);
     plinth.position.y = -0.34;
-    plinth.receiveShadow = !isPotato;
+    plinth.receiveShadow = isHigh;
     scene.add(plinth);
+
+    // On Potato tier, skip heavy parlorWorld completely and ground the table with a 1-mesh mahogany pedestal!
+    let potatoPedestalMat: THREE.MeshLambertMaterial | null = null;
+    if (isPotato) {
+      potatoPedestalMat = new THREE.MeshLambertMaterial({ color: 0x3b2416 });
+      const potatoPedestal = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(3.4, 3.6, 3.4)),
+        potatoPedestalMat,
+      );
+      potatoPedestal.position.y = -2.32;
+      scene.add(potatoPedestal);
+    }
 
     const railThick = 0.56;
     const railHeight = 0.44;
@@ -1917,8 +2035,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     for (const [rx, rz, geo] of railSpecs) {
       const railMesh = new THREE.Mesh(geo, woodMat);
       railMesh.position.set(rx, 0.05, rz);
-      railMesh.castShadow = !isPotato;
-      railMesh.receiveShadow = !isPotato;
+      railMesh.castShadow = isHigh;
+      railMesh.receiveShadow = isHigh;
       scene.add(railMesh);
     }
 
@@ -1951,7 +2069,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     for (const [cx, cz] of corners) {
       const cap = new THREE.Mesh(cornerGeo, brassMat);
       cap.position.set(cx, 0.055, cz);
-      cap.castShadow = !isPotato;
+      cap.castShadow = isHigh;
       scene.add(cap);
     }
 
@@ -1969,19 +2087,19 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     compassAoMesh.renderOrder = 1;
     scene.add(compassAoMesh);
 
-    // Potato-Only 1-Draw-Call Instanced Contact-AO Shadow Quads under Discards, Melds & Bonuses
+    // Balanced & Potato 1-Draw-Call Instanced Contact-AO Shadow Quads under Discards, Melds & Bonuses (0 shadow-pass cost!)
     let contactAoMat: THREE.MeshBasicMaterial | null = null;
     let contactAoInst: THREE.InstancedMesh | null = null;
-    if (isPotato) {
+    if (!isHigh) {
       const contactAoGeo = trackGeo(new THREE.PlaneGeometry(TILE_W * 1.18, TILE_D * 1.18));
       contactAoGeo.rotateX(-Math.PI / 2);
       contactAoMat = new THREE.MeshBasicMaterial({
         map: createContactShadowTexture(),
         transparent: true,
-        opacity: 0.56,
+        opacity: isPotato ? 0.56 : 0.62,
         depthWrite: false,
       });
-      contactAoInst = new THREE.InstancedMesh(contactAoGeo, contactAoMat, 128);
+      contactAoInst = new THREE.InstancedMesh(contactAoGeo, contactAoMat, 192);
       contactAoInst.frustumCulled = false;
       contactAoInst.count = 0;
       contactAoInst.renderOrder = 1;
@@ -1989,23 +2107,10 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     }
     contactAoInstRef.current = contactAoInst;
 
-    // Volumetric Overhead Lamp Cone, Floating Incense Dust Motes & Gameplay Particle Burst System
-    const volumetricCone = createVolumetricLightCone(activeTier);
-    if (volumetricCone) {
-      scene.add(volumetricCone.mesh);
-    }
-    const dustMotes = createParlorDustMotes(activeTier, targetDpr);
-    if (dustMotes) {
-      scene.add(dustMotes.points);
-    }
-    const burstSystem = createGameplayBurstSystem(activeTier, targetDpr);
-    scene.add(burstSystem.points);
-    burstSystemRef.current = burstSystem;
-
-    // Center Ebony Wind & Wall Compass Block with Brass Bezel (256px on Potato, 512px on Balanced/High)
+    // Center Ebony Wind & Wall Compass Block with Brass Bezel (256px on Potato & Balanced, 512px on High)
     const compassCanvas = document.createElement('canvas');
-    compassCanvas.width = isPotato ? 256 : 512;
-    compassCanvas.height = isPotato ? 256 : 512;
+    compassCanvas.width = isHigh ? 512 : 256;
+    compassCanvas.height = isHigh ? 512 : 256;
     compassCanvasRef.current = compassCanvas;
     const compassTex = new THREE.CanvasTexture(compassCanvas);
     compassTex.colorSpace = THREE.SRGBColorSpace;
@@ -2045,8 +2150,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       hubSideMat,
     ]);
     compassBlock.position.y = 0.08;
-    compassBlock.castShadow = !isPotato;
-    compassBlock.receiveShadow = !isPotato;
+    compassBlock.castShadow = isHigh;
+    compassBlock.receiveShadow = isHigh;
     compassBlock.userData.parlorAction = 'compass_diff';
     scene.add(compassBlock);
     compassBlockRef.current = compassBlock;
@@ -2068,16 +2173,16 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     ): (THREE.MeshStandardMaterial | THREE.MeshLambertMaterial)[] =>
       DIE_BOX_PIPS.map((pips) =>
         isPotato
-          ? new THREE.MeshLambertMaterial({ map: createDieFaceTexture(pips, matId) })
+          ? new THREE.MeshLambertMaterial({ map: createDieFaceTexture(pips, matId, activeTier) })
           : isHigh
             ? new THREE.MeshPhysicalMaterial({
-                map: createDieFaceTexture(pips, matId),
+                map: createDieFaceTexture(pips, matId, activeTier),
                 roughness: matId === 'gold' ? 0.22 : matId === 'jade' ? 0.16 : 0.2,
                 metalness: matId === 'gold' ? 0.62 : 0.04,
                 clearcoat: matId === 'jade' ? 0.9 : 0.75,
               })
             : new THREE.MeshStandardMaterial({
-                map: createDieFaceTexture(pips, matId),
+                map: createDieFaceTexture(pips, matId, activeTier),
                 roughness: matId === 'gold' ? 0.24 : matId === 'jade' ? 0.22 : 0.26,
                 metalness: matId === 'gold' ? 0.6 : 0.04,
               }),
@@ -2111,7 +2216,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       const [rx, ry, rz] = getDieRestEuler(idx === 0 ? 1 : idx === 1 ? 4 : 6, idx === 0 ? 0.38 : -0.28);
       mesh.rotation.set(rx, ry, rz);
       mesh.position.set(dx, dy, dz);
-      mesh.castShadow = !isPotato;
+      mesh.castShadow = isHigh;
       mesh.userData.parlorAction = 'dice_roll';
       if (idx === 2) mesh.visible = false;
       scene.add(mesh);
@@ -2190,9 +2295,9 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     wallIvoryInst.frustumCulled = false;
     wallBackInst.frustumCulled = false;
     wallIvoryInst.castShadow = false;
-    wallIvoryInst.receiveShadow = !isPotato;
-    wallBackInst.castShadow = !isPotato;
-    wallBackInst.receiveShadow = !isPotato;
+    wallIvoryInst.receiveShadow = isHigh;
+    wallBackInst.castShadow = isHigh;
+    wallBackInst.receiveShadow = isHigh;
     // Pre-populate ALL 112 wall tile matrices ONCE in reverse draw order so every turn is O(1) `.count = visibleWallCount`!
     {
       const wallDummy = new THREE.Object3D();
@@ -2222,10 +2327,10 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     const oppBackInst = new THREE.InstancedMesh(sharedTileGeos.standBack, sharedMats.back, 54);
     oppIvoryInst.frustumCulled = false;
     oppBackInst.frustumCulled = false;
-    oppIvoryInst.castShadow = !isPotato;
-    oppIvoryInst.receiveShadow = !isPotato;
-    oppBackInst.castShadow = !isPotato;
-    oppBackInst.receiveShadow = !isPotato;
+    oppIvoryInst.castShadow = isHigh;
+    oppIvoryInst.receiveShadow = isHigh;
+    oppBackInst.castShadow = isHigh;
+    oppBackInst.receiveShadow = isHigh;
     oppIvoryInst.count = 0;
     oppBackInst.count = 0;
     oppRacksGroup.add(oppIvoryInst, oppBackInst);
@@ -2233,15 +2338,28 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
 
     const playerRackGroup = new THREE.Group();
     const discardsGroup = new THREE.Group();
+    const discardIvoryInst = new THREE.InstancedMesh(sharedTileGeos.flatIvory, sharedMats.ivory, 144);
+    const discardBackInst = new THREE.InstancedMesh(sharedTileGeos.flatBack, sharedMats.back, 144);
+    discardIvoryInst.frustumCulled = false;
+    discardBackInst.frustumCulled = false;
+    discardIvoryInst.castShadow = isHigh;
+    discardIvoryInst.receiveShadow = isHigh;
+    discardBackInst.castShadow = false;
+    discardBackInst.receiveShadow = isHigh;
+    discardIvoryInst.count = 0;
+    discardBackInst.count = 0;
+    discardsGroup.add(discardIvoryInst, discardBackInst);
+    discardBodyInstRef.current = { ivory: discardIvoryInst, back: discardBackInst };
+
     const meldsGroup = new THREE.Group();
     const meldIvoryInst = new THREE.InstancedMesh(sharedTileGeos.flatIvory, sharedMats.ivory, 96);
     const meldBackInst = new THREE.InstancedMesh(sharedTileGeos.flatBack, sharedMats.back, 96);
     meldIvoryInst.frustumCulled = false;
     meldBackInst.frustumCulled = false;
-    meldIvoryInst.castShadow = !isPotato;
-    meldIvoryInst.receiveShadow = !isPotato;
+    meldIvoryInst.castShadow = isHigh;
+    meldIvoryInst.receiveShadow = isHigh;
     meldBackInst.castShadow = false;
-    meldBackInst.receiveShadow = !isPotato;
+    meldBackInst.receiveShadow = isHigh;
     meldIvoryInst.count = 0;
     meldBackInst.count = 0;
     meldsGroup.add(meldIvoryInst, meldBackInst);
@@ -2251,7 +2369,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     const chipStacksGroup = new THREE.Group();
     const chipInst = new THREE.InstancedMesh(sharedChipAssets.geo, sharedChipAssets.chipInstMat, 28);
     chipInst.frustumCulled = false;
-    chipInst.castShadow = !isPotato;
+    chipInst.castShadow = isHigh;
     chipInst.count = 0;
     chipStacksGroup.add(chipInst);
     chipInstRef.current = chipInst;
@@ -2271,15 +2389,66 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       rippleLayer,
     );
 
-    // Defer Parlor Room & async VrChaosSystem construction to Frame 2 so Frame 1 shows the playable table instantly!
+    // Defer Parlor Room, HDRI, Shaders & VrChaosSystem to lazy chunks so Frame 1 shows the playable table instantly
+    // and Potato PCs NEVER download hdriEnvironment, parlorShaders, or parlorWorld!
     let sceneDisposed = false;
+    if (isHigh) {
+      void loadHdriEnvironmentModule()
+        .then((mod) => {
+          if (sceneDisposed || sceneRef.current !== scene) return;
+          hdriRig = mod.createParlorHdriEnvironment(renderer, 'high');
+          if (hdriRig.envTarget) {
+            scene.environment = hdriRig.envTarget.texture;
+            scene.environmentIntensity = baseEnvIntensity * (1 - blackoutAlpha * 0.85);
+          }
+          if (hdriRig.skyDome) {
+            scene.add(hdriRig.skyDome);
+          }
+          scene.fog = hdriRig.fog;
+          shadowDirtyRef.current = true;
+        })
+        .catch(() => {
+          // Direct lights illuminate the table cleanly if HDRI chunk fails.
+        });
+    }
+
     let parlorInitRaf = window.requestAnimationFrame(() => {
       parlorInitRaf = 0;
       if (sceneDisposed || sceneRef.current !== scene) return;
-      const parlorWorld = createParlorWorld({ quality: activeTier });
-      scene.add(parlorWorld.group);
-      parlorWorldRef.current = parlorWorld;
-      parlorWorld.redrawWhiteboard(wbStrokesRef.current, liveWbStrokeRef.current);
+
+      if (!isPotato) {
+        void loadParlorWorldModule()
+          .then((mod) => {
+            if (sceneDisposed || sceneRef.current !== scene) return;
+            const parlorWorld = mod.createParlorWorld({ quality: activeTier });
+            scene.add(parlorWorld.group);
+            parlorWorldRef.current = parlorWorld;
+            parlorWorld.redrawWhiteboard(wbStrokesRef.current, liveWbStrokeRef.current);
+            shadowDirtyRef.current = true;
+          })
+          .catch(() => {
+            // Ignore transient chunk load error
+          });
+
+        void loadParlorShadersModule()
+          .then((mod) => {
+            if (sceneDisposed || sceneRef.current !== scene) return;
+            const liveDpr = renderer.getPixelRatio();
+            if (isHigh) {
+              volumetricCone = mod.createVolumetricLightCone('high');
+              if (volumetricCone) scene.add(volumetricCone.mesh);
+              dustMotes = mod.createParlorDustMotes('high', liveDpr);
+              if (dustMotes) scene.add(dustMotes.points);
+            }
+            burstSystem = mod.createGameplayBurstSystem(activeTier, liveDpr);
+            scene.add(burstSystem.points);
+            burstSystemRef.current = burstSystem;
+          })
+          .catch(() => {
+            // Ignore transient chunk load error
+          });
+      }
+
       if (chaosModeRef.current && !chaosSystemRef.current) {
         void loadVrChaosModule()
           .then((mod) => {
@@ -2942,7 +3111,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       renderer.setSize(w, h, false);
       const liveDpr = renderer.getPixelRatio();
       dustMotes?.setPixelRatio(liveDpr);
-      burstSystem.setPixelRatio(liveDpr);
+      burstSystem?.setPixelRatio(liveDpr);
       cachedCanvasRect = renderer.domElement.getBoundingClientRect();
       camera.aspect = w / h;
       if (appliedViewOffsetY !== 0) {
@@ -2983,7 +3152,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         startTime: performance.now(),
         duration: 420,
       });
-      burstSystem.spawnBurst(pos, 0xf6c478, 12, 'slam');
+      burstSystem?.spawnBurst(pos, 0xf6c478, 12, 'slam');
     };
 
     // Adaptive Render Loop (High 60/30fps, Balanced 60/15fps, Potato 30/6fps) + Auto-FPS Watchdog
@@ -3000,7 +3169,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     let smoothViewOffsetY = 0;
     let smoothZoom = tableZoomRef.current;
     let blackoutAlpha = 0;
-    const rimNormalColor = new THREE.Color(isPotato ? 0xdceef5 : 0x7ec8d9);
+    const keyNormalColor = new THREE.Color(isPotato ? 0xfff0d6 : isHigh ? 0xffe3ba : 0xffe6c2);
+    const rimNormalColor = new THREE.Color(0x7ec8d9);
     const rimFinalLapColor = new THREE.Color(0xff6b4a);
     const policeRedColor = new THREE.Color(0xff3838);
     const policeBlueColor = new THREE.Color(0x3b82f6);
@@ -3047,21 +3217,21 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
             : 65;
       if (minIntervalMs > 0 && elapsedMs < minIntervalMs) return;
 
-      // Runtime Auto-FPS Watchdog: if in Auto mode and sustained active FPS drops < 16fps, step down 1 tier cleanly!
+      // Fast Auto-FPS Watchdog: if in Auto mode and sustained active FPS drops < 20fps, step down cleanly within ~1.5s!
       if (
         !watchdogFired &&
         prefs.graphicsQuality === 'auto' &&
         !isPotato &&
         isSceneBusy &&
-        now - loopStartedAt > 2500
+        now - loopStartedAt > 1000
       ) {
-        if (elapsedMs > 62) {
-          if (now - slowWindowStart > 4500) {
+        if (elapsedMs > 50) {
+          if (now - slowWindowStart > 3000) {
             slowWindowStart = now;
             slowActiveFrames = 0;
           }
           slowActiveFrames += 1;
-          if (slowActiveFrames >= 24) {
+          if (slowActiveFrames >= 10) {
             watchdogFired = true;
             setRuntimeTierOverride(isHigh ? 'balanced' : 'potato');
             return;
@@ -3158,27 +3328,38 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
           spot.target.position.z += (tz - spot.target.position.z) * damp(14);
         }
 
-        const nonBlackoutRim = isPoliceRaid
-          ? 1.35
-          : finalLapNow
-            ? Math.max(baseRimIntensity, 1.05)
-            : baseRimIntensity;
-        const targetRim = THREE.MathUtils.lerp(nonBlackoutRim, 0.06, blackoutAlpha);
-        lightsRef.current.rim.intensity += (targetRim - lightsRef.current.rim.intensity) * lightLerp;
-        if (isPoliceRaid) {
+        const rim = lightsRef.current.rim;
+        if (rim) {
+          const nonBlackoutRim = isPoliceRaid
+            ? 1.35
+            : finalLapNow
+              ? Math.max(baseRimIntensity, 1.05)
+              : baseRimIntensity;
+          const targetRim = THREE.MathUtils.lerp(nonBlackoutRim, 0.06, blackoutAlpha);
+          rim.intensity += (targetRim - rim.intensity) * lightLerp;
+          if (isPoliceRaid) {
+            const strobeRed = Math.floor(now / 180) % 2 === 0;
+            rim.color.lerp(strobeRed ? policeRedColor : policeBlueColor, damp(18));
+          } else {
+            rim.color.lerp(finalLapNow ? rimFinalLapColor : rimNormalColor, damp(5));
+          }
+        } else if (isPoliceRaid) {
           const strobeRed = Math.floor(now / 180) % 2 === 0;
-          lightsRef.current.rim.color.lerp(strobeRed ? policeRedColor : policeBlueColor, damp(18));
+          lightsRef.current.key.color.lerp(strobeRed ? policeRedColor : policeBlueColor, damp(14));
         } else {
-          lightsRef.current.rim.color.lerp(finalLapNow ? rimFinalLapColor : rimNormalColor, damp(5));
+          lightsRef.current.key.color.lerp(
+            finalLapNow ? rimFinalLapColor : keyNormalColor,
+            damp(6),
+          );
         }
       }
-      if (!isPotato && hdriRig.envTarget) {
+      if (isHigh && hdriRig?.envTarget) {
         scene.environmentIntensity = baseEnvIntensity * (1 - blackoutAlpha * 0.85);
       }
-      hdriRig.update(nowSec, blackoutAlpha);
+      hdriRig?.update(nowSec, blackoutAlpha);
       volumetricCone?.update(nowSec, blackoutAlpha);
       dustMotes?.update(nowSec, blackoutAlpha);
-      burstSystem.update(nowSec);
+      burstSystem?.update(nowSec);
       parlorWorldRef.current?.update(now, dtSec, {
         chaosMode: inChaos,
         blackoutActive: isBlackout,
@@ -3547,7 +3728,9 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         anim.group.visible = true;
         const rawT = (now - anim.startTime) / anim.duration;
         if (rawT >= 1) {
-          if (anim.revealOnLand) {
+          if (anim.onRevealLand) {
+            anim.onRevealLand();
+          } else if (anim.revealOnLand) {
             anim.revealOnLand.visible = true;
           }
           if (anim.spawnRippleOnLand && !anim.impactFired) {
@@ -3627,9 +3810,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         (rip.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - rt) * 0.65;
       }
 
-      if (!isPotato) {
-        const shadowInterval = isHigh ? 32 : 64;
-        if (shadowDirtyRef.current || (isSceneBusy && now - lastShadowBakeAt >= shadowInterval)) {
+      if (isHigh) {
+        if (shadowDirtyRef.current || (isSceneBusy && now - lastShadowBakeAt >= 32)) {
           renderer.shadowMap.needsUpdate = true;
           shadowDirtyRef.current = false;
           lastShadowBakeAt = now;
@@ -3687,6 +3869,9 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       oppIvoryInst.dispose();
       oppBackInst.dispose();
       oppStandingInstRef.current = null;
+      discardIvoryInst.dispose();
+      discardBackInst.dispose();
+      discardBodyInstRef.current = null;
       meldIvoryInst.dispose();
       meldBackInst.dispose();
       meldBodyInstRef.current = null;
@@ -3716,6 +3901,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       woodMat.dispose();
       brassMat.dispose();
       plinthMat.dispose();
+      potatoPedestalMat?.dispose();
       hubSideMat.dispose();
       hubTopMat.dispose();
       turnLedMat.dispose();
@@ -3725,9 +3911,9 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       contactAoInstRef.current = null;
       volumetricCone?.dispose();
       dustMotes?.dispose();
-      burstSystem.dispose();
+      burstSystem?.dispose();
       burstSystemRef.current = null;
-      hdriRig.dispose();
+      hdriRig?.dispose();
       for (const g of staticGeos) g.dispose();
       sharedMats.ivory.dispose();
       sharedMats.ivoryDim.dispose();
@@ -4263,9 +4449,17 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       }
     }
 
-    // E. Rebuild 4 Perpendicular Face-Up Discard Rivers
+    // E. Rebuild 4 Perpendicular Face-Up Discard Rivers with Instanced Tile Bodies (0 per-turn body allocs!)
     // CRITICAL FIX: Skip entry.claimedBy !== null (and Ron winning tile on reveal) so claimed tiles NEVER duplicate across river + meld!
     disposeDynamicGroup(discardsGroup, sharedMats);
+    const discardInst = discardBodyInstRef.current;
+    if (discardInst && discardInst.ivory.parent !== discardsGroup) {
+      discardsGroup.add(discardInst.ivory, discardInst.back);
+    }
+    const discardGeos = getSharedTileGeometries(activeQuality);
+    const isPotatoDiscard = activeQuality === 'potato';
+    let discardIvoryCount = 0;
+    let discardBackCount = 0;
     discardMeshMapRef.current.clear();
     discardMetaRef.current = [];
 
@@ -4281,12 +4475,21 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     const contactAoDummy = contactAoInst ? new THREE.Object3D() : null;
     let contactAoCount = 0;
     const stampContactAo = (x: number, z: number, rotY: number, scale: number) => {
-      if (!contactAoInst || !contactAoDummy || contactAoCount >= 128) return;
+      if (!contactAoInst || !contactAoDummy || contactAoCount >= 192) return;
       contactAoDummy.position.set(x, 0.003, z);
       contactAoDummy.rotation.set(0, rotY, 0);
       contactAoDummy.scale.set(scale, 1, scale);
       contactAoDummy.updateMatrix();
       contactAoInst.setMatrixAt(contactAoCount++, contactAoDummy.matrix);
+    };
+    const setDiscardHidden = (meta: DiscardTileMeta, hidden: boolean) => {
+      meta.hidden = hidden;
+      writeDiscardTileTransform(discardInst, meta, isPotatoDiscard, 0);
+      if (discardInst) {
+        discardInst.ivory.instanceMatrix.needsUpdate = true;
+        if (!isPotatoDiscard) discardInst.back.instanceMatrix.needsUpdate = true;
+      }
+      if (!hidden) shadowDirtyRef.current = true;
     };
     let latestDiscardWorldPos: THREE.Vector3 | null = null;
     let latestDiscardRotY = 0;
@@ -4343,35 +4546,46 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         const posJitterZ = (((h1 ^ h2) % 1000) / 1000 - 0.5) * 0.014;
 
         const isLatest = entry.tile.id === latestDiscardTileId && hand.phase !== 'finished';
-        const tile = createBeveledTileGroup({
+        const tileRotY = (isSidewaysRiichi ? tf.rotY + Math.PI / 2 : tf.rotY) + yawJitter;
+        const tileRotX = isLatest && chaosModeRef.current ? -0.14 : 0;
+        const tileScale = isLatest && chaosModeRef.current ? discScale * 1.07 : discScale;
+        const baseY = tf.pos.y + (isLatest && chaosModeRef.current ? 0.045 : 0);
+        const worldX = tf.pos.x + posJitterX;
+        const worldZ = tf.pos.z + posJitterZ;
+
+        const faceMat = getCachedTileFaceMaterial({
           kind: entry.tile.kind,
-          faceUp: true,
-          mats: sharedMats,
           showIndex: prefs.showTileIndices,
+          standing: false,
           tsumogiriTint: Boolean(entry.isTsumogiri),
           maxAnisotropy: maxAniso,
           quality: activeQuality,
         });
-        const tileRotY = (isSidewaysRiichi ? tf.rotY + Math.PI / 2 : tf.rotY) + yawJitter;
-        const baseY = tf.pos.y + (isLatest && chaosModeRef.current ? 0.045 : 0);
-        tile.position.set(tf.pos.x + posJitterX, baseY, tf.pos.z + posJitterZ);
-        tile.rotation.order = 'YXZ';
-        tile.rotation.y = tileRotY;
-        // In VR mode, subtly tilt ONLY the latest thrown tile toward the camera (+6% pop) so you instantly spot what was thrown!
-        if (isLatest && chaosModeRef.current) {
-          tile.scale.setScalar(discScale * 1.07);
-          tile.rotation.x = -0.14;
-        } else if (discScale !== 1) {
-          tile.scale.setScalar(discScale);
-        }
-        discardsGroup.add(tile);
-        stampContactAo(tf.pos.x + posJitterX, tf.pos.z + posJitterZ, tileRotY, discScale);
-        discardMeshMapRef.current.set(entry.tile.id, tile);
-        discardMetaRef.current.push({
-          group: tile,
-          kind: entry.tile.kind,
+        const faceMesh = new THREE.Mesh(discardGeos.flatFacePlate, faceMat);
+        discardsGroup.add(faceMesh);
+
+        const ivoryIdx = discardInst && discardIvoryCount < 144 ? discardIvoryCount++ : -1;
+        const backIdx =
+          discardInst && !isPotatoDiscard && discardBackCount < 144 ? discardBackCount++ : -1;
+
+        const meta: DiscardTileMeta = {
+          tileId: entry.tile.id,
+          faceMesh,
+          ivoryIdx,
+          backIdx,
+          x: worldX,
           baseY,
-        });
+          z: worldZ,
+          rotX: tileRotX,
+          rotY: tileRotY,
+          scale: tileScale,
+          kind: entry.tile.kind,
+          hidden: false,
+        };
+        writeDiscardTileTransform(discardInst, meta, isPotatoDiscard, 0);
+        stampContactAo(worldX, worldZ, tileRotY, discScale);
+        discardMeshMapRef.current.set(entry.tile.id, meta);
+        discardMetaRef.current.push(meta);
 
         if (isLatest) {
           latestDiscardWorldPos = tf.pos.clone();
@@ -4381,17 +4595,25 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         }
       }
     }
+    if (discardInst) {
+      discardInst.ivory.count = discardIvoryCount;
+      discardInst.back.count = discardBackCount;
+      discardInst.ivory.instanceMatrix.needsUpdate = true;
+      discardInst.back.instanceMatrix.needsUpdate = true;
+    }
 
     // Re-bind any in-flight discard animations across rebuilds (and cancel flights whose tile was already claimed!)
     const activeAnimsNow = activeAnimsRef.current;
     for (let i = activeAnimsNow.length - 1; i >= 0; i -= 1) {
       const anim = activeAnimsNow[i]!;
       if (anim.tileId === undefined) continue;
-      const freshMesh = discardMeshMapRef.current.get(anim.tileId);
-      if (freshMesh) {
-        freshMesh.visible = false;
-        anim.revealOnLand = freshMesh;
-        anim.endPos.copy(freshMesh.position);
+      const freshMeta = discardMeshMapRef.current.get(anim.tileId);
+      if (freshMeta) {
+        setDiscardHidden(freshMeta, true);
+        anim.revealOnLand = null;
+        anim.onRevealLand = () => setDiscardHidden(freshMeta, false);
+        anim.endPos.set(freshMeta.x, freshMeta.baseY, freshMeta.z);
+        anim.endRot.set(freshMeta.rotX, freshMeta.rotY, 0);
       } else if (anim.spawnRippleOnLand && anim.tileId !== optimisticFlightTileIdRef.current) {
         // Tile was claimed mid-flight — remove ghost flying tile and dispose non-shared materials immediately!
         animLayer.remove(anim.group);
@@ -4733,21 +4955,22 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
           hand.lastDiscard.seat === ev.seat
         ) {
           const disc = hand.lastDiscard;
-          const targetMesh = discardMeshMapRef.current.get(disc.tile.id) ?? null;
+          const targetMeta = discardMeshMapRef.current.get(disc.tile.id) ?? null;
           // Skip duplicate flight if we already launched this exact tile optimistically on frame-0!
           const alreadyOptimistic = optimisticFlightTileIdRef.current === disc.tile.id;
           if (alreadyOptimistic) {
             optimisticFlightTileIdRef.current = null;
             const liveOpt = activeAnimsRef.current.find((a) => a.tileId === disc.tile.id);
-            if (liveOpt && targetMesh) {
-              targetMesh.visible = false;
-              liveOpt.revealOnLand = targetMesh;
-              liveOpt.endPos.copy(targetMesh.position);
-              liveOpt.endRot.set(0, targetMesh.rotation.y, 0);
+            if (liveOpt && targetMeta) {
+              setDiscardHidden(targetMeta, true);
+              liveOpt.revealOnLand = null;
+              liveOpt.onRevealLand = () => setDiscardHidden(targetMeta, false);
+              liveOpt.endPos.set(targetMeta.x, targetMeta.baseY, targetMeta.z);
+              liveOpt.endRot.set(targetMeta.rotX, targetMeta.rotY, 0);
             }
-          } else if (targetMesh) {
+          } else if (targetMeta) {
             hadDiscard = true;
-            targetMesh.visible = false;
+            setDiscardHidden(targetMeta, true);
             const origin = getSideHandOrigin(actorSide);
             const exactStart =
               actorSide === 'bottom'
@@ -4767,13 +4990,14 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
               group: flyingTile,
               tileId: disc.tile.id,
               startPos: exactStart.clone(),
-              endPos: targetMesh.position.clone(),
+              endPos: new THREE.Vector3(targetMeta.x, targetMeta.baseY, targetMeta.z),
               startRot: new THREE.Euler(0.62, origin.rotY + 0.18, 0.12),
-              endRot: new THREE.Euler(targetMesh.rotation.x, targetMesh.rotation.y, 0),
+              endRot: new THREE.Euler(targetMeta.rotX, targetMeta.rotY, 0),
               arcHeight: 1.32,
               startTime: nowMs,
               duration: chaosModeRef.current ? 360 : 310,
-              revealOnLand: targetMesh,
+              revealOnLand: null,
+              onRevealLand: () => setDiscardHidden(targetMeta, false),
               spawnRippleOnLand: true,
               impactSound: {
                 side: actorSide,
@@ -5046,11 +5270,18 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     });
   }, [optimisticDiscard, hand, bottomSeat, prefs.showTileIndices]);
 
-  // Lightweight hover/wait dead-tile elevation without rebuilding 200+ 3D meshes (syncs highlight ring height!)
+  // Lightweight hover/wait dead-tile elevation without rebuilding 200+ 3D meshes (updates instanced discard bodies + face plates!)
   useEffect(() => {
+    const inst = discardBodyInstRef.current;
+    const isPotatoTier = graphicsTierRef.current === 'potato';
     for (const meta of discardMetaRef.current) {
+      if (meta.hidden) continue;
       const lifted = highlightedTileKind !== null && meta.kind === highlightedTileKind;
-      meta.group.position.y = lifted ? meta.baseY + 0.11 : meta.baseY;
+      writeDiscardTileTransform(inst, meta, isPotatoTier, lifted ? 0.11 : 0);
+    }
+    if (inst && discardMetaRef.current.length > 0) {
+      inst.ivory.instanceMatrix.needsUpdate = true;
+      if (!isPotatoTier) inst.back.instanceMatrix.needsUpdate = true;
     }
     if (latestDiscardInfoRef.current) {
       const base = latestDiscardInfoRef.current.baseY;
@@ -7134,7 +7365,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         <div className="mj-right-hud-column">
           {renderFloatingBadge(rightSeat, 'right')}
 
-          {isSoftwareWebgl && onFallbackToClub && (
+          {(isSoftwareWebgl || activeTierState === 'potato') && onFallbackToClub && (
             <button
               type="button"
               className="mj-potato-2d-chip"
@@ -7142,7 +7373,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
                 soundEngine.playSelect();
                 onFallbackToClub();
               }}
-              title="Software WebGL detected — switch to ultra-snappy 2D Fast Mode"
+              title="Switch to ultra-snappy zero-WebGL 2D Fast Mode"
             >
               <Zap size={12} />
               <span>2D Fast Mode</span>

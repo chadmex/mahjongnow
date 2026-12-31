@@ -1256,201 +1256,6 @@
 
 /* Panoramic 3-Seat Top Strip + Bottom-Corner Anchors on Portrait Phones (<= 540px) */
 @media (max-width: 540px) and (orientation: portrait) {
-  .mj-table-viewport.is-full-room-stage .mj-left-hud-column,
-  .mj-table-viewport.is-full-room-stage .mj-right-hud-column {
-    display: contents;
-  }
-
-  .mj-table-viewport.is-full-room-stage :is(.mj-3d-badge--left, .mj-3d-badge--top, .mj-3d-badge--right) {
-    position: absolute;
-    top: 6px;
-    bottom: auto;
-    width: calc((100% - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)) / 3);
-    max-width: none;
-    min-width: 0;
-    padding: 3px 5px 3px 4px;
-    gap: 4px;
-    border-radius: 9px;
-    z-index: 24;
-    align-items: center;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-3d-badge--left {
-    left: max(6px, env(safe-area-inset-left));
-    right: auto;
-    transform: none;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-3d-badge--top {
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
-  }
-  .mj-table-viewport.is-full-room-stage .mj-3d-badge--right {
-    right: max(6px, env(safe-area-inset-right));
-    left: auto;
-    transform: none;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-3d-badge.is-active {
-    border-color: #e5b963;
-    box-shadow: inset 0 -2px 0 #e5b963, 0 4px 12px rgba(0, 0, 0, 0.5);
-  }
-  .mj-table-viewport.is-full-room-stage .mj-3d-badge .mj-wind-medallion {
-    width: 19px;
-    height: 19px;
-    font-size: 10px;
-    flex-shrink: 0;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-3d-badge--top .mj-3d-badge__info,
-  .mj-table-viewport.is-full-room-stage .mj-3d-badge__info {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0;
-    min-width: 0;
-    flex: 1;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-3d-badge__top {
-    width: 100%;
-    min-width: 0;
-    gap: 2px;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-3d-badge__name {
-    font-size: 10.5px;
-    line-height: 1.15;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  /* RESTORE left & right opponent scores on portrait phones! */
-  .mj-table-viewport.is-full-room-stage :is(.mj-3d-badge--left, .mj-3d-badge--right, .mj-3d-badge--top) .mj-3d-badge__meta {
-    display: flex !important;
-    align-items: center;
-    font-size: 9.5px;
-    line-height: 1.1;
-    color: #e2d5be;
-    white-space: nowrap;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-3d-badge :is(.mj-seat-activity-pill, .mj-pill-bot, .mj-rank-pill, .mj-animal-strip) {
-    display: none;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-3d-badge__top > svg,
-  .mj-table-viewport.is-full-room-stage .mj-3d-badge__top > span:first-child:not(.mj-3d-badge__name) {
-    display: none;
-  }
-
-  /* Bottom-Right Thumb-Zone Last Thrown Tile Spotlight (tap to open Big Discard Inspector) */
-  .mj-table-viewport.is-full-room-stage .mj-last-discard-card.is-spotlight {
-    position: absolute;
-    right: max(6px, env(safe-area-inset-right));
-    bottom: calc(var(--mj-bottom-hud-h, 178px) + 8px);
-    top: auto;
-    left: auto;
-    z-index: 26;
-    flex-direction: row;
-    align-items: center;
-    padding: 4px 8px 4px 5px;
-    gap: 6px;
-    border-radius: 10px;
-    max-width: min(168px, 52vw);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.58);
-  }
-  .mj-table-viewport.is-full-room-stage .mj-last-discard-card.is-spotlight .mj-tile--md {
-    --tile-w: 28px;
-    --tile-h: 38px;
-    --tile-radius: 4.5px;
-    --slab-ivory: 1px;
-    --slab-back: 2px;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-last-discard-card__info {
-    min-width: 0;
-    gap: 1px;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-last-discard-card__who {
-    font-size: 9px;
-    max-width: 96px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-last-discard-card__name {
-    font-size: 11px;
-    max-width: 96px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-last-discard-card__recent {
-    display: none;
-  }
-  /* Hide duplicate Last Thrown card while the Claim Bar is displaying the exact same tile! */
-  .mj-game-shell.is-claim-open .mj-last-discard-card {
-    display: none !important;
-  }
-
-  /* Compact icon-only Look Down / Calm toggles tucked neatly above the Last Thrown card */
-  .mj-table-viewport.is-full-room-stage .mj-vr-quick-bar {
-    position: absolute;
-    right: max(6px, env(safe-area-inset-right));
-    bottom: calc(var(--mj-bottom-hud-h, 178px) + 60px);
-    z-index: 26;
-    gap: 5px;
-  }
-  .mj-game-shell.is-claim-open .mj-vr-quick-bar {
-    bottom: calc(var(--mj-bottom-hud-h, 198px) + 8px);
-  }
-  .mj-table-viewport.is-full-room-stage .mj-vr-quick-bar .mj-vr-focus-btn {
-    width: 34px;
-    height: 34px;
-    padding: 0;
-    justify-content: center;
-    background: rgba(16, 12, 9, 0.94);
-  }
-  .mj-table-viewport.is-full-room-stage .mj-vr-quick-bar .mj-vr-focus-btn > span {
-    display: none;
-  }
-
-  /* Bottom-Left Thumb-Zone VR Chaos FAB (never hits left opponent badge or sinks under dock!) */
-  .mj-table-viewport.is-full-room-stage .mj-mobile-chaos-fab {
-    position: absolute;
-    left: max(6px, env(safe-area-inset-left));
-    bottom: calc(var(--mj-bottom-hud-h, 178px) + 8px);
-    top: auto;
-    flex-direction: row;
-    gap: 5px;
-    z-index: 26;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-mobile-fab-btn {
-    width: 36px;
-    height: 36px;
-    font-size: 14px;
-  }
-  @media (max-width: 380px) {
-    .mj-table-viewport.is-full-room-stage .mj-mobile-fab-btn.is-rant {
-      display: none; /* still 1 tap away inside the VR Arsenal sheet */
-    }
-  }
-
-  /* Position ArcadeItemBox above left FAB & hide verbose Table Bounty mini-pill on narrow portrait */
-  .mj-table-viewport.is-full-room-stage .mj-arcade-item-box {
-    position: absolute;
-    left: max(6px, env(safe-area-inset-left));
-    bottom: calc(var(--mj-bottom-hud-h, 178px) + 52px);
-    z-index: 26;
-    width: 40px;
-    height: 40px;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-joker-mini-pill {
-    display: none;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-loanshark-toast {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    bottom: calc(var(--mj-bottom-hud-h, 178px) + 58px);
-    width: min(296px, calc(100% - 16px));
-    z-index: 33;
-  }
 
   /* Transient banners/toasts sit cleanly below the 3-seat top strip (zero collision!) */
   .mj-chat-toast,
@@ -1465,11 +1270,6 @@
   .mj-freeroam-bar.is-360 {
     top: 46px;
     max-width: calc(100% - 16px);
-  }
-  .mj-freeroam-bar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
   }
 
   /* Keep viewer turn bar sleek: hide viewer name text (wind + score stay visible!) */
@@ -1618,49 +1418,6 @@
     padding: 4px 10px;
   }
 
-  /* Landscape 3D HUD: compact spotlight, show side scores, pin VR FAB to bottom-left above dock */
-  .mj-table-viewport.is-full-room-stage :is(.mj-3d-badge--left, .mj-3d-badge--right) .mj-3d-badge__meta {
-    display: flex !important;
-    font-size: 9.5px;
-    color: #e2d5be;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-3d-badge :is(.mj-seat-activity-pill, .mj-pill-bot) {
-    display: none;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-last-discard-card.is-spotlight {
-    padding: 3px 6px 3px 4px;
-    gap: 5px;
-    border-radius: 8px;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-last-discard-card.is-spotlight .mj-tile--md {
-    --tile-w: 24px;
-    --tile-h: 33px;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-last-discard-card__info {
-    min-width: 0;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-last-discard-card__recent {
-    display: none;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-vr-quick-bar .mj-vr-focus-btn {
-    padding: 3px 7px;
-    font-size: 10px;
-  }
-  .mj-game-shell.is-claim-open .mj-last-discard-card {
-    display: none !important;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-mobile-chaos-fab {
-    top: auto;
-    bottom: calc(var(--mj-bottom-hud-h, 96px) + 6px);
-    left: max(8px, env(safe-area-inset-left));
-    flex-direction: row;
-    gap: 5px;
-  }
-  .mj-table-viewport.is-full-room-stage .mj-mobile-fab-btn {
-    width: 34px;
-    height: 34px;
-    font-size: 14px;
-  }
 
   /* Hide ledger sponsor on short landscape so results have full scroll room */
   .mj-ledger-sponsor {
@@ -1789,10 +1546,6 @@
 :root[data-graphics='potato'] .mj-topbar--game::before {
   background: rgba(15, 11, 9, 0.94);
 }
-:root[data-graphics='balanced'] :is(.mj-3d-badge, .mj-last-discard-card, .mj-chaos-dock, .mj-vr-quick-bar, .mj-grab-hint-pill),
-:root[data-graphics='potato'] :is(.mj-3d-badge, .mj-last-discard-card, .mj-chaos-dock, .mj-vr-quick-bar, .mj-grab-hint-pill) {
-  background: rgba(16, 12, 9, 0.94);
-}
 :root[data-graphics='balanced'] .mj-rack-tile-btn,
 :root[data-graphics='potato'] .mj-rack-tile-btn {
   filter: none !important;
@@ -1811,23 +1564,6 @@
 }
 :root[data-graphics='potato'] .mj-rack-tile-btn .mj-tile {
   transform: none !important;
-}
-.mj-potato-2d-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(212, 166, 83, 0.45);
-  background: rgba(18, 13, 10, 0.95);
-  color: #f4d38b;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.mj-potato-2d-chip:hover {
-  background: rgba(34, 24, 17, 0.98);
-  border-color: rgba(212, 166, 83, 0.78);
 }
 
 

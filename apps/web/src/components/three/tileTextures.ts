@@ -154,8 +154,8 @@ function drawTileFaceCanvas(
   showIndex: boolean,
   quality: ResolvedGraphicsTier = 'balanced',
 ): HTMLCanvasElement {
-  // High = 1.5x (384x504), Balanced = 1x (256x336), Potato = 0.75x (192x252 -> ~4x less VRAM & upload cost!)
-  const scale = quality === 'potato' ? 0.75 : quality === 'high' ? 1.5 : 1;
+  // High = 1.35x (346x454), Balanced = 0.85x (218x286), Potato = 0.6x (154x202 -> ~5x less VRAM & upload cost!)
+  const scale = quality === 'potato' ? 0.6 : quality === 'high' ? 1.35 : 0.85;
   const w = 256;
   const h = 336;
   const canvas = document.createElement('canvas');
@@ -654,7 +654,7 @@ function drawBonusTileFaceCanvas(
   bonusKind: AnimalKind | OramaFlowerKind,
   quality: ResolvedGraphicsTier = 'balanced',
 ): HTMLCanvasElement {
-  const scale = quality === 'potato' ? 0.75 : quality === 'high' ? 1.5 : 1;
+  const scale = quality === 'potato' ? 0.6 : quality === 'high' ? 1.35 : 0.85;
   const w = 256;
   const h = 336;
   const canvas = document.createElement('canvas');
@@ -1364,7 +1364,7 @@ export function createFeltTexture(
   quality: ResolvedGraphicsTier = 'balanced',
 ): THREE.CanvasTexture {
   const size = quality === 'high' ? 512 : 256;
-  const cacheKey = `${baseHex}:${vignetteHex}:${size}:${quality === 'potato' ? 'p' : 'n'}`;
+  const cacheKey = `${baseHex}:${vignetteHex}:${size}:${quality === 'high' ? 'h' : 'b'}`;
   const existing = feltTextureCache.get(cacheKey);
   if (existing) return existing;
 
@@ -1379,7 +1379,7 @@ export function createFeltTexture(
   ctx.fillStyle = rad;
   ctx.fillRect(0, 0, size, size);
 
-  if (quality !== 'potato') {
+  if (quality === 'high') {
     const pattern = ctx.createPattern(getFeltWeavePatternCanvas(), 'repeat');
     if (pattern) {
       ctx.fillStyle = pattern;
@@ -1398,8 +1398,8 @@ export function createFeltTexture(
   ctx.lineWidth = 1;
   ctx.strokeRect(inset2, inset2, size - inset2 * 2, size - inset2 * 2);
 
-  // On Potato tier, bake contact AO directly into the felt albedo for 0 extra texture lookups!
-  if (quality === 'potato') {
+  // On Balanced & Potato tiers, bake contact AO directly into the felt albedo for 0 extra texture lookups!
+  if (quality !== 'high') {
     const aoCanvas = drawFeltAoCanvas(size);
     ctx.save();
     ctx.globalCompositeOperation = 'multiply';
@@ -1611,8 +1611,8 @@ export function createWoodTexture(
   baseHex: string,
   quality: ResolvedGraphicsTier = 'balanced',
 ): THREE.CanvasTexture {
-  const w = quality === 'potato' ? 256 : 512;
-  const h = quality === 'potato' ? 64 : 128;
+  const w = quality === 'high' ? 512 : 256;
+  const h = quality === 'high' ? 128 : 64;
   const cacheKey = `${baseHex}:${w}`;
   const existing = woodTextureCache.get(cacheKey);
   if (existing) return existing;
@@ -1664,16 +1664,21 @@ export function createWoodTexture(
 export function createDieFaceTexture(
   pips: number,
   material: DiceMaterialId = 'ivory',
+  quality: ResolvedGraphicsTier = 'balanced',
 ): THREE.CanvasTexture {
-  const cacheKey = `${material}:${pips}`;
+  const pxSize = quality === 'high' ? 128 : 64;
+  const cacheKey = `${material}:${pips}:${pxSize}`;
   const existing = dieFaceTextureCache.get(cacheKey);
   if (existing) return existing;
 
   const s = 128;
   const canvas = document.createElement('canvas');
-  canvas.width = s;
-  canvas.height = s;
+  canvas.width = pxSize;
+  canvas.height = pxSize;
   const ctx = canvas.getContext('2d')!;
+  if (pxSize !== s) {
+    ctx.scale(pxSize / s, pxSize / s);
+  }
 
   const grad = ctx.createLinearGradient(0, 0, s, s);
   if (material === 'jade') {
