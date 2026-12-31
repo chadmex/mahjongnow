@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { WhiteboardStroke } from '@mahjongnow/engine';
 import type { ResolvedGraphicsTier } from '../../lib/graphicsTier';
+import { createContactShadowTexture } from './tileTextures';
 import type { ChaosSide, VrChaosPropKind } from './vrChaosScene';
 
 export interface GrabbableRoomProp {
@@ -183,20 +184,49 @@ function createFloorTileTexture(): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  // Classic retro Hong Kong Cha Chaan Teng / Mahjong Parlor mosaic checker tiles!
+  // Classic retro Hong Kong Cha Chaan Teng / Mahjong Parlor mosaic checker tiles (lifted for AgX!)
   const step = 64;
   for (let y = 0; y < size; y += step) {
     for (let x = 0; x < size; x += step) {
       const even = ((x / step) + (y / step)) % 2 === 0;
-      ctx.fillStyle = even ? '#26332c' : '#1b221f';
+      ctx.fillStyle = even ? '#3b5247' : '#2a332e';
       ctx.fillRect(x, y, step, step);
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x + 1, y + 1, step - 2, step - 2);
+      ctx.strokeStyle = '#696256';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x + 1.5, y + 1.5, step - 3, step - 3);
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(9, 9);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createFloorRoughnessMap(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Matte grout base (228) vs glazed ceramic mosaic squares (72..88)
+  ctx.fillStyle = 'rgb(228, 228, 228)';
+  ctx.fillRect(0, 0, size, size);
+  const step = 64;
+  for (let y = 0; y < size; y += step) {
+    for (let x = 0; x < size; x += step) {
+      const even = ((x / step) + (y / step)) % 2 === 0;
+      const v = even ? 72 : 88;
+      ctx.fillStyle = `rgb(${v}, ${v}, ${v})`;
+      ctx.fillRect(x + 3, y + 3, step - 6, step - 6);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.channel = 0;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(9, 9);
@@ -294,47 +324,120 @@ export function createParlorWorld(options?: {
 
   const disposableTextures: THREE.Texture[] = [];
 
-  // 1. Parlor Mosaic Tile Floor & Mahogany Table Pedestal
+  // 1. Parlor Mosaic Tile Floor & Mahogany Table Pedestal + Pedestal Contact-AO Skirt
   const floorTex = createFloorTileTexture();
   disposableTextures.push(floorTex);
+  let floorRoughMap: THREE.CanvasTexture | undefined;
+  if (!isPotato) {
+    floorRoughMap = createFloorRoughnessMap();
+    disposableTextures.push(floorRoughMap);
+  }
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(46, 46),
-    makeMat({ map: floorTex, roughness: 0.78, metalness: 0.06 }),
+    isPotato
+      ? makeMat({ map: floorTex })
+      : makeMat({
+          map: floorTex,
+          roughnessMap: floorRoughMap,
+          roughness: 1.0,
+          metalness: 0.08,
+          envMapIntensity: 0.9,
+        }),
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -4.1;
-  floor.receiveShadow = !lightweight;
+  floor.receiveShadow = !isPotato;
   group.add(floor);
 
+  // Static pedestal contact-AO skirt at y = -4.09 (grounds the heavy teak pedestal on the mosaic floor)
+  const pedestalAoSkirt = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.6, 5.6),
+    new THREE.MeshBasicMaterial({
+      map: createContactShadowTexture(),
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+    }),
+  );
+  pedestalAoSkirt.rotation.x = -Math.PI / 2;
+  pedestalAoSkirt.position.y = -4.09;
+  group.add(pedestalAoSkirt);
+
   // Heavy teak table pedestal under the mahjong table so it never floats in mid-air!
-  const pedestalMat = makeMat({ color: 0x24160e, roughness: 0.6 });
+  const pedestalMat = makeMat({ color: 0x422818, roughness: 0.58 });
   const pedestal = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.6, 3.4), pedestalMat);
   pedestal.position.y = -2.32;
   group.add(pedestal);
 
-  // 2. Warm Teahouse Walls + Wainscoting
-  const wallMat = makeMat({ color: 0x221b18, roughness: 0.88 });
-  const wainscotMat = makeMat({ color: 0x3a2114, roughness: 0.65 });
-  const wallBack = new THREE.Mesh(new THREE.BoxGeometry(44, 17, 0.6), wallMat);
-  wallBack.position.set(0, 4.3, -15.5);
-  const wallLeft = new THREE.Mesh(new THREE.BoxGeometry(0.6, 17, 36), wallMat);
-  wallLeft.position.set(-18.5, 4.3, 1.5);
-  const wallRight = new THREE.Mesh(new THREE.BoxGeometry(0.6, 17, 36), wallMat);
-  wallRight.position.set(18.5, 4.3, 1.5);
+  // 2. Warm Teahouse Walls + Wainscoting + Architectural Clerestory Transom Gallery (reveals golden-hour HDRI sky!)
+  const wallMat = makeMat({ color: 0x4a3a31, roughness: 0.86 });
+  const wainscotMat = makeMat({ color: 0x633a23, roughness: 0.56 });
+  const clerestoryBrassMat = makeMat({ color: 0xd6b066, roughness: 0.3, metalness: 0.82 });
+
+  // Solid plaster spans y = -4.2 .. +7.2 (height 11.4, centered at y = 1.5), opening clerestory windows above y = 7.2!
+  const wallBack = new THREE.Mesh(new THREE.BoxGeometry(44, 11.4, 0.6), wallMat);
+  wallBack.position.set(0, 1.5, -15.5);
+  const wallLeft = new THREE.Mesh(new THREE.BoxGeometry(0.6, 11.4, 36), wallMat);
+  wallLeft.position.set(-18.5, 1.5, 1.5);
+  const wallRight = new THREE.Mesh(new THREE.BoxGeometry(0.6, 11.4, 36), wallMat);
+  wallRight.position.set(18.5, 1.5, 1.5);
   const wainscotBack = new THREE.Mesh(new THREE.BoxGeometry(43.8, 5.2, 0.75), wainscotMat);
   wainscotBack.position.set(0, -1.5, -15.2);
   group.add(wallBack, wallLeft, wallRight, wainscotBack);
 
-  // 2B. Freeroam-Only South Wall / Exit Sign / No-Flip Poster / Ceiling (lazy-built ONLY when walking!)
+  // Solid plaster backing header behind the Kowloon neon sign (x = -5..+5, y = 7.2..10.2)
+  const neonHeaderBack = new THREE.Mesh(new THREE.BoxGeometry(10.0, 3.0, 0.62), wallMat);
+  neonHeaderBack.position.set(0, 8.7, -15.5);
+  group.add(neonHeaderBack);
+
+  // Upper Kowloon clerestory transom gallery (y = 7.2..11.4): spaced teak mullions & brass transom rails
+  const mullionGeo = new THREE.BoxGeometry(0.32, 4.2, 0.36);
+  const sideMullionGeo = new THREE.BoxGeometry(0.36, 4.2, 0.32);
+  const backTransomGeo = new THREE.BoxGeometry(37.6, 0.28, 0.45);
+  const sideTransomGeo = new THREE.BoxGeometry(0.45, 0.28, 34.0);
+  const backBrassBarGeo = new THREE.BoxGeometry(37.4, 0.08, 0.14);
+  const sideBrassBarGeo = new THREE.BoxGeometry(0.14, 0.08, 33.8);
+
+  // Back clerestory sill, top beam, brass mid-transom & teak mullions (skipping x in [-5, +5] behind neon!)
+  const backTopBeam = new THREE.Mesh(backTransomGeo, wainscotMat);
+  backTopBeam.position.set(0, 11.3, -15.45);
+  const backSill = new THREE.Mesh(backTransomGeo, wainscotMat);
+  backSill.position.set(0, 7.25, -15.45);
+  const backBrassMid = new THREE.Mesh(backBrassBarGeo, clerestoryBrassMat);
+  backBrassMid.position.set(0, 9.3, -15.4);
+  group.add(backTopBeam, backSill, backBrassMid);
+  for (const mx of [-17.5, -13.5, -9.5, -5.2, 5.2, 9.5, 13.5, 17.5]) {
+    const mullion = new THREE.Mesh(mullionGeo, wainscotMat);
+    mullion.position.set(mx, 9.3, -15.45);
+    group.add(mullion);
+  }
+
+  // Left & Right clerestory galleries
+  for (const sideX of [-18.45, 18.45]) {
+    const topB = new THREE.Mesh(sideTransomGeo, wainscotMat);
+    topB.position.set(sideX, 11.3, 1.5);
+    const sillB = new THREE.Mesh(sideTransomGeo, wainscotMat);
+    sillB.position.set(sideX, 7.25, 1.5);
+    const brassB = new THREE.Mesh(sideBrassBarGeo, clerestoryBrassMat);
+    brassB.position.set(sideX, 9.3, 1.5);
+    group.add(topB, sillB, brassB);
+    for (const mz of [-13, -8, -3, 2, 7, 12, 16.5]) {
+      const m = new THREE.Mesh(sideMullionGeo, wainscotMat);
+      m.position.set(sideX, 9.3, mz);
+      group.add(m);
+    }
+  }
+
+  // 2B. Freeroam-Only South Wall / Exit Sign / No-Flip Poster / Open-Sky Skylight Frame (lazy-built ONLY when walking!)
   let freeroamShellBuilt = false;
   let bottomChairNice: THREE.Group | null = null;
   const ensureFreeroamShellBuilt = (chairAssets: SharedChairAssets) => {
     if (freeroamShellBuilt) return;
     freeroamShellBuilt = true;
-    const southWallMat = makeMat({ color: 0x221b18, roughness: 0.88, side: THREE.FrontSide });
-    const southWainscotMat = makeMat({ color: 0x3a2114, roughness: 0.65, side: THREE.FrontSide });
-    const wallSouth = new THREE.Mesh(new THREE.PlaneGeometry(38, 17), southWallMat);
-    wallSouth.position.set(0, 4.3, 18.2);
+    const southWallMat = makeMat({ color: 0x4a3a31, roughness: 0.86, side: THREE.FrontSide });
+    const southWainscotMat = makeMat({ color: 0x633a23, roughness: 0.56, side: THREE.FrontSide });
+    const wallSouth = new THREE.Mesh(new THREE.PlaneGeometry(38, 11.4), southWallMat);
+    wallSouth.position.set(0, 1.5, 18.2);
     wallSouth.rotation.y = Math.PI;
     const wainscotSouth = new THREE.Mesh(new THREE.PlaneGeometry(37.8, 5.2), southWainscotMat);
     wainscotSouth.position.set(0, -1.5, 18.14);
@@ -352,7 +455,7 @@ export function createParlorWorld(options?: {
         side: THREE.FrontSide,
       }),
     );
-    exitSign.position.set(0, 7.6, 18.08);
+    exitSign.position.set(0, 6.4, 18.08);
     exitSign.rotation.y = Math.PI;
 
     const posterTex = createNoFlipPosterTexture();
@@ -361,22 +464,58 @@ export function createParlorWorld(options?: {
       new THREE.PlaneGeometry(5.6, 3.5),
       makeMat({ map: posterTex, roughness: 0.55, side: THREE.FrontSide }),
     );
-    noFlipPoster.position.set(0, 4.1, 18.08);
+    noFlipPoster.position.set(0, 3.8, 18.08);
     noFlipPoster.rotation.y = Math.PI;
 
-    const ceiling = new THREE.Mesh(
-      new THREE.PlaneGeometry(38, 35),
-      makeMat({ color: 0x1a1310, roughness: 0.92, side: THREE.FrontSide }),
-    );
-    ceiling.position.set(0, 11.4, 1.3);
-    ceiling.rotation.x = Math.PI / 2;
+    // 4-beam recessed Kowloon skylight frame at y = 11.4 leaving a wide open 14x14 golden-hour sky aperture!
+    const ceilingMat = makeMat({ color: 0x33261f, roughness: 0.88, side: THREE.FrontSide });
+    const ceilNorth = new THREE.Mesh(new THREE.PlaneGeometry(38, 10.5), ceilingMat);
+    ceilNorth.position.set(0, 11.4, -12.25);
+    ceilNorth.rotation.x = Math.PI / 2;
+    const ceilSouth = new THREE.Mesh(new THREE.PlaneGeometry(38, 11.5), ceilingMat);
+    ceilSouth.position.set(0, 11.4, 12.75);
+    ceilSouth.rotation.x = Math.PI / 2;
+    const ceilWest = new THREE.Mesh(new THREE.PlaneGeometry(12, 14), ceilingMat);
+    ceilWest.position.set(-13, 11.4, 0);
+    ceilWest.rotation.x = Math.PI / 2;
+    const ceilEast = new THREE.Mesh(new THREE.PlaneGeometry(12, 14), ceilingMat);
+    ceilEast.position.set(13, 11.4, 0);
+    ceilEast.rotation.x = Math.PI / 2;
+
+    // Recessed teak skylight lip beams framing the 14x14 open sky aperture
+    const skyBeamLongGeo = new THREE.BoxGeometry(14.8, 0.48, 0.42);
+    const skyBeamSideGeo = new THREE.BoxGeometry(0.42, 0.48, 14.0);
+    const skyBeamN = new THREE.Mesh(skyBeamLongGeo, wainscotMat);
+    skyBeamN.position.set(0, 11.2, -7);
+    const skyBeamS = new THREE.Mesh(skyBeamLongGeo, wainscotMat);
+    skyBeamS.position.set(0, 11.2, 7);
+    const skyBeamW = new THREE.Mesh(skyBeamSideGeo, wainscotMat);
+    skyBeamW.position.set(-7, 11.2, 0);
+    const skyBeamE = new THREE.Mesh(skyBeamSideGeo, wainscotMat);
+    skyBeamE.position.set(7, 11.2, 0);
+
     const bottomChairPair = makeChairPair(chairAssets);
     bottomChairPair.niceChair.position.set(0, 0, 7.85);
     bottomChairPair.niceChair.rotation.y = Math.PI;
     bottomChairPair.niceChair.visible = true;
     bottomChairPair.plasticStool.visible = false;
     bottomChairNice = bottomChairPair.niceChair;
-    group.add(wallSouth, wainscotSouth, exitSign, noFlipPoster, ceiling, bottomChairPair.niceChair, bottomChairPair.plasticStool);
+    group.add(
+      wallSouth,
+      wainscotSouth,
+      exitSign,
+      noFlipPoster,
+      ceilNorth,
+      ceilSouth,
+      ceilWest,
+      ceilEast,
+      skyBeamN,
+      skyBeamS,
+      skyBeamW,
+      skyBeamE,
+      bottomChairPair.niceChair,
+      bottomChairPair.plasticStool,
+    );
   };
 
   // 3. Glowing Kowloon Neon Sign ("九龍雀館 · MAHJONG NOW 24H") mounted high above the Whiteboard!
@@ -384,16 +523,16 @@ export function createParlorWorld(options?: {
   disposableTextures.push(neonTex);
   const neonMat = makeMat({
     map: neonTex,
-    emissive: 0xff6b9d,
+    emissive: 0xffb878,
     emissiveMap: neonTex,
-    emissiveIntensity: 1.15,
+    emissiveIntensity: 1.25,
     roughness: 0.3,
   }) as THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
   const neonSign = new THREE.Mesh(new THREE.PlaneGeometry(7.8, 2.15), neonMat);
   neonSign.position.set(0, 8.42, -15.05);
   group.add(neonSign);
 
-  const neonGlowLight = lightweight ? null : new THREE.PointLight(0xff4f8b, 1.35, 22, 1.6);
+  const neonGlowLight = lightweight ? null : new THREE.PointLight(0xff7b47, 2.8, 24, 1.5);
   if (neonGlowLight) {
     neonGlowLight.position.set(0, 7.6, -12.5);
     group.add(neonGlowLight);
@@ -539,12 +678,12 @@ export function createParlorWorld(options?: {
   clickablesGroup.add(wbGroup);
 
   // Soft overhead whiteboard lamp so drawings stay super bright & readable (emissive boost on mobile skips extra PointLight!)
-  const wbLamp = lightweight ? null : new THREE.PointLight(0xfffbeb, 1.4, 16, 1.4);
+  const wbLamp = lightweight ? null : new THREE.PointLight(0xffe8c2, 3.2, 18, 1.4);
   if (wbLamp) {
     wbLamp.position.set(0, 5.9, -12.4);
     group.add(wbLamp);
   } else {
-    wbSurfaceMat.emissiveIntensity = 0.55;
+    wbSurfaceMat.emissiveIntensity = 0.58;
   }
 
   // 3C. Two Parlor Side Tables + Physical Draggable & Throwable Room Props (shared geometries!)
@@ -943,9 +1082,9 @@ export function createParlorWorld(options?: {
       }
 
       // Flicker Kowloon neon slightly for lived-in HK parlor charm (dims during Blackout)
-      const neonBase = state.blackoutActive ? 0.12 : isPotato ? 1.05 : 1.05 + Math.sin(t * 7.3) * 0.06;
+      const neonBase = state.blackoutActive ? 0.14 : isPotato ? 1.15 : 1.25 + Math.sin(t * 7.3) * 0.06;
       neonMat.emissiveIntensity = neonBase;
-      if (neonGlowLight) neonGlowLight.intensity = state.blackoutActive ? 0.15 : 1.25;
+      if (neonGlowLight) neonGlowLight.intensity = state.blackoutActive ? 0.18 : 2.8;
       switchToggle.rotation.x = state.blackoutActive ? 0.55 : -0.45;
 
       // Beckoning Lucky Cat paw wave!
@@ -1039,7 +1178,7 @@ export function createParlorWorld(options?: {
       }
 
       // Blackout dims whiteboard lamp slightly too
-      if (wbLamp) wbLamp.intensity = state.blackoutActive ? 0.25 : 1.45;
+      if (wbLamp) wbLamp.intensity = state.blackoutActive ? 0.35 : 3.2;
 
       // Riichi Excalibur golden aura ring!
       if (excaliburTimer > 0) {

@@ -26,11 +26,12 @@ import { LandingView } from './components/LandingView';
 import type { ParlorLedgerTab } from './components/ParlorLedgerModal';
 
 const loadRoomSessionView = () => import('./components/RoomSessionView');
+const loadPracticeTable = () => import('./components/PracticeTable');
 const RoomSessionView = lazy(() =>
   loadRoomSessionView().then((m) => ({ default: m.RoomSessionView })),
 );
 const PracticeTable = lazy(() =>
-  import('./components/PracticeTable').then((m) => ({ default: m.PracticeTable })),
+  loadPracticeTable().then((m) => ({ default: m.PracticeTable })),
 );
 const LearnModal = lazy(() =>
   import('./components/LearnModal').then((m) => ({ default: m.LearnModal })),
@@ -101,6 +102,8 @@ function MahjongNowApp({
   const { theme } = useTheme();
   const pendingSolo = useRef<AbortController | null>(null);
   const [showPractice, setShowPractice] = useState(false);
+  const [onlineReady, setOnlineReady] = useState(false);
+  const [switchingOnline, setSwitchingOnline] = useState(false);
   const [roomCode, setRoomCode] = useState<string | null>(() =>
     parseRoomCodeFromPath(window.location.pathname),
   );
@@ -157,10 +160,10 @@ function MahjongNowApp({
   }, [preloadRoomAndTable]);
 
   // Immediately preload RoomSessionView if landing directly on /room/:code;
-  // on Landing, only prefetch lightly on fast networks after idle.
+  // on Landing, prefetch RoomSessionView + PracticeTable gently on idle (never WebGL 3D on 2D mobile!).
   useEffect(() => {
     if (roomCode) {
-      preloadRoomAndTable(true);
+      preloadRoomAndTable(theme.perspective === 'webgl-3d');
       return;
     }
     if (!shouldPrefetchOnNetwork()) return;
@@ -168,14 +171,17 @@ function MahjongNowApp({
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
     };
-    const run = () => preloadRoomAndTable(false);
+    const run = () => {
+      preloadRoomAndTable(false);
+      void loadPracticeTable().catch(() => {});
+    };
     if (typeof win.requestIdleCallback === 'function') {
       const id = win.requestIdleCallback(run, { timeout: 2400 });
       return () => win.cancelIdleCallback?.(id);
     }
     const timer = window.setTimeout(run, 1800);
     return () => window.clearTimeout(timer);
-  }, [roomCode, preloadRoomAndTable]);
+  }, [roomCode, preloadRoomAndTable, theme.perspective]);
 
   const beginPractice = () => {
     if (pendingSolo.current) {
@@ -267,6 +273,7 @@ function MahjongNowApp({
   useEffect(() => {
     void fetchSession()
       .then(async (profile) => {
+        setOnlineReady(true);
         setGuestName(profile.name);
         if (typeof profile.liveRoomCount === 'number') {
           setLiveRoomCount(profile.liveRoomCount);
@@ -337,18 +344,97 @@ function MahjongNowApp({
     }
   }, []);
 
+  const wakeServerInBackground = useCallback(() => {
+    void fetchSession()
+      .then((profile) => {
+        setOnlineReady(true);
+        setGuestName(profile.name);
+        if (typeof profile.liveRoomCount === 'number') {
+          setLiveRoomCount(profile.liveRoomCount);
+        }
+        if (profile.avatarStyle) {
+          setAvatarStyle(profile.avatarStyle);
+        }
+        if (profile.wallet) {
+          setWallet(profile.wallet);
+        }
+      })
+      .catch(() => {
+        // Retry silently if Render is still booting
+      });
+  }, []);
+
   const handlePlaySolo = useCallback(async () => {
     if (pendingSolo.current) return;
     const attempt = new AbortController();
     pendingSolo.current = attempt;
     setBusyMode('solo');
     setLandingError(null);
-    // Start downloading RoomSessionView + GameTable + MahjongTable3D immediately in parallel with session/room API!
-    preloadRoomAndTable(true);
+    // Download RoomSessionView + GameTable + PracticeTable in parallel with session/room API (3D only if theme is 3D!)
+    preloadRoomAndTable(theme.perspective === 'webgl-3d');
+    void loadPracticeTable().catch(() => {});
+
+    let launchedInstantPractice = false;
+    // Never hang mobile players on a 15–50s Render free-tier cold start: auto-launch instant local Practice at 2200ms!
+    const coldStartTimer = window.setTimeout(() => {
+      if (attempt.signal.aborted) return;
+      launchedInstantPractice = true;
+      attempt.abort();
+      if (pendingSolo.current === attempt) {
+        pendingSolo.current = null;
+      }
+      setBusyMode(null);
+      setShowPractice(false);
+      setLandingError(null);
+      setPractice(true);
+      wakeServerInBackground();
+    }, 2200);
+
     try {
       if (!(await waitForSoloSession(attempt.signal, () => setShowPractice(true)))) return;
+      if (attempt.signal.aborted || launchedInstantPractice) return;
+      setOnlineReady(true);
+      const created = await createRoom('solo', guestName, selectedRuleset, {
+        stakeTier: selectedStakeTier,
+        integrityMode: selectedIntegrityMode,
+        turnTimerPreset: selectedTurnTimer,
+        oramaLevel: selectedOramaLevel,
+      });
+      if (attempt.signal.aborted || launchedInstantPractice) return;
+      window.clearTimeout(coldStartTimer);
       pendingSolo.current = null;
       setShowPractice(false);
+      navigateToRoom(created.roomCode, created);
+    } catch (err: unknown) {
+      if (attempt.signal.aborted || launchedInstantPractice) return;
+      setShowPractice(true);
+      setLandingError(err instanceof Error ? err.message : 'Unable to start solo table.');
+    } finally {
+      window.clearTimeout(coldStartTimer);
+      if (!attempt.signal.aborted && !launchedInstantPractice) {
+        pendingSolo.current = null;
+        setBusyMode(null);
+      }
+    }
+  }, [
+    preloadRoomAndTable,
+    theme.perspective,
+    guestName,
+    selectedRuleset,
+    selectedStakeTier,
+    selectedIntegrityMode,
+    selectedTurnTimer,
+    selectedOramaLevel,
+    navigateToRoom,
+    setPractice,
+    wakeServerInBackground,
+  ]);
+
+  const handleSwitchPracticeToOnline = useCallback(async () => {
+    if (switchingOnline) return;
+    setSwitchingOnline(true);
+    preloadRoomAndTable(theme.perspective === 'webgl-3d');
+    try {
       const created = await createRoom('solo', guestName, selectedRuleset, {
         stakeTier: selectedStakeTier,
         integrityMode: selectedIntegrityMode,
@@ -356,18 +442,15 @@ function MahjongNowApp({
         oramaLevel: selectedOramaLevel,
       });
       navigateToRoom(created.roomCode, created);
-    } catch (err: unknown) {
-      if (attempt.signal.aborted) return;
-      setShowPractice(true);
-      setLandingError(err instanceof Error ? err.message : 'Unable to start solo table.');
+    } catch {
+      // Keep playing practice smoothly if network drops
     } finally {
-      if (!attempt.signal.aborted) {
-        pendingSolo.current = null;
-        setBusyMode(null);
-      }
+      setSwitchingOnline(false);
     }
   }, [
+    switchingOnline,
     preloadRoomAndTable,
+    theme.perspective,
     guestName,
     selectedRuleset,
     selectedStakeTier,
@@ -494,6 +577,9 @@ function MahjongNowApp({
           <PracticeTable
             rulesetId={selectedRuleset}
             oramaLevel={selectedOramaLevel}
+            onlineReady={onlineReady}
+            switchingOnline={switchingOnline}
+            onSwitchOnline={() => void handleSwitchPracticeToOnline()}
             onGoHome={() => setPractice(false)}
             onOpenLearn={() => setLearnOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}

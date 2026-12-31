@@ -180,7 +180,7 @@ export function createInitialHand(options: CreateHandOptions = {}): HandState {
   let pendingAnimals: AnimalKind[] | undefined;
   let pendingAnimalWallTargets: number[] | undefined;
   const openingAnimals: Record<SeatIndex, AnimalKind[]> = { 0: [], 1: [], 2: [], 3: [] };
-  if (meta.hasAnimals) {
+  if (meta.hasAnimals && !options.customWall) {
     const shuffledAnimals: AnimalKind[] = [...ANIMAL_KINDS];
     for (let i = shuffledAnimals.length - 1; i > 0; i -= 1) {
       const j = Math.floor(effectiveRng() * (i + 1));
@@ -285,7 +285,8 @@ export function createInitialHand(options: CreateHandOptions = {}): HandState {
           {
             turnNumber: 1,
             seat: s,
-            kind: 'system',
+            kind: 'bonus',
+            animalKind: caught[caught.length - 1],
             text: `${WIND_LABELS[SEAT_WINDS[s]].en} revealed Animal bonus: ${label}${bites > 0 ? ' (Hidden Bite 暗咬 +60!)' : ''}.`,
           },
           now,
@@ -304,8 +305,9 @@ export function createInitialHand(options: CreateHandOptions = {}): HandState {
           {
             turnNumber: 1,
             seat: s,
-            kind: 'system',
-            text: `${WIND_LABELS[SEAT_WINDS[s]].en} exchanged opening flowers: ${label}.`,
+            kind: 'bonus',
+            flowerKind: fl[fl.length - 1],
+            text: `${WIND_LABELS[SEAT_WINDS[s]].en} revealed opening flowers: ${label}.`,
           },
           now,
         );
@@ -853,14 +855,16 @@ function drawNextTurnTile(
     now,
   );
 
-  // SG/MY Animal Bonus Draw: trigger at seeded random wall targets & pop real tail replacement tile!
+  // Animal Bonus Draw (e.g. SG/MY): trigger at seeded random wall targets & pop real tail replacement tile!
+  const meta = getRulesetMeta(state.rulesetId);
+  let currentDrawn = drawn;
   let nextPendingAnimals = state.pendingAnimals ? [...state.pendingAnimals] : undefined;
   let nextAnimalTargets = state.pendingAnimalWallTargets
     ? [...state.pendingAnimalWallTargets]
     : undefined;
   let becameReplacement = fromBack;
   if (
-    state.rulesetId === 'sg-my' &&
+    meta.hasAnimals &&
     nextPendingAnimals &&
     nextPendingAnimals.length > 0 &&
     nextAnimalTargets &&
@@ -881,11 +885,12 @@ function drawNextTurnTile(
     }
     // Pop a real tail replacement tile for the exposed animal while conserving all 136 deck tiles!
     if (wall.length > 0) {
-      player.concealed = player.concealed.filter((t) => t.id !== drawn.id);
-      wall.unshift(drawn);
+      player.concealed = player.concealed.filter((t) => t.id !== currentDrawn.id);
+      wall.unshift(currentDrawn);
       const repl = wall.pop()!;
       player.concealed = sortTiles([...player.concealed, repl]);
       player.drawnTileId = repl.id;
+      currentDrawn = repl;
       becameReplacement = true;
     }
     const animalInfo = ANIMAL_LABELS[caught];
@@ -894,19 +899,20 @@ function drawNextTurnTile(
       {
         turnNumber,
         seat,
-        kind: 'system',
+        kind: 'bonus',
+        animalKind: caught,
         text: `${seatLabel} drew ${animalInfo.en} Animal (+1 Tai)${nextBites > prevBites ? ' — Instant Bite Pair (+30)!' : ''}!`,
       },
       now,
     );
   }
 
-  // PB ORAMA 108 Official Wall Flower Replacement Draw
+  // Wall Flower Replacement Draw (HK, SG/MY, TW-16, MCR, ORAMA 108)
   let nextPendingFlowers = state.pendingOramaFlowers
     ? [...state.pendingOramaFlowers]
     : undefined;
   if (
-    state.rulesetId === 'orama-18' &&
+    meta.hasFlowers &&
     nextPendingFlowers &&
     nextPendingFlowers.length > 0 &&
     !fromBack &&
@@ -917,11 +923,12 @@ function drawNextTurnTile(
     player.flowers = [...(player.flowers ?? []), caughtFlower];
     // Conserve every real tile while drawing replacement from the wall tail (enables Replacement Win bonus!)
     if (wall.length > 0) {
-      player.concealed = player.concealed.filter((t) => t.id !== drawn.id);
-      wall.unshift(drawn);
+      player.concealed = player.concealed.filter((t) => t.id !== currentDrawn.id);
+      wall.unshift(currentDrawn);
       const repl = wall.pop()!;
       player.concealed = sortTiles([...player.concealed, repl]);
       player.drawnTileId = repl.id;
+      currentDrawn = repl;
       becameReplacement = true;
     }
     const flInfo = ORAMA_FLOWER_LABELS[caughtFlower];
@@ -930,8 +937,12 @@ function drawNextTurnTile(
       {
         turnNumber,
         seat,
-        kind: 'system',
-        text: `${seatLabel} drew Flower ${flInfo.zh} (${flInfo.id}) & replaced from wall tail.`,
+        kind: 'bonus',
+        flowerKind: caughtFlower,
+        text:
+          state.rulesetId === 'orama-18'
+            ? `${seatLabel} drew Flower ${flInfo.zh} (${flInfo.id}) & replaced from wall tail.`
+            : `${seatLabel} drew Flower ${flInfo.zh} (${flInfo.en}) & replaced from wall tail.`,
       },
       now,
     );

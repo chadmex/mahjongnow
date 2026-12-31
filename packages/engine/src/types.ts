@@ -250,7 +250,7 @@ export interface PlayerHandState {
   riichiFuriten: boolean;
   /** SG/MY Animal bonus tiles revealed by this seat during the hand */
   bonusTiles?: AnimalKind[];
-  /** PB ORAMA 108 Flower tiles revealed by this seat (4 Red + 4 Black) */
+  /** Flower & Season bonus tiles revealed by this seat (4 Red Seasons 春夏秋冬 + 4 Black Plants 梅蘭菊竹) */
   flowers?: OramaFlowerKind[];
   /** Instant animal-bite bonus points accrued during this hand */
   instantBonusPoints?: number;
@@ -364,11 +364,14 @@ export interface HistoryEntry {
     | 'chow'
     | 'pong'
     | 'kong'
+    | 'bonus'
     | 'win'
     | 'draw_game'
     | 'system';
   text: string;
   tileKind?: TileKind;
+  flowerKind?: OramaFlowerKind;
+  animalKind?: AnimalKind;
   timestamp: number;
 }
 

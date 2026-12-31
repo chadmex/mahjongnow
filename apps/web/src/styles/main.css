@@ -9856,14 +9856,18 @@ input:focus-visible {
   color: #fca5a5;
 }
 
-.mj-3d-stage.is-final-lap::after {
+.mj-3d-stage::after {
   content: '';
   position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 6;
-  box-shadow: inset 0 0 58px rgba(185, 28, 28, 0.28);
+  background: radial-gradient(ellipse at 50% 48%, transparent 58%, rgba(12, 8, 10, 0.30) 100%);
   transition: box-shadow 350ms ease;
+}
+
+.mj-3d-stage.is-final-lap::after {
+  box-shadow: inset 0 0 58px rgba(185, 28, 28, 0.28);
 }
 
 /* Skewed Non-Blocking FINAL LAP Ribbon & Round-Start Broadcast Ribbon */
@@ -10812,3 +10816,364 @@ html[data-text-scale='xlarge'] .mj-tile--rack {
 
 
 
+
+/* ==========================================================================
+   Animals & Flowers Carved Bonus Tiles, Live Action Callouts & Smooth 2D UX
+   ========================================================================== */
+
+.mj-bonus-tile {
+  position: relative;
+}
+
+.mj-bonus-tile.is-seat-match .mj-tile__body {
+  box-shadow:
+    inset 0 0 0 1.5px rgba(212, 166, 83, 0.92),
+    0 0 10px rgba(212, 166, 83, 0.34);
+}
+
+.mj-bonus-tile__star {
+  position: absolute;
+  top: -5px;
+  right: -4px;
+  z-index: 4;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f5d388 0%, #c68a28 100%);
+  color: #1f1405;
+  font-size: 8.5px;
+  font-weight: 900;
+  line-height: 13px;
+  text-align: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.mj-seat-melds-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.mj-seat-zone--left .mj-seat-melds-row,
+.mj-seat-zone--right .mj-seat-melds-row {
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  flex-shrink: 0;
+  gap: 5px;
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.mj-seat-bonuses {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 2px 5px 5px;
+  border-radius: 7px;
+  background: rgba(212, 166, 83, 0.12);
+  border: 1px solid rgba(212, 166, 83, 0.32);
+}
+
+[data-theme='zen'] .mj-seat-bonuses {
+  background: rgba(140, 95, 20, 0.08);
+  border-color: rgba(140, 95, 20, 0.25);
+}
+
+.mj-seat-zone--left .mj-seat-bonuses,
+.mj-seat-zone--right .mj-seat-bonuses {
+  flex-direction: column;
+  padding: 3px 3px 5px;
+}
+
+.mj-viewer-bonuses {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px 4px;
+  border-radius: 8px;
+  background: rgba(212, 166, 83, 0.12);
+  border: 1px solid rgba(212, 166, 83, 0.34);
+  flex-shrink: 0;
+}
+
+.mj-viewer-bonuses .mj-tile--xs {
+  --tile-w: 22px;
+  --tile-h: 30px;
+  --slab-ivory: 1px;
+  --slab-back: 1.5px;
+}
+
+.mj-badge-bonus-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2.5px;
+  margin-top: 3px;
+}
+
+.mj-badge-bonus-row .mj-tile--xs {
+  --tile-w: 19px;
+  --tile-h: 26px;
+  --slab-ivory: 0.75px;
+  --slab-back: 1.25px;
+}
+
+.mj-result-bonus-row {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed rgba(212, 166, 83, 0.26);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.mj-result-bonus-row__lbl {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--accent-gold);
+}
+
+.mj-result-bonus-row__tiles {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ---- Live Action & Bonus Callout Toast (GPU-only fade/scale, pointer-events: none) ---- */
+.mj-action-callout {
+  pointer-events: none;
+  will-change: transform, opacity;
+  padding: 10px 18px 12px;
+  border-radius: 13px;
+  gap: 12px;
+}
+
+.mj-call-stamp.is-bonus {
+  border-color: #34d399;
+  background: linear-gradient(155deg, rgba(12, 34, 27, 0.96) 0%, rgba(18, 22, 20, 0.96) 100%);
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, 0.56),
+    0 0 0 1px rgba(52, 211, 153, 0.28);
+}
+
+.mj-call-stamp.is-bonus .mj-call-stamp__zh {
+  color: #6ee7b7;
+}
+
+/* ---- Crystal-Clear Turn Flow, Glow Pulse, Drawn Tile Entry & Last-Throw Ticker ---- */
+@keyframes mjTurnRailGlow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px rgba(212, 166, 83, 0.55),
+      0 6px 22px rgba(212, 166, 83, 0.16);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px rgba(245, 211, 136, 0.88),
+      0 8px 28px rgba(212, 166, 83, 0.3);
+  }
+}
+
+@keyframes mjDrawnArrive {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes mjDiscardPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(1.18) translate3d(0, -6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.mj-turn-bar.is-my-turn {
+  border-color: rgba(235, 191, 104, 0.72);
+  background: linear-gradient(90deg, rgba(42, 30, 14, 0.94) 0%, rgba(20, 16, 12, 0.94) 100%);
+  animation: mjTurnRailGlow 2.4s ease-in-out infinite;
+}
+
+[data-theme='zen'] .mj-turn-bar.is-my-turn {
+  border-color: var(--accent-primary);
+  background: linear-gradient(90deg, rgba(27, 94, 71, 0.12) 0%, rgba(248, 245, 238, 0.98) 100%);
+}
+
+.mj-rack.is-my-turn {
+  border-color: rgba(235, 191, 104, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 192, 0.16),
+    0 0 0 1.5px rgba(212, 166, 83, 0.42),
+    0 10px 28px rgba(0, 0, 0, 0.48);
+}
+
+.mj-rack-tile-btn.is-drawn-slot {
+  animation: mjDrawnArrive 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mj-drawn-pill {
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.mj-wait-ticker {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+  min-width: 0;
+}
+
+.mj-last-throw-ticker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+
+.mj-last-throw-ticker .mj-tile--xs {
+  --tile-w: 18px;
+  --tile-h: 24px;
+  --slab-ivory: 0.75px;
+  --slab-back: 1px;
+}
+
+.mj-last-throw-ticker__sep {
+  opacity: 0.45;
+}
+
+/* ---- Smooth 2D Table Polish: Active Compass Arrow & Newest Discard Halo ---- */
+.mj-compass-ring::after {
+  content: '';
+  position: absolute;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  opacity: 0;
+  transition: opacity 180ms ease;
+  pointer-events: none;
+}
+
+.mj-compass-ring.is-pointing-top::after {
+  opacity: 1;
+  top: -7px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-width: 0 7px 7px 7px;
+  border-color: transparent transparent var(--accent-gold) transparent;
+}
+
+.mj-compass-ring.is-pointing-bottom::after {
+  opacity: 1;
+  bottom: -7px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-width: 7px 7px 0 7px;
+  border-color: var(--accent-gold) transparent transparent transparent;
+}
+
+.mj-compass-ring.is-pointing-left::after {
+  opacity: 1;
+  left: -7px;
+  top: 50%;
+  transform: translateY(-50%);
+  border-width: 7px 7px 7px 0;
+  border-color: transparent var(--accent-gold) transparent transparent;
+}
+
+.mj-compass-ring.is-pointing-right::after {
+  opacity: 1;
+  right: -7px;
+  top: 50%;
+  transform: translateY(-50%);
+  border-width: 7px 0 7px 7px;
+  border-color: transparent transparent transparent var(--accent-gold);
+}
+
+.mj-center-turn-pill.is-my-turn {
+  background: rgba(212, 166, 83, 0.26);
+  color: #fbe0a4;
+  border: 1px solid rgba(212, 166, 83, 0.6);
+}
+
+.mj-discard-river .mj-tile.is-entering {
+  animation: mjDiscardPopIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mj-discard-river .mj-tile.is-highlighted .mj-tile__body {
+  box-shadow:
+    0 0 0 2px #f2c86b,
+    0 4px 12px rgba(212, 166, 83, 0.45);
+}
+
+.mj-seat-zone--top .mj-discard-river,
+.mj-seat-zone--bottom .mj-discard-river {
+  display: grid;
+  grid-template-columns: repeat(6, auto);
+  justify-content: center;
+  justify-items: center;
+  gap: 4px 4px;
+}
+
+/* ---- Topbar 1-Tap 2D / 3D Pill & Practice Online-Ready Pill ---- */
+.mj-view-mode-pill {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  min-width: 40px;
+  justify-content: center;
+}
+
+.mj-practice-online-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.62);
+  background: linear-gradient(135deg, rgba(14, 72, 52, 0.94) 0%, rgba(16, 48, 36, 0.96) 100%);
+  color: #d1fae5;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.mj-practice-online-pill:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: #6ee7b7;
+}
+
+.mj-practice-online-pill:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.mj-practice-online-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+  flex-shrink: 0;
+}

@@ -14,6 +14,7 @@ import { computeHandSuperlatives, computeSeatStandings } from '../lib/arcadeRank
 import { useLocale } from '../lib/i18n';
 import { soundEngine } from '../lib/sound';
 import { MahjongTile } from './MahjongTile';
+import { BonusMahjongTile, isSeatMatchingFlower } from './BonusTile';
 import {
   ChipStackGlyph,
   HankoStamp,
@@ -173,6 +174,10 @@ export function RoundResultModal({
   const seed = room.hand?.handSeed ?? '';
   const isWin = result.type === 'win';
   const winnerSeat = isWin ? room.seats[result.winner] : null;
+  const winnerHand = isWin && room.hand ? room.hand.players[result.winner] : null;
+  const winnerAnimals = winnerHand?.bonusTiles ?? [];
+  const winnerFlowers = winnerHand?.flowers ?? [];
+  const winnerWind = isWin ? SEAT_WINDS[result.winner] : null;
   const fromSeat = isWin && result.fromSeat !== null ? room.seats[result.fromSeat] : null;
   const iDealtIn = isWin && result.fromSeat !== null && result.fromSeat === room.viewerSeat;
   const settlement = room.lastHandSettlement ?? null;
@@ -425,6 +430,24 @@ export function RoundResultModal({
                         <span className="mj-winning-group__tag">Win</span>
                       </div>
                     </div>
+                    {(winnerAnimals.length > 0 || winnerFlowers.length > 0) && (
+                      <div className="mj-result-bonus-row" aria-label="Winner bonus flowers and animals">
+                        <span className="mj-result-bonus-row__lbl">FLOWERS &amp; ANIMALS</span>
+                        <div className="mj-result-bonus-row__tiles">
+                          {winnerAnimals.map((animal, idx) => (
+                            <BonusMahjongTile key={`a-${animal}-${idx}`} kind={animal} size="sm" />
+                          ))}
+                          {winnerFlowers.map((flower, idx) => (
+                            <BonusMahjongTile
+                              key={`f-${flower}-${idx}`}
+                              kind={flower}
+                              size="sm"
+                              isSeatMatch={isSeatMatchingFlower(flower, winnerWind)}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Riichi Dora & Interactive Sequential 3D Ura-Dora Flip */}

@@ -31,7 +31,6 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
-  ANIMAL_LABELS,
   ORAMA_FLOWER_LABELS,
   SEAT_WINDS,
   TURN_TIMER_PRESET_LIST,
@@ -45,6 +44,7 @@ import {
 } from '@mahjongnow/engine';
 import type { analyzeHandForCoach } from '@mahjongnow/engine/coach';
 import type {
+  AnimalKind,
   BotSpeedMode,
   ClientRoomState,
   DiceMaterialId,
@@ -52,6 +52,7 @@ import type {
   DiceThrowStyle,
   LegalActionOption,
   Meld,
+  OramaFlowerKind,
   OramaSkillLevel,
   PlayerAction,
   RulesetId,
@@ -65,6 +66,7 @@ import type {
   VrEmoteKind,
   WalletSummary,
   WhiteboardStroke,
+  WindCode,
 } from '@mahjongnow/engine';
 import { getStakeTier } from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
@@ -84,6 +86,7 @@ import type {
   IncomingTableReaction,
 } from '../lib/useRoomSocket';
 import { MahjongTile } from './MahjongTile';
+import { BonusMahjongTile, isSeatMatchingFlower } from './BonusTile';
 import { PlayerRack } from './PlayerRack';
 import { ShotClock } from './ShotClock';
 import { ThemeSwitcher } from './ThemeSwitcher';
@@ -231,8 +234,38 @@ interface CallBannerState {
   zh: string;
   en: string;
   actor: string;
-  tone: 'claim' | 'kong' | 'win';
+  tone: 'claim' | 'kong' | 'win' | 'bonus';
   tileKind?: TileKind;
+  bonusKind?: AnimalKind | OramaFlowerKind;
+}
+
+function BonusStrip({
+  animals,
+  flowers,
+  seatWind,
+}: {
+  animals?: AnimalKind[];
+  flowers?: OramaFlowerKind[];
+  seatWind: WindCode;
+}) {
+  const hasAnimals = Boolean(animals && animals.length > 0);
+  const hasFlowers = Boolean(flowers && flowers.length > 0);
+  if (!hasAnimals && !hasFlowers) return null;
+  return (
+    <div className="mj-seat-bonuses" aria-label="Revealed flowers and animals">
+      {(animals ?? []).map((animal, idx) => (
+        <BonusMahjongTile key={`a-${animal}-${idx}`} kind={animal} size="xs" />
+      ))}
+      {(flowers ?? []).map((flower, idx) => (
+        <BonusMahjongTile
+          key={`f-${flower}-${idx}`}
+          kind={flower}
+          size="xs"
+          isSeatMatch={isSeatMatchingFlower(flower, seatWind)}
+        />
+      ))}
+    </div>
+  );
 }
 
 function MeldStrip({ melds }: { melds: Meld[] }) {
@@ -816,9 +849,34 @@ export function GameTable({
           en: 'RIICHI',
           actor: actorName,
           tone: 'kong',
+          tileKind: entry.tileKind,
         });
         const q = COMMENTATOR_QUIPS.riichi[entry.id % COMMENTATOR_QUIPS.riichi.length]!;
         setCommentatorLine({ id: entry.id, text: q });
+      } else if (entry.kind === 'bonus') {
+        if (entry.animalKind) {
+          const isBite = entry.text.includes('Bite');
+          if (isBite) soundEngine.playClaim();
+          else soundEngine.playSelect();
+          setCallBanner({
+            id: entry.id,
+            zh: isBite ? '咬!' : '動物',
+            en: isBite ? 'ANIMAL BITE!' : 'ANIMAL',
+            actor: actorName,
+            tone: 'bonus',
+            bonusKind: entry.animalKind,
+          });
+        } else if (entry.flowerKind) {
+          soundEngine.playSelect();
+          setCallBanner({
+            id: entry.id,
+            zh: '補花',
+            en: 'FLOWER',
+            actor: actorName,
+            tone: 'bonus',
+            bonusKind: entry.flowerKind,
+          });
+        }
       } else if (entry.kind === 'draw') {
         if (entry.seat === room.viewerSeat) {
           soundEngine.playDraw();
@@ -861,6 +919,7 @@ export function GameTable({
           en: 'MAHJONG',
           actor: actorName,
           tone: 'win',
+          tileKind: entry.tileKind ?? (hand.result?.type === 'win' ? hand.result.winningTile.kind : undefined),
         });
         const q = COMMENTATOR_QUIPS.win[entry.id % COMMENTATOR_QUIPS.win.length]!;
         setCommentatorLine({ id: entry.id, text: q });
@@ -1619,23 +1678,6 @@ export function GameTable({
               </span>
             )}
             {pHand.isRiichi && <span className="mj-riichi-tag">立直</span>}
-            {pHand.bonusTiles && pHand.bonusTiles.length > 0 && (
-              <span className="mj-animal-tags" title="SG/MY Animal Bonus Tiles (+1 Tai each)">
-                {pHand.bonusTiles.map((a, i) => (
-                  <span key={`${a}-${i}`}>{ANIMAL_LABELS[a].emoji}</span>
-                ))}
-              </span>
-            )}
-            {pHand.flowers && pHand.flowers.length > 0 && (
-              <span
-                className="mj-animal-tags"
-                title={pHand.flowers.map((f) => ORAMA_FLOWER_LABELS[f].id).join(', ')}
-              >
-                {pHand.flowers.map((f, i) => (
-                  <span key={`${f}-${i}`}>{ORAMA_FLOWER_LABELS[f].zh}</span>
-                ))}
-              </span>
-            )}
           </div>
           <div className="mj-seat-plate__meta">
             <span className="mj-seat-score">{participant.score} pts</span>
@@ -1658,7 +1700,22 @@ export function GameTable({
         </div>
       ) : null;
 
-    const meldsEl = <MeldStrip melds={pHand.melds} />;
+    const bonusesEl = (
+      <BonusStrip
+        animals={pHand.bonusTiles}
+        flowers={pHand.flowers}
+        seatWind={SEAT_WINDS[seatIdx]}
+      />
+    );
+    const meldsEl =
+      pHand.melds.length > 0 ||
+      (pHand.bonusTiles && pHand.bonusTiles.length > 0) ||
+      (pHand.flowers && pHand.flowers.length > 0) ? (
+        <div className="mj-seat-melds-row">
+          <MeldStrip melds={pHand.melds} />
+          {bonusesEl}
+        </div>
+      ) : null;
 
     const discardsEl = (
       <div className="mj-discard-river" aria-label={`${participant.name} discards`}>
@@ -1775,6 +1832,36 @@ export function GameTable({
     }
     return null;
   };
+
+  const defaultMobileClaimPreviewIds = (() => {
+    if (!isClaimWindowForMe || !hand.pendingClaim) return null;
+    const primary =
+      categorizedLegal.kongOptions[0] ??
+      categorizedLegal.pongOption ??
+      categorizedLegal.chowOptions[0];
+    return primary ? computeClaimPreviewIds(primary) : null;
+  })();
+  const effectiveClaimPreviewTileIds = claimPreviewTileIds ?? defaultMobileClaimPreviewIds;
+
+  const renderCalloutBanner = () =>
+    callBanner ? (
+      <div
+        key={callBanner.id}
+        className={`mj-call-stamp mj-action-callout is-${callBanner.tone}`}
+        aria-live="polite"
+      >
+        {callBanner.bonusKind ? (
+          <BonusMahjongTile kind={callBanner.bonusKind} size="sm" />
+        ) : callBanner.tileKind ? (
+          <MahjongTile kind={callBanner.tileKind} size="sm" showIndex={false} />
+        ) : null}
+        <span className="mj-call-stamp__zh">{callBanner.zh}</span>
+        <span className="mj-call-stamp__meta">
+          <strong>{callBanner.en}</strong>
+          {callBanner.actor && <span>{callBanner.actor}</span>}
+        </span>
+      </div>
+    ) : null;
 
   const renderActionOptionBtn = (opt: LegalActionOption, variant: string, shortcut: string) => (
     <button
@@ -1908,30 +1995,51 @@ export function GameTable({
         </div>
 
         <div className="mj-topbar__actions">
-          {/* Single clean 2-state Parlor Atmosphere toggle (no duplicate ThemeSwitcher in topbar!) */}
+          {/* Crisp 1-tap 2D ↔ 3D toggle so mobile players default to instant 2D and opt into 3D anytime */}
           <button
             type="button"
-            className={`mj-vr-toggle-pill ${themeId === 'vr-chaos' ? 'is-active' : ''}`}
+            className={`mj-vr-toggle-pill mj-view-mode-pill ${isWebGl3D ? 'is-active' : ''}`}
             onClick={() => {
-              const next = themeId === 'vr-chaos' ? 'table-3d' : 'vr-chaos';
+              const next = isWebGl3D ? 'club' : 'vr-chaos';
               setThemeId(next);
               soundEngine.playSelect();
             }}
-            aria-pressed={themeId === 'vr-chaos'}
+            aria-pressed={isWebGl3D}
             title={
-              themeId === 'vr-chaos'
-                ? 'Backroom Chaos Active — switch to Parlor Classic'
-                : 'Switch to Backroom Chaos 3D Parlor'
+              isWebGl3D
+                ? 'Switch to Fast 2D Parlor (0 WebGL, 60fps mobile)'
+                : 'Switch to Interactive 3D Table'
             }
           >
-            <Hand size={13} />
-            <span className="mj-vr-toggle-pill__full">
-              {themeId === 'vr-chaos' ? 'Backroom' : 'Classic'}
-            </span>
-            <span className="mj-vr-toggle-pill__short" aria-hidden="true">
-              {themeId === 'vr-chaos' ? '亂' : '雅'}
-            </span>
+            <span>{isWebGl3D ? '3D' : '2D'}</span>
           </button>
+
+          {/* Backroom vs Classic 3D atmosphere toggle (only shown when in 3D so 2D topbar stays clean) */}
+          {isWebGl3D && (
+            <button
+              type="button"
+              className={`mj-vr-toggle-pill ${themeId === 'vr-chaos' ? 'is-active' : ''}`}
+              onClick={() => {
+                const next = themeId === 'vr-chaos' ? 'table-3d' : 'vr-chaos';
+                setThemeId(next);
+                soundEngine.playSelect();
+              }}
+              aria-pressed={themeId === 'vr-chaos'}
+              title={
+                themeId === 'vr-chaos'
+                  ? 'Backroom Chaos Active — switch to Parlor Classic'
+                  : 'Switch to Backroom Chaos 3D Parlor'
+              }
+            >
+              <Hand size={13} />
+              <span className="mj-vr-toggle-pill__full">
+                {themeId === 'vr-chaos' ? 'Backroom' : 'Classic'}
+              </span>
+              <span className="mj-vr-toggle-pill__short" aria-hidden="true">
+                {themeId === 'vr-chaos' ? '亂' : '雅'}
+              </span>
+            </button>
+          )}
 
           {mediaControls}
 
@@ -2313,6 +2421,25 @@ export function GameTable({
                         );
                       })()}
 
+                      {/* Viewer's own carved Flowers & Animals tray right in the turn bar (visible in both 2D & 3D!) */}
+                      {myHandView &&
+                        ((myHandView.bonusTiles && myHandView.bonusTiles.length > 0) ||
+                          (myHandView.flowers && myHandView.flowers.length > 0)) && (
+                          <div className="mj-viewer-bonuses" aria-label="Your revealed flowers and animals">
+                            {(myHandView.bonusTiles ?? []).map((animal, idx) => (
+                              <BonusMahjongTile key={`my-a-${animal}-${idx}`} kind={animal} size="xs" />
+                            ))}
+                            {(myHandView.flowers ?? []).map((flower, idx) => (
+                              <BonusMahjongTile
+                                key={`my-f-${flower}-${idx}`}
+                                kind={flower}
+                                size="xs"
+                                isSeatMatch={isSeatMatchingFlower(flower, SEAT_WINDS[bottomSeat])}
+                              />
+                            ))}
+                          </div>
+                        )}
+
                       {riichiArmed ? (
                         <span className="mj-riichi-prompt">
                           <Flame size={14} />
@@ -2321,12 +2448,12 @@ export function GameTable({
                       ) : isMyTurn ? (
                         <>
                           <span className="mj-live-dot" />
-                          <span>
+                          <span className="mj-turn-prompt">
                             {isRiichiLocked
                               ? 'In Riichi — tap drawn tile or flick up'
                               : selectedTile
-                                ? `${formatTileName(selectedTile.kind)} selected`
-                                : 'Your turn · Tap twice or flick'}
+                                ? `${formatTileName(selectedTile.kind)} selected — tap again to throw`
+                                : 'Your turn — tap a tile to select, tap again or flick up to throw'}
                           </span>
                         </>
                       ) : hand.phase === 'claim' && hand.pendingClaim?.viewerSubmitted ? (
@@ -2336,8 +2463,20 @@ export function GameTable({
                       ) : hand.phase === 'finished' ? (
                         <span>Hand complete — view results.</span>
                       ) : (
-                        <span>
-                          Waiting for <strong>{activeParticipant.name}</strong> ({WIND_LABELS[SEAT_WINDS[hand.activeSeat]].en})…
+                        <span className="mj-wait-ticker">
+                          <span>
+                            Waiting for <strong>{activeParticipant.name}</strong> ({WIND_LABELS[SEAT_WINDS[hand.activeSeat]].zh})…
+                          </span>
+                          {hand.lastDiscard && (
+                            <span className="mj-last-throw-ticker">
+                              <span className="mj-last-throw-ticker__sep" aria-hidden="true">·</span>
+                              <MahjongTile kind={hand.lastDiscard.tile.kind} size="xs" showIndex={false} />
+                              <span>
+                                {room.seats[hand.lastDiscard.seat].name} threw{' '}
+                                <strong>{formatTileName(hand.lastDiscard.tile.kind)}</strong>
+                              </span>
+                            </span>
+                          )}
                         </span>
                       )}
 
@@ -2676,7 +2815,7 @@ export function GameTable({
                   selectedTileId={selectedTileId}
                   pendingDiscardTileId={optimisticDiscard?.tileId ?? null}
                   preDiscardTileId={preDiscardTileId}
-                  claimPreviewTileIds={claimPreviewTileIds}
+                  claimPreviewTileIds={effectiveClaimPreviewTileIds}
                   canDiscard={categorizedLegal.canDiscard}
                   riichiAllowedTileIds={riichiAllowedTileIds}
                   lockedTileId={lockedTileId}
@@ -2868,22 +3007,7 @@ export function GameTable({
                       ))}
                     </div>
                   )}
-                  {callBanner && (
-                    <div
-                      key={callBanner.id}
-                      className={`mj-call-stamp is-${callBanner.tone}`}
-                      aria-live="polite"
-                    >
-                      {callBanner.tileKind && (
-                        <MahjongTile kind={callBanner.tileKind} size="xs" showIndex={false} />
-                      )}
-                      <span className="mj-call-stamp__zh">{callBanner.zh}</span>
-                      <span className="mj-call-stamp__meta">
-                        <strong>{callBanner.en}</strong>
-                        {callBanner.actor && <span>{callBanner.actor}</span>}
-                      </span>
-                    </div>
-                  )}
+                  {renderCalloutBanner()}
 
                   {/* Stephen Chow-Style Live Commentator Caption (VR Chaos only, suppressed during claims) */}
                   {themeId === 'vr-chaos' && !isClaimWindowForMe && commentatorLine && (
@@ -2924,7 +3048,19 @@ export function GameTable({
                       {renderSeatZone(leftSeat, 'left')}
 
                       <div className="mj-center-hub">
-                        <div className="mj-compass-ring">
+                        <div
+                          className={`mj-compass-ring ${
+                            hand.phase === 'finished'
+                              ? ''
+                              : hand.activeSeat === topSeat
+                                ? 'is-pointing-top'
+                                : hand.activeSeat === rightSeat
+                                  ? 'is-pointing-right'
+                                  : hand.activeSeat === leftSeat
+                                    ? 'is-pointing-left'
+                                    : 'is-pointing-bottom'
+                          }`}
+                        >
                           <span className={`mj-compass-dir is-top ${hand.activeSeat === topSeat ? 'is-active' : ''}`}>
                             {WIND_LABELS[SEAT_WINDS[topSeat]].zh}
                           </span>
@@ -2941,7 +3077,7 @@ export function GameTable({
                           <div className="mj-center-core">
                             <div className="mj-center-wall-num">{hand.wallRemaining}</div>
                             <div className="mj-center-wall-label">WALL LEFT</div>
-                            <div className="mj-center-turn-pill">
+                            <div className={`mj-center-turn-pill ${isMyTurn ? 'is-my-turn' : ''}`}>
                               {hand.phase === 'finished'
                                 ? 'Hand Complete'
                                 : hand.phase === 'claim'
@@ -2957,19 +3093,7 @@ export function GameTable({
                       {renderSeatZone(rightSeat, 'right')}
                       {renderSeatZone(bottomSeat, 'bottom')}
 
-                      {callBanner && (
-                        <div
-                          key={callBanner.id}
-                          className={`mj-call-stamp is-${callBanner.tone}`}
-                          aria-live="polite"
-                        >
-                          <span className="mj-call-stamp__zh">{callBanner.zh}</span>
-                          <span className="mj-call-stamp__meta">
-                            <strong>{callBanner.en}</strong>
-                            {callBanner.actor && <span>{callBanner.actor}</span>}
-                          </span>
-                        </div>
-                      )}
+                      {renderCalloutBanner()}
                     </div>
                   </div>
                 </div>

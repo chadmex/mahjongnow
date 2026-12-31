@@ -1829,3 +1829,85 @@
   background: rgba(34, 24, 17, 0.98);
   border-color: rgba(212, 166, 83, 0.78);
 }
+
+
+/* --------------------------------------------------------------------------
+   Mobile Bonus Tiles, Action Callouts, 2D Polish & Practice Online Pill
+   -------------------------------------------------------------------------- */
+@media (max-width: 820px), (orientation: landscape) and (max-height: 500px) {
+  .mj-topbar--game .mj-view-mode-pill {
+    min-width: 36px;
+    padding-inline: 8px;
+    font-size: 11px;
+  }
+
+  .mj-topbar--game .mj-practice-online-pill {
+    height: 28px;
+    padding: 0 8px;
+    font-size: 10.5px;
+    max-width: 152px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mj-viewer-bonuses .mj-tile--xs {
+    --tile-w: 19px;
+    --tile-h: 26px;
+  }
+
+  .mj-seat-bonuses .mj-tile--xs {
+    --tile-w: 18px;
+    --tile-h: 25px;
+    --slab-ivory: 0.75px;
+    --slab-back: 1px;
+  }
+
+  .mj-action-callout {
+    padding: 8px 13px 10px;
+    gap: 9px;
+  }
+
+  .mj-action-callout .mj-tile--sm {
+    --tile-w: 28px;
+    --tile-h: 38px;
+    --slab-ivory: 1px;
+    --slab-back: 2px;
+  }
+
+  .mj-action-callout .mj-call-stamp__zh {
+    font-size: 24px;
+  }
+
+  .mj-game-shell .mj-claim-bar__buttons .mj-btn {
+    min-height: 40px;
+    padding-inline: 12px;
+    font-weight: 800;
+  }
+
+  .mj-seat-zone--top .mj-discard-river,
+  .mj-seat-zone--bottom .mj-discard-river {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 3px;
+  }
+
+  .mj-compass-ring {
+    width: 102px;
+    height: 102px;
+  }
+
+  .mj-center-wall-num {
+    font-size: 22px;
+  }
+
+  .mj-last-throw-ticker .mj-tile--xs {
+    --tile-w: 16px;
+    --tile-h: 22px;
+  }
+
+  .mj-turn-bar.is-my-turn {
+    animation: none;
+    box-shadow: 0 0 0 1.5px rgba(235, 191, 104, 0.72);
+  }
+}

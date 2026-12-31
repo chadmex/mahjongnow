@@ -4,9 +4,21 @@ import type { OramaSkillLevel, PlayerAction, RulesetId } from '@mahjongnow/engin
 import { advancePractice, nextBot, practiceRoom } from '../lib/practice';
 import { GameTable } from './GameTable';
 
-export function PracticeTable({ rulesetId, oramaLevel, onGoHome, onOpenLearn, onOpenSettings }: {
+export function PracticeTable({
+  rulesetId,
+  oramaLevel,
+  onlineReady = false,
+  switchingOnline = false,
+  onSwitchOnline,
+  onGoHome,
+  onOpenLearn,
+  onOpenSettings,
+}: {
   rulesetId: RulesetId;
   oramaLevel: OramaSkillLevel;
+  onlineReady?: boolean;
+  switchingOnline?: boolean;
+  onSwitchOnline?: () => void;
   onGoHome: () => void;
   onOpenLearn: () => void;
   onOpenSettings: () => void;
@@ -14,14 +26,22 @@ export function PracticeTable({ rulesetId, oramaLevel, onGoHome, onOpenLearn, on
   const [state, setState] = useState(() => createInitialHand({ rulesetId, oramaLevel }));
   const [actionError, setActionError] = useState<string | null>(null);
   const room = useMemo(() => practiceRoom(state), [state]);
+
+  // Smooth, readable bot pacing: 620ms turn delay, 280ms claim delay so throws & calls never teleport!
   useEffect(() => {
-    const delay = nextBot(state) !== undefined ? (state.phase === 'claim' ? 150 : 540)
-      : state.pendingClaim ? Math.max(0, state.pendingClaim.deadlineAt - Date.now()) : null;
+    const delay =
+      nextBot(state) !== undefined
+        ? state.phase === 'claim'
+          ? 280
+          : 620
+        : state.pendingClaim
+          ? Math.max(0, state.pendingClaim.deadlineAt - Date.now())
+          : null;
     if (delay === null) return;
     const timer = window.setTimeout(() => {
       try {
         const next = advancePractice(state);
-        setState(current => current === state ? next : current);
+        setState((current) => (current === state ? next : current));
       } catch {
         // ignore stale timer race
       }
@@ -48,15 +68,38 @@ export function PracticeTable({ rulesetId, oramaLevel, onGoHome, onOpenLearn, on
   }, [rulesetId, oramaLevel]);
 
   const mediaControls = useMemo(
-    () => <small className="mj-practice-pill">Practice · No stakes</small>,
-    [],
+    () =>
+      onlineReady && onSwitchOnline ? (
+        <button
+          type="button"
+          className="mj-practice-online-pill"
+          disabled={switchingOnline}
+          onClick={onSwitchOnline}
+          title="Online server is awake — switch to a staked online solo table"
+        >
+          <span className="mj-practice-online-dot" aria-hidden="true" />
+          <span>{switchingOnline ? 'Connecting…' : 'Online server ready · Go Online'}</span>
+        </button>
+      ) : (
+        <small className="mj-practice-pill">Practice · No stakes</small>
+      ),
+    [onlineReady, onSwitchOnline, switchingOnline],
   );
 
-  return <GameTable key="practice" room={room}
-    mediaControls={mediaControls}
-    connectionState="connected" actionError={actionError} onClearActionError={handleClearError}
-    onAction={handleAction}
-    onNextHand={handleNextHand}
-    loadingNext={false} onGoHome={onGoHome} onOpenLearn={onOpenLearn} onOpenSettings={onOpenSettings}
-  />;
+  return (
+    <GameTable
+      key="practice"
+      room={room}
+      mediaControls={mediaControls}
+      connectionState="connected"
+      actionError={actionError}
+      onClearActionError={handleClearError}
+      onAction={handleAction}
+      onNextHand={handleNextHand}
+      loadingNext={false}
+      onGoHome={onGoHome}
+      onOpenLearn={onOpenLearn}
+      onOpenSettings={onOpenSettings}
+    />
+  );
 }

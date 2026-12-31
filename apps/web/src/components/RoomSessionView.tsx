@@ -1,5 +1,5 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, ArrowLeft } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, ArrowLeft, Music } from 'lucide-react';
 import type {
   BotSpeedMode,
   ClientRoomState,
@@ -31,14 +31,9 @@ import {
 import { useLocale } from '../lib/i18n';
 import { useRoomConnection } from '../lib/useRoomSocket';
 import type { IncomingChaosEvent, IncomingTableReaction } from '../lib/useRoomSocket';
-import { useVoiceChat } from '../lib/useVoiceChat';
-import { useTabMusicStream } from '../lib/useTabMusicStream';
-import { useWatchTogether } from '../lib/useWatchTogether';
 import { useTheme } from '../theme/ThemeContext';
 import type { ParlorLedgerTab } from './ParlorLedgerModal';
-import { TableMusicPanel } from './TableMusicPanel';
-import { TableVoicePanel } from './TableVoicePanel';
-import { TableWatchPanel } from './TableWatchPanel';
+import type { RoomVoiceBridge } from './RoomMediaDock';
 
 export const loadGameTable = () => import('./GameTable');
 export const loadLobbyView = () => import('./LobbyView');
@@ -46,6 +41,12 @@ export const loadMahjongTable3D = () => import('./three/MahjongTable3D');
 
 const GameTable = lazy(() => loadGameTable().then((m) => ({ default: m.GameTable })));
 const LobbyView = lazy(() => loadLobbyView().then((m) => ({ default: m.LobbyView })));
+const RoomMediaDock = lazy(() =>
+  import('./RoomMediaDock').then((m) => ({ default: m.RoomMediaDock })),
+);
+
+const EMPTY_SPEAKING_SET = new Set<string>();
+const EMPTY_VIDEO_MAP: Record<string, MediaStream> = {};
 
 export interface RoomSessionViewProps {
   roomCode: string;
@@ -103,6 +104,11 @@ export function RoomSessionView({
   const [seatPresences, setSeatPresences] = useState<Record<string, SeatPresence>>({});
   const [chaosEvents, setChaosEvents] = useState<IncomingChaosEvent[]>([]);
   const [liveDiceRoll, setLiveDiceRoll] = useState<DiceRollEvent | null>(null);
+  const [soloMediaRequested, setSoloMediaRequested] = useState(false);
+  const [pendingMediaTrigger, setPendingMediaTrigger] = useState<'music' | 'watch' | 'cam' | null>(
+    null,
+  );
+  const [voiceBridge, setVoiceBridge] = useState<RoomVoiceBridge | null>(null);
   const nextHandBusyRef = useRef(false);
 
   const {
@@ -151,7 +157,7 @@ export function RoomSessionView({
     setMediaHandlers,
   } = useRoomConnection(roomCode, initialRoom);
 
-  // Preload GameTable + 3D renderer in parallel with initial room fetch/WS handshake!
+  // Preload GameTable (and 3D renderer ONLY when theme uses WebGL 3D!) in parallel with WS handshake
   useEffect(() => {
     void loadGameTable().catch(() => {});
     if (theme.perspective === 'webgl-3d') {
@@ -165,6 +171,9 @@ export function RoomSessionView({
     setSeatPresences({});
     setLiveDiceRoll(null);
     setRoomActionErr(null);
+    setSoloMediaRequested(false);
+    setPendingMediaTrigger(null);
+    setVoiceBridge(null);
   }, [roomCode]);
 
   useEffect(() => {
@@ -184,43 +193,6 @@ export function RoomSessionView({
       onSyncActiveRuleset(roomState.rulesetId);
     }
   }, [roomState?.rulesetId, onSyncActiveRuleset]);
-
-  const voice = useVoiceChat({
-    roomCode,
-    connectionState,
-    localGuestId: roomState?.viewerGuestId ?? null,
-    voiceParticipants: roomState?.voiceParticipants ?? [],
-    sendVoiceJoin,
-    sendVoiceLeave,
-    sendVoiceMute,
-    sendVoiceSignal,
-    sendVoiceAudio,
-    setMediaHandlers,
-  });
-
-  const tabDj = useTabMusicStream({
-    roomCode,
-    connectionState,
-    localGuestId: roomState?.viewerGuestId ?? null,
-    music: roomState?.music ?? null,
-    sendMusicSet,
-    sendMusicControl,
-    sendMusicStreamRequest,
-    sendMusicSignal,
-    setMediaHandlers,
-  });
-
-  const screenShare = useWatchTogether({
-    roomCode,
-    connectionState,
-    localGuestId: roomState?.viewerGuestId ?? null,
-    watch: roomState?.watch ?? null,
-    sendWatchSet,
-    sendWatchControl,
-    sendWatchStreamRequest,
-    sendWatchSignal,
-    setMediaHandlers,
-  });
 
   useEffect(() => {
     setMediaHandlers({
@@ -477,64 +449,84 @@ export function RoomSessionView({
     [onReplaySeed],
   );
 
-  const videoStreamsByGuestId = useMemo(() => {
-    const map: Record<string, MediaStream> = { ...voice.remoteVideoStreams };
-    if (voice.localVideoStream && roomState?.viewerGuestId) {
-      map[roomState.viewerGuestId] = voice.localVideoStream;
-    }
-    return map;
-  }, [voice.remoteVideoStreams, voice.localVideoStream, roomState?.viewerGuestId]);
+  const handleConsumeAutoOpen = useCallback(() => {
+    setPendingMediaTrigger(null);
+  }, []);
+
+  const activateSoloMedia = useCallback((kind: 'music' | 'watch' | 'cam') => {
+    setPendingMediaTrigger(kind);
+    setSoloMediaRequested(true);
+  }, []);
+
+  // Only load the heavy WebRTC Voice / Watch / Music dock when NOT in pure solo mode (or when active / opened!)
+  const shouldMountMediaDock = Boolean(
+    roomState &&
+      (roomState.mode !== 'solo' ||
+        soloMediaRequested ||
+        roomState.music.source !== 'none' ||
+        roomState.watch.source !== 'none' ||
+        roomState.voiceParticipants.length > 0),
+  );
 
   const roomMediaControls = roomState ? (
-    <>
-      <TableWatchPanel
-        watch={roomState.watch}
-        watchError={watchError}
-        onClearWatchError={clearWatchError}
-        onSetWatch={sendWatchSet}
-        onControlWatch={sendWatchControl}
-        screenShare={screenShare}
-      />
-      <TableMusicPanel
-        music={roomState.music}
-        musicError={musicError}
-        onClearMusicError={clearMusicError}
-        onSetMusic={sendMusicSet}
-        onControlMusic={sendMusicControl}
-        tabDj={tabDj}
-      />
-      <TableVoicePanel
-        localGuestId={roomState.viewerGuestId}
-        voiceParticipants={roomState.voiceParticipants}
-        inVoice={voice.inVoice}
-        isMuted={voice.isMuted}
-        isCameraOn={voice.isCameraOn}
-        cameraBusy={voice.cameraBusy}
-        joining={voice.joining}
-        voiceError={voice.voiceError}
-        audioBlocked={voice.audioBlocked}
-        subscribeMicLevel={voice.subscribeMicLevel}
-        peerStates={voice.peerStates}
-        txPackets={voice.txPackets}
-        rxPackets={voice.rxPackets}
-        forceRelay={voice.forceRelay}
-        loopbackTesting={voice.loopbackTesting}
-        voiceEffect={voice.voiceEffect}
-        speakingGuestIds={voice.speakingGuestIds}
-        mutedPeerIds={voice.mutedPeerIds}
-        onJoinVoice={() => void voice.joinVoice()}
-        onLeaveVoice={voice.leaveVoice}
-        onToggleMute={voice.toggleMute}
-        onToggleCamera={() => void voice.toggleCamera()}
-        onTogglePeerLocalMute={voice.togglePeerLocalMute}
-        onToggleForceRelay={voice.toggleForceRelay}
-        onUnlockAudio={voice.unlockAudio}
-        onTestSpeakers={voice.testSpeakers}
-        onTestMicLoopback={voice.testMicLoopback}
-        onReconnectVoice={voice.reconnectVoicePeers}
-        onClearVoiceError={voice.clearVoiceError}
-      />
-    </>
+    shouldMountMediaDock ? (
+      <Suspense fallback={null}>
+        <RoomMediaDock
+          roomCode={roomCode}
+          roomState={roomState}
+          connectionState={connectionState}
+          musicError={musicError}
+          clearMusicError={clearMusicError}
+          watchError={watchError}
+          clearWatchError={clearWatchError}
+          sendMusicSet={sendMusicSet}
+          sendMusicControl={sendMusicControl}
+          sendMusicStreamRequest={sendMusicStreamRequest}
+          sendMusicSignal={sendMusicSignal}
+          sendWatchSet={sendWatchSet}
+          sendWatchControl={sendWatchControl}
+          sendWatchStreamRequest={sendWatchStreamRequest}
+          sendWatchSignal={sendWatchSignal}
+          sendVoiceJoin={sendVoiceJoin}
+          sendVoiceLeave={sendVoiceLeave}
+          sendVoiceMute={sendVoiceMute}
+          sendVoiceSignal={sendVoiceSignal}
+          sendVoiceAudio={sendVoiceAudio}
+          setMediaHandlers={setMediaHandlers}
+          onVoiceBridgeChange={setVoiceBridge}
+          autoOpenTrigger={pendingMediaTrigger}
+          onAutoOpenConsumed={handleConsumeAutoOpen}
+        />
+      </Suspense>
+    ) : (
+      <div className="mj-media-anchor mj-media-anchor--music">
+        <button
+          type="button"
+          className="mj-media-pill"
+          data-media-trigger="music"
+          data-media-stub="1"
+          onClick={() => activateSoloMedia('music')}
+          title="Open Parlor Radio & Music"
+        >
+          <Music size={14} />
+          <span className="mj-media-pill__label">Music</span>
+        </button>
+        <button
+          type="button"
+          hidden
+          data-media-trigger="watch"
+          data-media-stub="1"
+          onClick={() => activateSoloMedia('watch')}
+        />
+        <button
+          type="button"
+          hidden
+          data-media-trigger="cam"
+          data-media-stub="1"
+          onClick={() => activateSoloMedia('cam')}
+        />
+      </div>
+    )
   ) : null;
 
   if (loadError) {
@@ -625,8 +617,8 @@ export function RoomSessionView({
         onOpenLearn={onOpenLearn}
         onOpenSettings={onOpenSettings}
         mediaControls={roomMediaControls}
-        speakingGuestIds={voice.speakingGuestIds}
-        videoStreamsByGuestId={videoStreamsByGuestId}
+        speakingGuestIds={voiceBridge?.speakingGuestIds ?? EMPTY_SPEAKING_SET}
+        videoStreamsByGuestId={voiceBridge?.videoStreamsByGuestId ?? EMPTY_VIDEO_MAP}
         seatReactions={seatReactions}
         seatPresences={seatPresences}
         chaosEvents={chaosEvents}
@@ -651,9 +643,9 @@ export function RoomSessionView({
         onChangeTurnTimer={handleChangeTurnTimer}
         onExtendTurn={sendTurnExtend}
         onThrowDice={handleThrowDice}
-        onVoiceEffect={voice.triggerVoiceEffect}
+        onVoiceEffect={voiceBridge?.triggerVoiceEffect}
         onReplaySeed={handleReplaySeedFromRoom}
-        onToggleVoiceMute={voice.inVoice ? voice.toggleMute : undefined}
+        onToggleVoiceMute={voiceBridge?.inVoice ? voiceBridge.toggleMute : undefined}
         loadingNext={loadingNext}
         takingSeat={roomActionBusy}
         hideSponsor={hideSponsor}

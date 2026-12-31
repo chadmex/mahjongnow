@@ -38,6 +38,14 @@ function readInitialTheme(): ThemeId {
   } catch {
     // ignore storage errors
   }
+  // Instant zero-WebGL default on compact touch mobile devices (0 KB Three.js, instant 60fps 2D Parlor)
+  if (
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(pointer: coarse)').matches) &&
+    window.innerWidth <= 820
+  ) {
+    return 'club';
+  }
   return DEFAULT_THEME_ID;
 }
 

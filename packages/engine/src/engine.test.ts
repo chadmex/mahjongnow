@@ -998,7 +998,7 @@ describe('Hong Kong 136-Tile & Multi-Ruleset Engine', () => {
   });
 
   it('strictly conserves all 136 unique tiles (never >4 copies visible), handles broke Riichi bots safely, and solves ORAMA [J,8,J] 7-8-9', () => {
-    const rulesetsToVerify: RulesetId[] = ['hk-136-v1', 'riichi', 'sg-my', 'orama-18'];
+    const rulesetsToVerify: RulesetId[] = ['hk-136-v1', 'hk-new18', 'riichi', 'sg-my', 'tw-16', 'mcr', 'orama-18'];
     for (const rulesetId of rulesetsToVerify) {
       let state = createInitialHand({ rulesetId, seed: `CONSERVE_${rulesetId}` });
       // Give seat 1 <1000 points in Riichi to verify chooseBotAction respects seatScores and NEVER throws!
@@ -1072,5 +1072,221 @@ describe('Hong Kong 136-Tile & Multi-Ruleset Engine', () => {
     });
     expect(oramaStraight).not.toBeNull();
     expect(oramaStraight!.fans.some((f) => f.code === 'orama_pure_seq')).toBe(true);
+  });
+
+  it('deals and authentically scores Flowers & Animals across SG/MY, HK Classic, HK New 18, Taiwan 16, and MCR (never bypassing MCR 8-Fan min)', () => {
+    // 1. SG/MY deals BOTH opening/wall Animals AND Flowers (148-tile set) and logs bonus history entries!
+    const sgHand = createInitialHand({ rulesetId: 'sg-my', seed: 'SGFLWR88', now: 1000 });
+    const sgOpeningAnimals = ([0, 1, 2, 3] as SeatIndex[]).reduce<number>(
+      (sum, s) => sum + (sgHand.players[s].bonusTiles?.length ?? 0),
+      0,
+    );
+    const sgOpeningFlowers = ([0, 1, 2, 3] as SeatIndex[]).reduce<number>(
+      (sum, s) => sum + (sgHand.players[s].flowers?.length ?? 0),
+      0,
+    );
+    expect(sgOpeningAnimals).toBeGreaterThanOrEqual(1);
+    expect(sgOpeningFlowers).toBeGreaterThanOrEqual(1);
+    expect(sgHand.pendingAnimals?.length ?? 0).toBeGreaterThanOrEqual(1);
+    expect(sgHand.pendingOramaFlowers?.length ?? 0).toBeGreaterThanOrEqual(1);
+    expect(sgHand.history.some((h) => h.kind === 'bonus' && Boolean(h.animalKind))).toBe(true);
+    expect(sgHand.history.some((h) => h.kind === 'bonus' && Boolean(h.flowerKind))).toBe(true);
+
+    // SG/MY scoring: Seat Flower (+1 Tai) + Full Season Set (+2 Tai, replaces red seat flower) + Animals (+1 Tai each)
+    const sgSimple = makeTiles(
+      ['2m', '3m', '4m', '4p', '5p', '6p', '6s', '7s', '8s', '3p', '4p', '5p', '8m', '8m'],
+      0,
+    );
+    const sgSeatFlowerWin = evaluateWinningHand({
+      rulesetId: 'sg-my',
+      concealed: sgSimple,
+      melds: [],
+      winningTile: sgSimple[0]!, // 2m completes ryanmen 2-3-4m
+      winningTileInConcealed: true,
+      seatWind: 'S', // Seat #2
+      prevalentWind: 'E',
+      winMethod: 'ron',
+      isReplacementDraw: false,
+      isLastTile: false,
+      bonusTiles: ['cat'],
+      flowers: ['f_r2', 'f_b1'], // f_r2 matches South #2 (+1 Tai); f_b1 does not match South!
+    });
+    expect(sgSeatFlowerWin).not.toBeNull();
+    expect(sgSeatFlowerWin!.fans.some((f) => f.code === 'sg_animals' && f.fan === 1)).toBe(true);
+    expect(sgSeatFlowerWin!.fans.some((f) => f.code === 'sg_seat_season' && f.fan === 1)).toBe(true);
+    expect(sgSeatFlowerWin!.fans.some((f) => f.code === 'sg_seat_plant')).toBe(false);
+    // Pure Ping Hu MUST drop to standard Ping Hu when flowers or animals exist!
+    expect(sgSeatFlowerWin!.fans.some((f) => f.code === 'sg_pure_ping_hu')).toBe(false);
+    expect(sgSeatFlowerWin!.fans.some((f) => f.code === 'sg_ping_hu')).toBe(true);
+
+    const sgFullSeasonWin = evaluateWinningHand({
+      rulesetId: 'sg-my',
+      concealed: sgSimple,
+      melds: [],
+      winningTile: sgSimple[0]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'ron',
+      isReplacementDraw: false,
+      isLastTile: false,
+      flowers: ['f_r1', 'f_r2', 'f_r3', 'f_r4'],
+    });
+    expect(sgFullSeasonWin).not.toBeNull();
+    expect(sgFullSeasonWin!.fans.some((f) => f.code === 'sg_all_seasons' && f.fan === 2)).toBe(true);
+    expect(sgFullSeasonWin!.fans.some((f) => f.code === 'sg_seat_season')).toBe(false);
+
+    // SG/MY All 8 Flowers -> 5 Tai Limit!
+    const sgEightFlowers = evaluateWinningHand({
+      rulesetId: 'sg-my',
+      concealed: sgSimple,
+      melds: [],
+      winningTile: sgSimple[0]!,
+      winningTileInConcealed: true,
+      seatWind: 'E',
+      prevalentWind: 'E',
+      winMethod: 'ron',
+      isReplacementDraw: false,
+      isLastTile: false,
+      flowers: ['f_r1', 'f_r2', 'f_r3', 'f_r4', 'f_b1', 'f_b2', 'f_b3', 'f_b4'],
+    });
+    expect(sgEightFlowers).not.toBeNull();
+    expect(sgEightFlowers!.fans.some((f) => f.code === 'sg_all_8_flowers' && f.fan === 5)).toBe(true);
+    expect(sgEightFlowers!.cappedFan).toBe(5);
+
+    // 2. HK Classic deals flowers & scores Seat Flower (+1), Complete Set (+2), All 8 Flowers (+8)
+    const hkHand = createInitialHand({ rulesetId: 'hk-136-v1', seed: 'HKFLWR22', now: 1000 });
+    const hkOpeningFlowers = ([0, 1, 2, 3] as SeatIndex[]).reduce<number>(
+      (sum, s) => sum + (hkHand.players[s].flowers?.length ?? 0),
+      0,
+    );
+    expect(hkOpeningFlowers).toBeGreaterThanOrEqual(2);
+    expect(hkHand.pendingOramaFlowers?.length ?? 0).toBeGreaterThanOrEqual(1);
+
+    const exposedPong: Meld = {
+      type: 'pong',
+      tiles: makeTiles(['2m', '2m', '2m'], 100),
+      fromSeat: 1,
+      claimedTileId: 102,
+    };
+    const hkBase = makeTiles(['1p', '2p', '3p', '4s', '5s', '6s', '7m', '8m', '9m', '5p'], 0);
+    const hkFlowerWin = evaluateWinningHand({
+      rulesetId: 'hk-136-v1',
+      concealed: hkBase,
+      melds: [exposedPong],
+      winningTile: { id: 99, kind: '5p' },
+      winningTileInConcealed: false,
+      seatWind: 'W', // Seat #3
+      prevalentWind: 'E',
+      winMethod: 'ron',
+      isReplacementDraw: false,
+      isLastTile: false,
+      flowers: ['f_r3', 'f_b1', 'f_b2', 'f_b3', 'f_b4'], // Seat season #3 (+1) + All 4 Plants (+2) = 3 Fan!
+    });
+    expect(hkFlowerWin).not.toBeNull();
+    expect(hkFlowerWin!.totalFan).toBe(3);
+    expect(hkFlowerWin!.fans.some((f) => f.code === 'seat_season' && f.fan === 1)).toBe(true);
+    expect(hkFlowerWin!.fans.some((f) => f.code === 'all_plants' && f.fan === 2)).toBe(true);
+
+    // 3. Taiwan 16-Tile deals flowers & scores Seat Flower (+1 Tai) and All 8 Flowers (+8 Tai)
+    const twHand = createInitialHand({ rulesetId: 'tw-16', seed: 'TWFLWR16', now: 1000 });
+    const twOpeningFlowers = ([0, 1, 2, 3] as SeatIndex[]).reduce<number>(
+      (sum, s) => sum + (twHand.players[s].flowers?.length ?? 0),
+      0,
+    );
+    expect(twOpeningFlowers).toBeGreaterThanOrEqual(2);
+    const twWinTiles = makeTiles(
+      ['1m', '2m', '3m', '4m', '5m', '6m', '2p', '3p', '4p', '5s', '6s', '7s', 'C', 'C', 'C', '8p', '8p'],
+      0,
+    );
+    const twFlowerWin = evaluateWinningHand({
+      rulesetId: 'tw-16',
+      concealed: twWinTiles,
+      melds: [],
+      winningTile: twWinTiles[16]!,
+      winningTileInConcealed: true,
+      seatWind: 'N', // Seat #4
+      prevalentWind: 'E',
+      winMethod: 'ron',
+      isReplacementDraw: false,
+      isLastTile: false,
+      flowers: ['f_r4', 'f_b4'], // Both match North #4 -> +2 Tai!
+    });
+    expect(twFlowerWin).not.toBeNull();
+    expect(twFlowerWin!.fans.some((f) => f.code === 'tw_seat_season' && f.fan === 1)).toBe(true);
+    expect(twFlowerWin!.fans.some((f) => f.code === 'tw_seat_plant' && f.fan === 1)).toBe(true);
+
+    // 4. MCR deals flowers & adds +1 Fan per flower ONLY AFTER meeting the 8-Fan minimum!
+    const mcrHand = createInitialHand({ rulesetId: 'mcr', seed: 'MCRFLW08', now: 1000 });
+    const mcrOpeningFlowers = ([0, 1, 2, 3] as SeatIndex[]).reduce<number>(
+      (sum, s) => sum + (mcrHand.players[s].flowers?.length ?? 0),
+      0,
+    );
+    expect(mcrOpeningFlowers).toBeGreaterThanOrEqual(2);
+
+    // Exposed Dragon (2) + Self-Draw (1) = 3 Fan + 6 Flowers MUST STILL BE REJECTED (<8 Fan base)!
+    const exposedDragon: Meld = {
+      type: 'pong',
+      tiles: makeTiles(['C', 'C', 'C'], 100),
+      fromSeat: 1,
+      claimedTileId: 102,
+    };
+    const lowMcr = makeTiles(['1m', '2m', '3m', '3p', '4p', '5p', '6s', '7s', '8s', '5m', '5m'], 0);
+    const mcrRejectedEvenWithFlowers = evaluateWinningHand({
+      rulesetId: 'mcr',
+      concealed: lowMcr,
+      melds: [exposedDragon],
+      winningTile: lowMcr[10]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'tsumo',
+      isReplacementDraw: false,
+      isLastTile: false,
+      flowers: ['f_r1', 'f_r2', 'f_r3', 'f_r4', 'f_b1', 'f_b2'],
+    });
+    expect(mcrRejectedEvenWithFlowers).toBeNull();
+
+    // Pure Straight (16 Fan >= 8) + 3 Flowers -> adds +3 Fan cleanly!
+    const straight = makeTiles(
+      ['1m', '2m', '3m', '4m', '5m', '6m', '7m', '8m', '9m', '2p', '3p', '4p', 'C', 'C'],
+      0,
+    );
+    const mcrBaseWin = evaluateWinningHand({
+      rulesetId: 'mcr',
+      concealed: straight,
+      melds: [],
+      winningTile: straight[13]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'tsumo',
+      isReplacementDraw: false,
+      isLastTile: false,
+    });
+    const mcrWithFlowersWin = evaluateWinningHand({
+      rulesetId: 'mcr',
+      concealed: straight,
+      melds: [],
+      winningTile: straight[13]!,
+      winningTileInConcealed: true,
+      seatWind: 'S',
+      prevalentWind: 'E',
+      winMethod: 'tsumo',
+      isReplacementDraw: false,
+      isLastTile: false,
+      flowers: ['f_r1', 'f_b2', 'f_b4'],
+    });
+    expect(mcrBaseWin).not.toBeNull();
+    expect(mcrWithFlowersWin).not.toBeNull();
+    expect(mcrWithFlowersWin!.totalFan).toBe(mcrBaseWin!.totalFan + 3);
+    expect(mcrWithFlowersWin!.fans.some((f) => f.code === 'mcr_flowers' && f.fan === 3)).toBe(true);
+
+    // 5. Riichi MUST have NO flowers & NO animals!
+    const riichiCheck = createInitialHand({ rulesetId: 'riichi', seed: 'RIICHI00', now: 1000 });
+    for (const s of [0, 1, 2, 3] as SeatIndex[]) {
+      expect(riichiCheck.players[s].flowers).toBeUndefined();
+      expect(riichiCheck.players[s].bonusTiles).toBeUndefined();
+    }
   });
 });

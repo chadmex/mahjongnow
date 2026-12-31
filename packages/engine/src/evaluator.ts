@@ -1155,6 +1155,76 @@ export function calculateScoreDeltas(
 }
 
 // ============================================================================
+// Shared Classic Flower & Season Scoring (HK Classic, HK New 18, SG/MY, TW-16)
+// ============================================================================
+
+function appendClassicFlowers(
+  fans: FanItem[],
+  flowers: readonly OramaFlowerKind[] | undefined,
+  seatWind: WindCode,
+  opts: { codePrefix: string; allEightFan: number; unitLabel: string },
+): void {
+  if (!flowers || flowers.length === 0) return;
+  const seatNumber: 1 | 2 | 3 | 4 =
+    seatWind === 'E' ? 1 : seatWind === 'S' ? 2 : seatWind === 'W' ? 3 : 4;
+  const redFlowers = flowers.filter((f) => ORAMA_FLOWER_LABELS[f].color === 'red');
+  const blackFlowers = flowers.filter((f) => ORAMA_FLOWER_LABELS[f].color === 'black');
+
+  if (flowers.length >= 8) {
+    fans.push({
+      code: `${opts.codePrefix}all_8_flowers`,
+      name: 'All 8 Flowers',
+      chinese: '八仙過海',
+      fan: opts.allEightFan,
+      description: `Collected all 4 Seasons and 4 Flowers (+${opts.allEightFan} ${opts.unitLabel}).`,
+    });
+    return;
+  }
+
+  if (redFlowers.length === 4) {
+    fans.push({
+      code: `${opts.codePrefix}all_seasons`,
+      name: 'All 4 Seasons',
+      chinese: '春夏秋冬',
+      fan: 2,
+      description: 'Complete Season set (Spring, Summer, Autumn, Winter) — replaces individual seat season.',
+    });
+  } else {
+    const seatSeason = redFlowers.find((f) => ORAMA_FLOWER_LABELS[f].num === seatNumber);
+    if (seatSeason) {
+      fans.push({
+        code: `${opts.codePrefix}seat_season`,
+        name: `Seat Season (${ORAMA_FLOWER_LABELS[seatSeason].zh})`,
+        chinese: '正花',
+        fan: 1,
+        description: `Season tile matching your seat wind (${WIND_LABELS[seatWind].en} #${seatNumber}).`,
+      });
+    }
+  }
+
+  if (blackFlowers.length === 4) {
+    fans.push({
+      code: `${opts.codePrefix}all_plants`,
+      name: 'All 4 Flowers',
+      chinese: '梅蘭菊竹',
+      fan: 2,
+      description: 'Complete Flower set (Plum, Orchid, Chrysanthemum, Bamboo) — replaces individual seat flower.',
+    });
+  } else {
+    const seatPlant = blackFlowers.find((f) => ORAMA_FLOWER_LABELS[f].num === seatNumber);
+    if (seatPlant) {
+      fans.push({
+        code: `${opts.codePrefix}seat_plant`,
+        name: `Seat Flower (${ORAMA_FLOWER_LABELS[seatPlant].zh})`,
+        chinese: '正花',
+        fan: 1,
+        description: `Flower tile matching your seat wind (${WIND_LABELS[seatWind].en} #${seatNumber}).`,
+      });
+    }
+  }
+}
+
+// ============================================================================
 // 1. Hong Kong Classic (hk-136-v1 · 0 Min Fan · 10 Cap)
 // ============================================================================
 
@@ -1368,6 +1438,12 @@ function scoreHKClassicDecomp(decomp: ConcealedDecomp, input: EvaluateWinInput):
     });
   }
 
+  appendClassicFlowers(fans, input.flowers, input.seatWind, {
+    codePrefix: '',
+    allEightFan: 8,
+    unitLabel: 'Fan',
+  });
+
   if (fans.length === 0) {
     fans.push({
       code: 'chicken_hand',
@@ -1416,6 +1492,11 @@ function evaluateHKNew18(
     if (input.isLastTile && input.winMethod === 'tsumo') {
       fans.push({ code: 'last_tile', name: 'Last Tile Win', chinese: '海底撈月', fan: 1, description: 'Self-drew the final tile of the wall.' });
     }
+    appendClassicFlowers(fans, input.flowers, input.seatWind, {
+      codePrefix: '',
+      allEightFan: 8,
+      unitLabel: 'Fan',
+    });
   };
 
   // Special A: Thirteen Orphans (十三么)
@@ -2031,7 +2112,20 @@ function evaluateMCR(
       });
       totalFan = 8;
     }
-    if (totalFan < 8) return; // MCR requires minimum 8 Fan!
+    if (totalFan < 8) return; // MCR requires minimum 8 Fan BEFORE flowers!
+
+    const flowers = input.flowers ?? [];
+    if (flowers.length > 0) {
+      fans.push({
+        code: 'mcr_flowers',
+        name: flowers.length > 1 ? `Flower Bonus ×${flowers.length}` : 'Flower Bonus',
+        chinese: '花牌',
+        fan: flowers.length,
+        description: '+1 Fan per Flower tile (added only after meeting the 8-Fan minimum).',
+      });
+      totalFan += flowers.length;
+    }
+
     candidates.push({
       rulesetId: 'mcr',
       unitLabel: 'Fan',
@@ -3175,6 +3269,7 @@ function evaluateSGMY(
   const exposedCount = input.melds.length;
   const isClosed = !input.melds.some((m) => m.type !== 'kong_concealed');
   const animals = input.bonusTiles ?? [];
+  const flowers = input.flowers ?? [];
 
   const appendAnimalsAndSituational = (fans: FanItem[]) => {
     if (animals.length === 4) {
@@ -3194,6 +3289,12 @@ function evaluateSGMY(
         description: 'Each SG/MY Animal tile awards +1 Tai (predator pairs also trigger Instant Bite cash!).',
       });
     }
+
+    appendClassicFlowers(fans, flowers, input.seatWind, {
+      codePrefix: 'sg_',
+      allEightFan: 5,
+      unitLabel: 'Tai',
+    });
 
     if (isClosed && input.winMethod === 'tsumo') {
       fans.push({
@@ -3311,8 +3412,8 @@ function evaluateSGMY(
 
     if (chows.length === 4 && !hasHonors) {
       const sgWaits = analyzeWaitFlags(decomp, input.winningTile.kind);
-      if (animals.length === 0 && sgWaits.canRyanmen) {
-        fans.push({ code: 'sg_pure_ping_hu', name: 'Pure Ping Hu (No Animals)', chinese: '大平胡', fan: 4, description: 'All sequences, two-sided wait, no honors & no animals (4 Tai!).' });
+      if (animals.length === 0 && flowers.length === 0 && sgWaits.canRyanmen) {
+        fans.push({ code: 'sg_pure_ping_hu', name: 'Pure Ping Hu (No Flowers/Animals)', chinese: '大平胡', fan: 4, description: 'All sequences, two-sided wait, no honors, flowers & animals (4 Tai!).' });
       } else {
         fans.push({ code: 'sg_ping_hu', name: 'Ping Hu (All Chows)', chinese: '平胡', fan: 1, description: 'All four melds are sequences with no honors.' });
       }
@@ -3444,6 +3545,12 @@ function evaluateTW16(
     if (input.isLastTile && input.winMethod === 'tsumo') {
       fans.push({ code: 'tw_last_tile', name: 'Last Tile Win', chinese: '海底撈月', fan: 1, description: 'Self-drew the final tile of the wall.' });
     }
+
+    appendClassicFlowers(fans, input.flowers, input.seatWind, {
+      codePrefix: 'tw_',
+      allEightFan: 8,
+      unitLabel: 'Tai',
+    });
 
     if (fans.length === 0) {
       fans.push({ code: 'tw_base_win', name: 'Base Win (Di)', chinese: '底胡', fan: 0, description: 'Standard 16-tile completion (base 30 pts).' });

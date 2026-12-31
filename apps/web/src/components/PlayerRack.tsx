@@ -584,13 +584,13 @@ export const PlayerRack = React.memo(function PlayerRack({
           </span>
         ) : isDrawn && isSafe ? (
           <span
-            className="mj-drawn-badge is-safe-combo"
+            className="mj-drawn-badge mj-drawn-pill is-safe-combo"
             title="Newly drawn and guaranteed safe against Riichi"
           >
             NEW·SAFE
           </span>
         ) : isDrawn ? (
-          <span className="mj-drawn-badge">NEW</span>
+          <span className="mj-drawn-badge mj-drawn-pill">NEW</span>
         ) : isSafe ? (
           <span className="mj-safe-badge" title="Guaranteed safe against Riichi">
             SAFE
