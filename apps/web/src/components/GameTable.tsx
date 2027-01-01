@@ -304,6 +304,13 @@ function MeldStrip({ melds }: { melds: Meld[] }) {
 const EMPTY_TILES: TileInstance[] = [];
 const EMPTY_LEGAL_ACTIONS: LegalActionOption[] = [];
 const EMPTY_CHAOS_EVENTS: IncomingChaosEvent[] = [];
+const TOPBAR_MINI_TILE_STYLE = {
+  '--tile-w': '18px',
+  '--tile-h': '24px',
+  '--tile-radius': '3.5px',
+  '--slab-ivory': '0.75px',
+  '--slab-back': '1px',
+} as React.CSSProperties;
 
 const TableChatInputForm = React.memo(function TableChatInputForm({
   onSendChat,
@@ -435,6 +442,7 @@ export function GameTable({
 
   const [selectedTileId, setSelectedTileId] = useState<number | null>(null);
   const [hoveredTileId, setHoveredTileId] = useState<number | null>(null);
+  const [hovered3dKind, setHovered3dKind] = useState<TileKind | null>(null);
   const [preDiscardTileId, setPreDiscardTileId] = useState<number | null>(null);
   const [claimPreviewTileIds, setClaimPreviewTileIds] = useState<Set<number> | null>(null);
   const [optimisticDiscard, setOptimisticDiscard] = useState<{
@@ -532,6 +540,7 @@ export function GameTable({
     setAutoPassClaims(false);
     setAutoRiichiDiscard(false);
     setHighlightedWaitKind(null);
+    setHovered3dKind(null);
     setRiichiArmed(false);
     setPreDiscardTileId(null);
     setClaimPreviewTileIds(null);
@@ -1017,8 +1026,9 @@ export function GameTable({
   const previewTile = useMemo(() => {
     if (selectedTile) return selectedTile;
     if (hoveredTileId !== null) return myTiles.find((t) => t.id === hoveredTileId) ?? null;
+    if (hovered3dKind !== null) return myTiles.find((t) => t.kind === hovered3dKind) ?? null;
     return null;
-  }, [selectedTile, hoveredTileId, myTiles]);
+  }, [selectedTile, hoveredTileId, hovered3dKind, myTiles]);
 
   // Count publicly visible tiles + viewer's own tiles (skipping claimed discards so they are NEVER double-counted!)
   const visibleTileCounts = useMemo(() => {
@@ -1042,9 +1052,15 @@ export function GameTable({
     return map;
   }, [hand, myTiles]);
 
-  // Active tile kind to highlight across 3D/2D discards (wait chip OR hovered/selected rack tile = Instant Dead-Tile Highlighting!)
+  // Active tile kind to highlight across 3D/2D discards & melds (wait chip OR hovered/selected rack/3D tile = Instant Dead-Tile Highlighting!)
   const activeHighlightKind: TileKind | null =
-    highlightedWaitKind ?? previewTile?.kind ?? null;
+    highlightedWaitKind ?? previewTile?.kind ?? hovered3dKind ?? null;
+
+  // Active Riichi Dora tile kinds for subtle Dora pips on tiles in hand
+  const doraKinds = useMemo(() => {
+    if (!hand || room.rulesetId !== 'riichi' || hand.doraIndicators.length === 0) return null;
+    return new Set(hand.doraIndicators.map((ind) => getNextDoraKind(ind)));
+  }, [hand, room.rulesetId]);
 
   // Zero-cost local Hand Advisor (lazy-loaded ONLY when enabled; locked off during Ranked Parlor Stakes!)
   const coachLockedByRanked = (room.integrityMode ?? 'parlor_stakes') === 'parlor_stakes';
@@ -1297,11 +1313,44 @@ export function GameTable({
     onAction,
   ]);
 
+  const isMyTurn = Boolean(hand && hand.phase === 'discard' && hand.activeSeat === room.viewerSeat);
+  const isRiichiLocked = Boolean(myHandView?.isRiichi);
+  const lockedTileId =
+    isRiichiLocked && isMyTurn
+      ? (myHandView?.drawnTileId ?? myTiles[myTiles.length - 1]?.id ?? null)
+      : null;
+
+  const handleDiscardOrRiichi = useCallback((tileId: number) => {
+    setSelectedTileId(null);
+    setHovered3dKind(null);
+    setPreDiscardTileId(null);
+    const tileObj = myTiles.find((t) => t.id === tileId);
+    if (riichiArmed && riichiAllowedTileIds?.has(tileId)) {
+      setRiichiArmed(false);
+      if (tileObj && theme.perspective === 'webgl-3d') {
+        setOptimisticDiscard({ tileId, kind: tileObj.kind, startedAt: Date.now() });
+      }
+      soundEngine.playRiichi();
+      void onAction({ type: 'riichi', tileId });
+      return;
+    }
+    if (tileObj && theme.perspective === 'webgl-3d') {
+      // Frame-0 optimistic launch — 3D table plays spatial ceramic clack on exact impact frame (rawT=0.82)!
+      setOptimisticDiscard({ tileId, kind: tileObj.kind, startedAt: Date.now() });
+      soundEngine.playSelect();
+    } else {
+      soundEngine.playDiscard();
+    }
+    void onAction({ type: 'discard', tileId });
+  }, [myTiles, riichiArmed, riichiAllowedTileIds, theme.perspective, onAction]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
       // Suppress global gameplay hotkeys (especially Escape -> Pass!) whenever ANY visible modal/dialog or popover is open!
       if (
         mobileMenuOpen ||
@@ -1318,25 +1367,101 @@ export function GameTable({
       }
 
       const key = e.key.toLowerCase();
-      // While walking in 360° VR Parlor Freeroam, WASD / Escape belong to movement — never hijack W for Win or Escape for Pass!
+      // While walking in 360° VR Parlor Freeroam, WASD / Escape / Arrows belong to movement — never hijack W for Win or Escape for Pass!
       if (document.body.dataset.mjFreeroam === '1') {
-        if (key === 'w' || key === 'a' || key === 's' || key === 'd' || key === 'escape') {
+        if (
+          key === 'w' ||
+          key === 'a' ||
+          key === 's' ||
+          key === 'd' ||
+          key === 'escape' ||
+          e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight'
+        ) {
           return;
         }
       }
+
+      // Keyboard hand navigation when it's your turn to discard: ArrowLeft/ArrowRight cycle discardable tiles, Enter discards!
+      if (
+        categorizedLegal.canDiscard &&
+        document.body.dataset.mjFreeroam !== '1' &&
+        !e.shiftKey &&
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Enter')
+      ) {
+        const drawnId = myHandView?.drawnTileId ?? null;
+        const drawnTile = drawnId !== null ? myTiles.find((t) => t.id === drawnId) ?? null : null;
+        const orderedMyTiles = drawnTile
+          ? [...myTiles.filter((t) => t.id !== drawnTile.id), drawnTile]
+          : myTiles;
+        const discardable = orderedMyTiles.filter((t) => {
+          if (optimisticDiscard?.tileId === t.id) return false;
+          if (riichiAllowedTileIds && !riichiAllowedTileIds.has(t.id)) return false;
+          if (lockedTileId !== null && t.id !== lockedTileId) return false;
+          if (illegalDiscardTileIds && illegalDiscardTileIds.has(t.id)) return false;
+          return true;
+        });
+
+        if (discardable.length > 0) {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            const curIdx =
+              selectedTileId !== null
+                ? discardable.findIndex((t) => t.id === selectedTileId)
+                : -1;
+            const nextIdx =
+              curIdx < 0
+                ? e.key === 'ArrowRight'
+                  ? 0
+                  : discardable.length - 1
+                : (curIdx + (e.key === 'ArrowRight' ? 1 : -1) + discardable.length) %
+                  discardable.length;
+            const nextTile = discardable[nextIdx];
+            if (nextTile) {
+              soundEngine.playSelect();
+              setSelectedTileId(nextTile.id);
+            }
+            return;
+          }
+          if (
+            e.key === 'Enter' &&
+            (!target ||
+              (target.tagName !== 'BUTTON' &&
+                target.tagName !== 'A' &&
+                target.tagName !== 'SELECT'))
+          ) {
+            e.preventDefault();
+            const selValid =
+              selectedTileId !== null && discardable.some((t) => t.id === selectedTileId);
+            if (selValid && selectedTileId !== null) {
+              handleDiscardOrRiichi(selectedTileId);
+            } else {
+              const targetTile =
+                (drawnTile && discardable.find((t) => t.id === drawnTile.id)) ??
+                discardable[discardable.length - 1];
+              if (targetTile) {
+                setSelectedTileId(targetTile.id);
+                handleDiscardOrRiichi(targetTile.id);
+              }
+            }
+            return;
+          }
+        }
+      }
+
       if (key === 't') {
         e.preventDefault();
         toggleTheme();
         return;
       }
-      if (key === 'm') {
-        e.preventDefault();
-        updatePrefs({ soundEnabled: !prefs.soundEnabled });
-        return;
-      }
-      if (key === 'v' && onToggleVoiceMute) {
+      if (e.shiftKey && key === 'm' && onToggleVoiceMute) {
         e.preventDefault();
         onToggleVoiceMute();
+        return;
+      }
+      if (!e.shiftKey && key === 'm') {
+        e.preventDefault();
+        updatePrefs({ soundEnabled: !prefs.soundEnabled });
         return;
       }
       if (key === ',') {
@@ -1401,14 +1526,22 @@ export function GameTable({
   }, [
     categorizedLegal,
     celebratingHandNum,
+    handleDiscardOrRiichi,
+    illegalDiscardTileIds,
+    lockedTileId,
+    myHandView?.drawnTileId,
+    myTiles,
     onAction,
     onOpenSettings,
+    optimisticDiscard?.tileId,
     mobileMenuOpen,
     autoPopoverOpen,
     onToggleVoiceMute,
     prefs.soundEnabled,
     prefs.tableZoom,
+    riichiAllowedTileIds,
     riichiArmed,
+    selectedTileId,
     toggleTheme,
     updatePrefs,
   ]);
@@ -1465,29 +1598,6 @@ export function GameTable({
       setPreDiscardTileId(null);
     }
   }, [preDiscardTileId, myTiles]);
-
-  const handleDiscardOrRiichi = useCallback((tileId: number) => {
-    setSelectedTileId(null);
-    setPreDiscardTileId(null);
-    const tileObj = myTiles.find((t) => t.id === tileId);
-    if (riichiArmed && riichiAllowedTileIds?.has(tileId)) {
-      setRiichiArmed(false);
-      if (tileObj && theme.perspective === 'webgl-3d') {
-        setOptimisticDiscard({ tileId, kind: tileObj.kind, startedAt: Date.now() });
-      }
-      soundEngine.playRiichi();
-      void onAction({ type: 'riichi', tileId });
-      return;
-    }
-    if (tileObj && theme.perspective === 'webgl-3d') {
-      // Frame-0 optimistic launch — 3D table plays spatial ceramic clack on exact impact frame (rawT=0.82)!
-      setOptimisticDiscard({ tileId, kind: tileObj.kind, startedAt: Date.now() });
-      soundEngine.playSelect();
-    } else {
-      soundEngine.playDiscard();
-    }
-    void onAction({ type: 'discard', tileId });
-  }, [myTiles, riichiArmed, riichiAllowedTileIds, theme.perspective, onAction]);
 
   const togglePreDiscard = useCallback((tileId: number) => {
     soundEngine.playSelect();
@@ -1613,12 +1723,6 @@ export function GameTable({
   const canControlDice =
     room.stakeTier === 'street' || (room.integrityMode ?? 'parlor_stakes') === 'backroom_chaos';
   const activeParticipant = room.seats[hand.activeSeat];
-  const isMyTurn = hand.phase === 'discard' && hand.activeSeat === room.viewerSeat;
-  const isRiichiLocked = Boolean(myHandView?.isRiichi);
-  const lockedTileId =
-    isRiichiLocked && isMyTurn
-      ? (myHandView?.drawnTileId ?? myTiles[myTiles.length - 1]?.id ?? null)
-      : null;
 
   const handleCopyInvite = async () => {
     const url = `${window.location.origin}${room.invitePath}`;
@@ -1771,6 +1875,7 @@ export function GameTable({
                 <MahjongTile
                   kind={entry.tile.kind}
                   size="xs"
+                  className={entry.isTsumogiri ? 'is-tsumogiri' : undefined}
                   highlighted={isLatest || activeHighlightKind === entry.tile.kind}
                   entering={isLatest}
                   showIndex={false}
@@ -1965,11 +2070,29 @@ export function GameTable({
                 title={`Dora: ${hand.doraIndicators.map((d) => formatTileName(getNextDoraKind(d))).join(', ')}`}
               >
                 <span>Dora</span>
-                {hand.doraIndicators.map((ind, idx) => (
-                  <strong key={idx} className="mj-dora-chip">
-                    {formatTileShort(getNextDoraKind(ind))}
-                  </strong>
-                ))}
+                {hand.doraIndicators.map((ind, idx) => {
+                  const doraKind = getNextDoraKind(ind);
+                  return (
+                    <strong
+                      key={idx}
+                      className="mj-dora-chip"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '1px 5px 1px 2px',
+                      }}
+                    >
+                      <MahjongTile
+                        kind={doraKind}
+                        size="xs"
+                        showIndex={false}
+                        style={TOPBAR_MINI_TILE_STYLE}
+                      />
+                      <span>{formatTileShort(doraKind)}</span>
+                    </strong>
+                  );
+                })}
                 {hand.riichiSticksOnTable > 0 && (
                   <span className="mj-riichi-pot">· {hand.riichiSticksOnTable * 1000}</span>
                 )}
@@ -1990,9 +2113,34 @@ export function GameTable({
                   `Penanda Joker: ${formatTileName(hand.jokerIndicator)} → Joker Aktif: ${formatTileName(hand.jokerTileKind)} (dilarang dibuang · BAB XIII.7)`,
                 )}
               >
-                <span className="mj-orama-joker-hud__penanda">Penanda {formatTileShort(hand.jokerIndicator)}</span>
+                <span
+                  className="mj-orama-joker-hud__penanda"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                >
+                  <span>Penanda</span>
+                  <MahjongTile
+                    kind={hand.jokerIndicator}
+                    size="xs"
+                    showIndex={false}
+                    style={TOPBAR_MINI_TILE_STYLE}
+                  />
+                  <span>{formatTileShort(hand.jokerIndicator)}</span>
+                </span>
                 <span className="mj-orama-joker-hud__arrow" aria-hidden="true">→</span>
-                <strong className="mj-orama-joker-hud__active">Joker {formatTileShort(hand.jokerTileKind)}</strong>
+                <strong
+                  className="mj-orama-joker-hud__active"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                >
+                  <span>Joker</span>
+                  <MahjongTile
+                    kind={hand.jokerTileKind}
+                    size="xs"
+                    showIndex={false}
+                    highlighted
+                    style={TOPBAR_MINI_TILE_STYLE}
+                  />
+                  <span>{formatTileShort(hand.jokerTileKind)}</span>
+                </strong>
                 {myHandView?.flowers && myHandView.flowers.length > 0 && (
                   <span
                     className="mj-orama-joker-hud__flowers"
@@ -2875,6 +3023,7 @@ export function GameTable({
                   lockedTileId={lockedTileId}
                   jokerTileKind={hand.jokerTileKind ?? null}
                   illegalDiscardTileIds={illegalDiscardTileIds}
+                  doraKinds={doraKinds}
                   safeTileKinds={safeTileKinds}
                   coachRecommendedTileId={coachSuggestion?.recommendedTileId ?? null}
                   coachMode={coachMode === 'off' ? null : coachMode}
@@ -2971,6 +3120,7 @@ export function GameTable({
                     seatReactions={seatReactions}
                     seatPresences={seatPresences}
                     onSelectTile={setSelectedTileId}
+                    onHoverTile={setHovered3dKind}
                     onDiscardTile={handleDiscardOrRiichi}
                     onSendChaos={onSendChaos}
                     onSendPresence={onSendPresence}

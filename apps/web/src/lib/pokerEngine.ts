@@ -61,6 +61,37 @@ export interface PokerWinnerInfo {
   bestCardIds: string[];
 }
 
+export interface PokerPotInfo {
+  name: string;
+  amount: number;
+  eligibleSeats: PokerSeatIndex[];
+  winnerSeats: PokerSeatIndex[];
+  isSplit: boolean;
+}
+
+export interface PokerLivePot {
+  name: string;
+  amount: number;
+  eligibleSeats: PokerSeatIndex[];
+}
+
+export interface PokerActionLogEntry {
+  id: number;
+  text: string;
+  street: PokerStreet;
+}
+
+export interface LivePlayerReadout {
+  label: string;
+  strengthPct: number;
+  draws: string[];
+  potOdds: {
+    callAmount: number;
+    potOddsPct: number;
+    ratioLabel: string;
+  } | null;
+}
+
 export interface PokerTableState {
   handNumber: number;
   startingChips: number;
@@ -70,14 +101,17 @@ export interface PokerTableState {
   smallBlindSeat: PokerSeatIndex;
   bigBlindSeat: PokerSeatIndex;
   street: PokerStreet;
+  isAllInRunout: boolean;
   deck: PokerCard[];
   community: PokerCard[];
   players: [PokerPlayerState, PokerPlayerState, PokerPlayerState, PokerPlayerState];
   pot: number;
+  pots: PokerPotInfo[];
   currentBet: number;
   minRaiseDelta: number;
   actionSeat: PokerSeatIndex | null;
   winners: PokerWinnerInfo[];
+  actionLog: PokerActionLogEntry[];
   statusLine: string;
   lastEvent: {
     id: number;
@@ -240,7 +274,7 @@ export function evaluateFiveCards(cards: readonly PokerCard[]): EvaluatedPokerHa
 
   let category: PokerHandCategory = 0;
   let kickers: number[] = ranks;
-  let detailLabel = `${formatRankSingular(ranks[0]!)} High`;
+  let detailLabel = `High Card · ${formatRankSingular(ranks[0]!)} · ${formatRankShort(ranks[1]!)} kicker`;
 
   if (isFlush && isStraight) {
     if (straightHigh === 14) {
@@ -257,7 +291,7 @@ export function evaluateFiveCards(cards: readonly PokerCard[]): EvaluatedPokerHa
     const quad = groups[0]![0];
     const kick = groups[1]![0];
     kickers = [quad, kick, 0, 0, 0];
-    detailLabel = `Four of a Kind · ${formatRankPlural(quad)}`;
+    detailLabel = `Four of a Kind · ${formatRankPlural(quad)} · ${formatRankShort(kick)} kicker`;
   } else if (groups[0]![1] === 3 && groups[1]![1] === 2) {
     category = 6;
     const trips = groups[0]![0];
@@ -278,14 +312,14 @@ export function evaluateFiveCards(cards: readonly PokerCard[]): EvaluatedPokerHa
     const k1 = groups[1]![0];
     const k2 = groups[2]![0];
     kickers = [trips, k1, k2, 0, 0];
-    detailLabel = `Three of a Kind · ${formatRankPlural(trips)}`;
+    detailLabel = `Three of a Kind · ${formatRankPlural(trips)} · ${formatRankShort(k1)} kicker`;
   } else if (groups[0]![1] === 2 && groups[1]![1] === 2) {
     category = 2;
     const hi = groups[0]![0];
     const lo = groups[1]![0];
     const kick = groups[2]![0];
     kickers = [hi, lo, kick, 0, 0];
-    detailLabel = `Two Pair · ${formatRankPlural(hi)} & ${formatRankPlural(lo)}`;
+    detailLabel = `Two Pair · ${formatRankPlural(hi)} & ${formatRankPlural(lo)} · ${formatRankShort(kick)} kicker`;
   } else if (groups[0]![1] === 2) {
     category = 1;
     const pair = groups[0]![0];
@@ -293,7 +327,7 @@ export function evaluateFiveCards(cards: readonly PokerCard[]): EvaluatedPokerHa
     const k2 = groups[2]![0];
     const k3 = groups[3]![0];
     kickers = [pair, k1, k2, k3, 0];
-    detailLabel = `Pair of ${formatRankPlural(pair)}`;
+    detailLabel = `Pair of ${formatRankPlural(pair)} · ${formatRankShort(k1)} kicker`;
   }
 
   return {
@@ -364,6 +398,113 @@ export function evaluateBestHand(cards: readonly PokerCard[]): EvaluatedPokerHan
   return best!;
 }
 
+const STRAIGHT_WINDOWS: readonly (readonly number[])[] = [
+  [14, 2, 3, 4, 5],
+  [2, 3, 4, 5, 6],
+  [3, 4, 5, 6, 7],
+  [4, 5, 6, 7, 8],
+  [5, 6, 7, 8, 9],
+  [6, 7, 8, 9, 10],
+  [7, 8, 9, 10, 11],
+  [8, 9, 10, 11, 12],
+  [9, 10, 11, 12, 13],
+  [10, 11, 12, 13, 14],
+];
+
+function formatBoardAnnotatedLabel(
+  best: EvaluatedPokerHand,
+  community: readonly PokerCard[],
+): string {
+  const boardCounts = new Map<number, number>();
+  for (const c of community) {
+    boardCounts.set(c.rank, (boardCounts.get(c.rank) ?? 0) + 1);
+  }
+
+  let pureBoard = false;
+  if (best.category === 1) {
+    const pair = best.kickers[0]!;
+    pureBoard = (boardCounts.get(pair) ?? 0) >= 2;
+  } else if (best.category === 2) {
+    const hi = best.kickers[0]!;
+    const lo = best.kickers[1]!;
+    pureBoard = (boardCounts.get(hi) ?? 0) >= 2 && (boardCounts.get(lo) ?? 0) >= 2;
+  } else if (best.category === 3) {
+    const trips = best.kickers[0]!;
+    pureBoard = (boardCounts.get(trips) ?? 0) >= 3;
+  } else if (community.length === 5 && best.category >= 4) {
+    const boardEval = evaluateBestHand(community);
+    pureBoard = boardEval.score === best.score;
+  }
+
+  if (!pureBoard) return best.detailLabel;
+  const kickerIdx = best.detailLabel.lastIndexOf(' · ');
+  if (kickerIdx !== -1 && best.detailLabel.endsWith('kicker')) {
+    return `${best.detailLabel.slice(0, kickerIdx)} (on board)${best.detailLabel.slice(kickerIdx)}`;
+  }
+  return `${best.detailLabel} (on board)`;
+}
+
+function detectActiveDraws(
+  holeCards: readonly PokerCard[],
+  community: readonly PokerCard[],
+  best: EvaluatedPokerHand,
+): string[] {
+  if (holeCards.length < 2 || (community.length !== 3 && community.length !== 4)) {
+    return [];
+  }
+  const all = [...holeCards, ...community];
+
+  // Flush draw: exactly 4 of a suit with at least 1 hole card contributing (and not already a flush+)
+  let hasFlushDraw = false;
+  if (best.category < 5) {
+    const allSuits: Record<PokerSuit, number> = { S: 0, H: 0, D: 0, C: 0 };
+    const holeSuits: Record<PokerSuit, number> = { S: 0, H: 0, D: 0, C: 0 };
+    for (const c of all) allSuits[c.suit] += 1;
+    for (const c of holeCards) holeSuits[c.suit] += 1;
+    hasFlushDraw = SUIT_LIST.some((s) => allSuits[s] === 4 && holeSuits[s] >= 1);
+  }
+
+  // Exact straight draw out-rank count (not already a straight+)
+  let straightOutRanks = 0;
+  if (best.category < 4) {
+    const allRanks = new Set(all.map((c) => c.rank));
+    const boardRanks = new Set(community.map((c) => c.rank));
+    for (let r = 2; r <= 14; r += 1) {
+      if (allRanks.has(r as PokerRank)) continue;
+      let completesWithHole = false;
+      for (const win of STRAIGHT_WINDOWS) {
+        if (!win.includes(r)) continue;
+        let allPresent = true;
+        let boardOnly = true;
+        for (const req of win) {
+          if (req === r) continue;
+          if (!allRanks.has(req as PokerRank)) {
+            allPresent = false;
+            break;
+          }
+          if (!boardRanks.has(req as PokerRank)) {
+            boardOnly = false;
+          }
+        }
+        if (allPresent && !boardOnly) {
+          completesWithHole = true;
+          break;
+        }
+      }
+      if (completesWithHole) straightOutRanks += 1;
+    }
+  }
+
+  if (hasFlushDraw && straightOutRanks >= 1) {
+    return ['Combo Draw'];
+  }
+  const draws: string[] = [];
+  if (hasFlushDraw) draws.push('Flush Draw');
+  if (straightOutRanks >= 2) draws.push('Open-Ended Straight Draw');
+  else if (straightOutRanks === 1) draws.push('Gutshot');
+  return draws;
+}
+
 /** Human-friendly live hand readout for the player HUD (works Pre-Flop through River). */
 export function describeLivePlayerHand(
   holeCards: readonly PokerCard[],
@@ -381,9 +522,127 @@ export function describeLivePlayerHand(
   const base = baseByCat[best.category] ?? 22;
   const kickerBump = Math.min(8, Math.round(((best.kickers[0] ?? 2) / 14) * 8));
   return {
-    label: best.detailLabel,
+    label: formatBoardAnnotatedLabel(best, community),
     strengthPct: Math.min(100, base + (best.category < 6 ? kickerBump : 0)),
   };
+}
+
+/** Full live readout including board-pair annotation, Flop/Turn active draws, and exact Pot Odds. */
+export function describeLivePlayerReadout(
+  state: PokerTableState,
+  seat: PokerSeatIndex,
+): LivePlayerReadout {
+  const player = state.players[seat]!;
+  if (player.holeCards.length < 2) {
+    return { label: 'Waiting for deal…', strengthPct: 0, draws: [], potOdds: null };
+  }
+
+  let label: string;
+  let strengthPct: number;
+  let draws: string[] = [];
+
+  if (state.community.length < 3) {
+    const pre = evaluatePreFlopStrength(player.holeCards[0]!, player.holeCards[1]!);
+    const evalShort = evaluateBestHand(player.holeCards);
+    label = evalShort.detailLabel;
+    strengthPct = Math.round(pre * 100);
+  } else {
+    const best = evaluateBestHand([...player.holeCards, ...state.community]);
+    const baseByCat = [22, 42, 62, 74, 82, 87, 93, 97, 99, 100];
+    const base = baseByCat[best.category] ?? 22;
+    const kickerBump = Math.min(8, Math.round(((best.kickers[0] ?? 2) / 14) * 8));
+    label = formatBoardAnnotatedLabel(best, state.community);
+    strengthPct = Math.min(100, base + (best.category < 6 ? kickerBump : 0));
+    if (!player.folded && state.street !== 'showdown') {
+      draws = detectActiveDraws(player.holeCards, state.community, best);
+    }
+  }
+
+  let potOdds: LivePlayerReadout['potOdds'] = null;
+  if (!player.folded && state.street !== 'showdown' && !state.isAllInRunout) {
+    const legal = getLegalPokerActions(state, seat);
+    if (legal.canCall && legal.callAmount > 0) {
+      const totalAfterCall = state.pot + legal.callAmount;
+      const potOddsPct = Math.round((legal.callAmount / Math.max(1, totalAfterCall)) * 100);
+      const ratio = state.pot / Math.max(1, legal.callAmount);
+      potOdds = {
+        callAmount: legal.callAmount,
+        potOddsPct,
+        ratioLabel: `${ratio.toFixed(1)}:1`,
+      };
+    }
+  }
+
+  return { label, strengthPct, draws, potOdds };
+}
+
+/** Computes live Main Pot & Side Pot breakdown during active all-in hands. */
+export function computeLivePots(players: readonly PokerPlayerState[]): PokerLivePot[] {
+  const totalPot = players.reduce((s, p) => s + p.totalCommitted, 0);
+  if (totalPot <= 0) return [];
+  const nonFolded = players.filter((p) => !p.folded);
+  if (nonFolded.length <= 1) {
+    return [
+      {
+        name: 'Main Pot',
+        amount: totalPot,
+        eligibleSeats: nonFolded.map((p) => p.seat),
+      },
+    ];
+  }
+
+  const maxCommit = Math.max(...players.map((p) => p.totalCommitted));
+  const caps = Array.from(
+    new Set([
+      ...nonFolded.filter((p) => p.allIn && p.totalCommitted > 0).map((p) => p.totalCommitted),
+      maxCommit,
+    ]),
+  )
+    .filter((v) => v > 0)
+    .sort((a, b) => a - b);
+
+  const rawPots: Array<{ amount: number; eligibleSeats: PokerSeatIndex[] }> = [];
+  let prevCap = 0;
+
+  for (const cap of caps) {
+    const slice = cap - prevCap;
+    let sliceAmt = 0;
+    let contributors = 0;
+    for (const p of players) {
+      if (p.totalCommitted > prevCap) {
+        const contrib = Math.min(p.totalCommitted - prevCap, slice);
+        if (contrib > 0) {
+          sliceAmt += contrib;
+          contributors += 1;
+        }
+      }
+    }
+    prevCap = cap;
+    if (sliceAmt <= 0) continue;
+
+    const eligible = nonFolded
+      .filter((p) => !p.allIn || p.totalCommitted >= cap)
+      .map((p) => p.seat)
+      .sort((a, b) => a - b);
+
+    if (contributors === 1 && rawPots.length > 0 && eligible.length <= 1) {
+      continue;
+    }
+
+    const key = eligible.join(',');
+    const prev = rawPots[rawPots.length - 1];
+    if (prev && prev.eligibleSeats.join(',') === key) {
+      prev.amount += sliceAmt;
+    } else {
+      rawPots.push({ amount: sliceAmt, eligibleSeats: eligible });
+    }
+  }
+
+  return rawPots.map((rp, idx) => ({
+    name: idx === 0 ? 'Main Pot' : rawPots.length === 2 ? 'Side Pot' : `Side Pot ${idx}`,
+    amount: rp.amount,
+    eligibleSeats: rp.eligibleSeats,
+  }));
 }
 
 // ============================================================================
@@ -475,19 +734,32 @@ export function createInitialPokerTable(options?: {
     smallBlindSeat: 1,
     bigBlindSeat: 2,
     street: 'showdown',
+    isAllInRunout: false,
     deck: [],
     community: [],
     players,
     pot: 0,
+    pots: [],
     currentBet: 0,
     minRaiseDelta: bigBlind,
     actionSeat: null,
     winners: [],
+    actionLog: [],
     statusLine: 'Welcome to Kowloon VR Poker',
     lastEvent: { id: 0, kind: 'deal', seat: null },
   };
 
   return startNextPokerHand(base, options?.rng, { autoRebuyBots: true });
+}
+
+function appendActionLog(
+  log: readonly PokerActionLogEntry[],
+  text: string,
+  street: PokerStreet,
+): PokerActionLogEntry[] {
+  const nextId = (log[log.length - 1]?.id ?? 0) + 1;
+  const next = [...log, { id: nextId, text, street }];
+  return next.length > 14 ? next.slice(next.length - 14) : next;
 }
 
 function nextSeat(seat: PokerSeatIndex): PokerSeatIndex {
@@ -560,6 +832,7 @@ export function startNextPokerHand(
       ...prev,
       players,
       street: 'showdown',
+      isAllInRunout: false,
       actionSeat: null,
       statusLine: 'Tap Rebuy Chips to keep playing!',
     };
@@ -600,9 +873,11 @@ export function startNextPokerHand(
 
   const currentBet = Math.max(players[smallBlindSeat]!.streetBet, players[bigBlindSeat]!.streetBet);
   const firstToAct = findNextActableSeat(players, bigBlindSeat, currentBet);
+  const handNum = prev.handNumber + 1;
+  const dealLine = `Hand #${handNum} · Blinds ${prev.smallBlind}/${prev.bigBlind}`;
 
   const state: PokerTableState = {
-    handNumber: prev.handNumber + 1,
+    handNumber: handNum,
     startingChips: prev.startingChips,
     smallBlind: prev.smallBlind,
     bigBlind: prev.bigBlind,
@@ -610,22 +885,29 @@ export function startNextPokerHand(
     smallBlindSeat,
     bigBlindSeat,
     street: 'preflop',
+    isAllInRunout: false,
     deck: deck.slice(deckIdx),
     community: [],
     players,
     pot,
+    pots: [],
     currentBet,
     minRaiseDelta: prev.bigBlind,
     actionSeat: firstToAct,
     winners: [],
-    statusLine: `Hand #${prev.handNumber + 1} · Blinds ${prev.smallBlind}/${prev.bigBlind}`,
+    actionLog: appendActionLog(prev.actionLog, dealLine, 'preflop'),
+    statusLine: dealLine,
     lastEvent: { id: prev.lastEvent.id + 1, kind: 'deal', seat: dealerSeat },
   };
 
-  // Edge case: everyone all-in from blinds alone -> run out board immediately
-  if (state.actionSeat === null || countCanActPlayers(state.players) <= 1) {
-    const nonFolded = state.players.filter((p) => !p.folded);
-    if (nonFolded.length <= 1 || countCanActPlayers(state.players) === 0) {
+  // Edge case: everyone all-in from blinds alone -> initiate runout / showdown cleanly
+  const nonFolded = state.players.filter((p) => !p.folded);
+  if (nonFolded.length <= 1 || state.actionSeat === null) {
+    return advanceToNextStreetOrShowdown(state);
+  }
+  if (countCanActPlayers(state.players) === 1) {
+    const soleActable = state.players[state.actionSeat]!;
+    if (soleActable.streetBet >= state.currentBet) {
       return advanceToNextStreetOrShowdown(state);
     }
   }
@@ -648,7 +930,7 @@ export function getLegalPokerActions(state: PokerTableState, seat: PokerSeatInde
     maxRaiseTo: 0,
     isAllInCall: false,
   };
-  if (state.street === 'showdown' || state.actionSeat !== seat) return none;
+  if (state.street === 'showdown' || state.isAllInRunout || state.actionSeat !== seat) return none;
   const p = state.players[seat]!;
   if (p.folded || p.allIn) return none;
 
@@ -658,11 +940,12 @@ export function getLegalPokerActions(state: PokerTableState, seat: PokerSeatInde
   const canCall = toCall > 0 && p.chips > 0;
   const maxRaiseTo = p.streetBet + p.chips;
 
-  // Can raise only if player has chips beyond calling AND at least one other non-folded player isn't all-in
+  // Authentic NLH rule: players who already acted this street cannot re-raise after a non-full short all-in
+  // (BB starts preflop with actedThisStreet=false, preserving the BB preflop option).
   const otherNotAllIn = state.players.some((o) => o.seat !== seat && !o.folded && !o.allIn);
   const desiredMinRaiseTo =
     state.currentBet === 0 ? state.bigBlind : state.currentBet + Math.max(state.bigBlind, state.minRaiseDelta);
-  const canRaise = otherNotAllIn && maxRaiseTo > state.currentBet;
+  const canRaise = !p.actedThisStreet && otherNotAllIn && maxRaiseTo > state.currentBet;
   const minRaiseTo = Math.min(maxRaiseTo, desiredMinRaiseTo);
 
   return {
@@ -682,7 +965,7 @@ function resolveShowdownPots(
   players: [PokerPlayerState, PokerPlayerState, PokerPlayerState, PokerPlayerState],
   community: readonly PokerCard[],
   dealerSeat: PokerSeatIndex,
-): { winners: PokerWinnerInfo[]; statusLine: string } {
+): { winners: PokerWinnerInfo[]; pots: PokerPotInfo[]; statusLine: string } {
   const contenders = players.filter((p) => !p.folded);
 
   // Everyone folded to one winner -> take entire pot without needing 5 community cards
@@ -699,7 +982,16 @@ function resolveShowdownPots(
           bestCardIds: sole.holeCards.map((c) => c.id),
         },
       ],
-      statusLine: `${sole.name} wins ${totalPot.toLocaleString()} (everyone folded)`,
+      pots: [
+        {
+          name: 'Main Pot',
+          amount: totalPot,
+          eligibleSeats: [sole.seat],
+          winnerSeats: [sole.seat],
+          isSplit: false,
+        },
+      ],
+      statusLine: `${sole.name} wins $${totalPot.toLocaleString()} (everyone folded)`,
     };
   }
 
@@ -709,12 +1001,13 @@ function resolveShowdownPots(
     evalBySeat.set(p.seat, evaluateBestHand([...p.holeCards, ...community]));
   }
 
-  // Partition pot into exact side-pot slices by distinct sorted commitment levels
+  // Partition pot into exact side-pot buckets by distinct sorted commitment levels,
+  // merging consecutive slices that share the exact same eligible contenders.
   const levels = Array.from(
     new Set(players.map((p) => p.totalCommitted).filter((v) => v > 0)),
   ).sort((a, b) => a - b);
 
-  const payoutBySeat = new Map<PokerSeatIndex, number>();
+  const rawPots: Array<{ amount: number; eligible: PokerPlayerState[]; eligibleKey: string }> = [];
   let prevLevel = 0;
 
   for (const level of levels) {
@@ -749,28 +1042,54 @@ function resolveShowdownPots(
       continue;
     }
 
+    const eligibleKey = eligible
+      .map((p) => p.seat)
+      .sort((a, b) => a - b)
+      .join(',');
+    const prevBucket = rawPots[rawPots.length - 1];
+    if (prevBucket && prevBucket.eligibleKey === eligibleKey) {
+      prevBucket.amount += slicePot;
+    } else {
+      rawPots.push({ amount: slicePot, eligible, eligibleKey });
+    }
+  }
+
+  const payoutBySeat = new Map<PokerSeatIndex, number>();
+  const pots: PokerPotInfo[] = [];
+
+  rawPots.forEach((bucket, idx) => {
     let bestScore = -1;
-    for (const p of eligible) {
+    for (const p of bucket.eligible) {
       const sc = evalBySeat.get(p.seat)!.score;
       if (sc > bestScore) bestScore = sc;
     }
-    const sliceWinners = eligible.filter((p) => evalBySeat.get(p.seat)!.score === bestScore);
+    const potWinners = bucket.eligible.filter((p) => evalBySeat.get(p.seat)!.score === bestScore);
 
-    // Order slice winners clockwise starting left of dealer for casino odd-chip distribution
-    sliceWinners.sort((a, b) => {
+    // Order winners clockwise starting left of dealer for casino odd-chip distribution
+    potWinners.sort((a, b) => {
       const da = (a.seat - dealerSeat + 3) % 4;
       const db = (b.seat - dealerSeat + 3) % 4;
       return da - db;
     });
 
-    const share = Math.floor(slicePot / sliceWinners.length);
-    let remainder = slicePot - share * sliceWinners.length;
-    for (const w of sliceWinners) {
+    const share = Math.floor(bucket.amount / potWinners.length);
+    let remainder = bucket.amount - share * potWinners.length;
+    for (const w of potWinners) {
       const bonus = remainder > 0 ? 1 : 0;
       if (remainder > 0) remainder -= 1;
       payoutBySeat.set(w.seat, (payoutBySeat.get(w.seat) ?? 0) + share + bonus);
     }
-  }
+
+    const potName =
+      idx === 0 ? 'Main Pot' : rawPots.length === 2 ? 'Side Pot' : `Side Pot ${idx}`;
+    pots.push({
+      name: potName,
+      amount: bucket.amount,
+      eligibleSeats: bucket.eligible.map((p) => p.seat).sort((a, b) => a - b),
+      winnerSeats: potWinners.map((w) => w.seat),
+      isSplit: potWinners.length > 1,
+    });
+  });
 
   const winners: PokerWinnerInfo[] = [];
   for (const [seat, amount] of payoutBySeat.entries()) {
@@ -787,14 +1106,64 @@ function resolveShowdownPots(
   winners.sort((a, b) => b.amount - a.amount);
 
   const primary = winners[0];
-  const statusLine =
-    winners.length > 1
-      ? `Split Pot! ${winners.map((w) => `${players[w.seat]!.name} (+${w.amount})`).join(' · ')}`
-      : primary
-        ? `${players[primary.seat]!.name} wins ${primary.amount.toLocaleString()} · ${primary.handLabel}`
-        : 'Showdown complete';
+  let statusLine = 'Showdown complete';
+  if (pots.length === 1) {
+    const onlyPot = pots[0]!;
+    if (onlyPot.isSplit) {
+      statusLine = `Split Pot! ${winners
+        .map((w) => `${players[w.seat]!.name} (+$${w.amount.toLocaleString()})`)
+        .join(' · ')} · ${primary?.handLabel ?? ''}`;
+    } else if (primary) {
+      statusLine = `${players[primary.seat]!.name} wins $${primary.amount.toLocaleString()} · ${primary.handLabel}`;
+    }
+  } else if (pots.length > 1) {
+    if (winners.length === 1 && primary) {
+      statusLine = `${players[primary.seat]!.name} sweeps $${primary.amount.toLocaleString()} · ${primary.handLabel}`;
+    } else {
+      statusLine = pots
+        .map((pot) => {
+          if (pot.isSplit) {
+            const names = pot.winnerSeats.map((s) => players[s]!.name).join(' & ');
+            return `${pot.name} (Split Pot): ${names} ($${pot.amount.toLocaleString()})`;
+          }
+          const winSeat = pot.winnerSeats[0]!;
+          return `${pot.name}: ${players[winSeat]!.name} ($${pot.amount.toLocaleString()})`;
+        })
+        .join(' · ');
+    }
+  }
 
-  return { winners, statusLine };
+  return { winners, pots, statusLine };
+}
+
+function finalizeShowdownState(
+  state: PokerTableState,
+  players: [PokerPlayerState, PokerPlayerState, PokerPlayerState, PokerPlayerState],
+  deck: PokerCard[],
+  community: PokerCard[],
+): PokerTableState {
+  const resolved = resolveShowdownPots(players, community, state.dealerSeat);
+  return {
+    ...state,
+    deck,
+    community,
+    players,
+    pot: 0,
+    pots: resolved.pots,
+    currentBet: 0,
+    street: 'showdown',
+    isAllInRunout: false,
+    actionSeat: null,
+    winners: resolved.winners,
+    actionLog: appendActionLog(state.actionLog, resolved.statusLine, 'showdown'),
+    statusLine: resolved.statusLine,
+    lastEvent: {
+      id: state.lastEvent.id + 1,
+      kind: 'showdown',
+      seat: resolved.winners[0]?.seat ?? null,
+      amount: resolved.winners[0]?.amount ?? 0,
+    },
+  };
 }
 
 function advanceToNextStreetOrShowdown(state: PokerTableState): PokerTableState {
@@ -807,74 +1176,64 @@ function advanceToNextStreetOrShowdown(state: PokerTableState): PokerTableState 
 
   const nonFolded = players.filter((p) => !p.folded);
   if (nonFolded.length <= 1) {
-    const resolved = resolveShowdownPots(players, state.community, state.dealerSeat);
-    return {
-      ...state,
-      players,
-      pot: 0,
-      currentBet: 0,
-      street: 'showdown',
-      actionSeat: null,
-      winners: resolved.winners,
-      statusLine: resolved.statusLine,
-      lastEvent: {
-        id: state.lastEvent.id + 1,
-        kind: 'showdown',
-        seat: resolved.winners[0]?.seat ?? null,
-        amount: resolved.winners[0]?.amount ?? 0,
-      },
-    };
+    return finalizeShowdownState(state, players, [...state.deck], [...state.community]);
   }
 
   let deck = [...state.deck];
   let community = [...state.community];
   let street: PokerStreet = state.street;
 
-  const dealCards = (count: number) => {
+  const dealCards = (count: number): PokerCard[] => {
+    const dealt: PokerCard[] = [];
     for (let i = 0; i < count; i += 1) {
       const card = deck.shift();
-      if (card) community.push(card);
+      if (card) {
+        community.push(card);
+        dealt.push(card);
+      }
     }
+    return dealt;
   };
 
-  // If fewer than 2 players can still make betting decisions (e.g., all-in runout), deal out remaining streets to Showdown!
-  const canBetCount = countCanActPlayers(players);
-  if (street === 'river' || canBetCount <= 1) {
+  if (street === 'river') {
     if (community.length < 5) {
       dealCards(5 - community.length);
     }
-    const resolved = resolveShowdownPots(players, community, state.dealerSeat);
+    return finalizeShowdownState(state, players, deck, community);
+  }
+
+  // Dramatic Street-by-Street All-In Runout: flip contenders face-up first and sweat Flop -> Turn -> River!
+  const canBetCount = countCanActPlayers(players);
+  if (canBetCount <= 1) {
+    const nextStreetName =
+      street === 'preflop' ? 'the Flop' : street === 'flop' ? 'the Turn' : 'the River';
+    const runoutBanner = `ALL-IN! Cards up — dealing ${nextStreetName}…`;
     return {
       ...state,
       deck,
       community,
       players,
-      pot: 0,
       currentBet: 0,
-      street: 'showdown',
+      minRaiseDelta: state.bigBlind,
       actionSeat: null,
-      winners: resolved.winners,
-      statusLine: resolved.statusLine,
-      lastEvent: {
-        id: state.lastEvent.id + 1,
-        kind: 'showdown',
-        seat: resolved.winners[0]?.seat ?? null,
-        amount: resolved.winners[0]?.amount ?? 0,
-      },
+      isAllInRunout: true,
+      actionLog: appendActionLog(state.actionLog, 'All-In! Running out remaining board', street),
+      statusLine: runoutBanner,
     };
   }
 
   let evKind: 'flop' | 'turn' | 'river' = 'flop';
+  let dealt: PokerCard[] = [];
   if (street === 'preflop') {
-    dealCards(3);
+    dealt = dealCards(3);
     street = 'flop';
     evKind = 'flop';
   } else if (street === 'flop') {
-    dealCards(1);
+    dealt = dealCards(1);
     street = 'turn';
     evKind = 'turn';
   } else {
-    dealCards(1);
+    dealt = dealCards(1);
     street = 'river';
     evKind = 'river';
   }
@@ -885,6 +1244,7 @@ function advanceToNextStreetOrShowdown(state: PokerTableState): PokerTableState 
     turn: 'The Turn',
     river: 'The River',
   };
+  const boardStr = dealt.map(formatCardLabel).join(' ');
 
   return {
     ...state,
@@ -892,10 +1252,91 @@ function advanceToNextStreetOrShowdown(state: PokerTableState): PokerTableState 
     community,
     players,
     street,
+    isAllInRunout: false,
     currentBet: 0,
     minRaiseDelta: state.bigBlind,
     actionSeat: firstToAct,
-    statusLine: `${streetTitles[evKind]} · Pot ${state.pot.toLocaleString()}`,
+    actionLog: appendActionLog(state.actionLog, `${streetTitles[evKind]}: ${boardStr}`, street),
+    statusLine: `${streetTitles[evKind]} · Pot $${state.pot.toLocaleString()}`,
+    lastEvent: { id: state.lastEvent.id + 1, kind: evKind, seat: null },
+  };
+}
+
+/** Steps an active All-In Runout one dramatic street at a time: preflop -> flop -> turn -> river -> showdown. */
+export function advancePokerRunoutStreet(state: PokerTableState): PokerTableState {
+  if (state.street === 'showdown' || !state.isAllInRunout) return state;
+
+  const players = state.players.map((p) => ({
+    ...p,
+    streetBet: 0,
+    actedThisStreet: false,
+    lastActionLabel: p.folded ? 'Fold' : p.allIn ? 'ALL-IN' : null,
+  })) as [PokerPlayerState, PokerPlayerState, PokerPlayerState, PokerPlayerState];
+
+  const nonFolded = players.filter((p) => !p.folded);
+  const deck = [...state.deck];
+  const community = [...state.community];
+
+  const dealCards = (count: number): PokerCard[] => {
+    const dealt: PokerCard[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const card = deck.shift();
+      if (card) {
+        community.push(card);
+        dealt.push(card);
+      }
+    }
+    return dealt;
+  };
+
+  if (nonFolded.length <= 1 || state.street === 'river') {
+    if (nonFolded.length > 1 && community.length < 5) {
+      dealCards(5 - community.length);
+    }
+    return finalizeShowdownState(state, players, deck, community);
+  }
+
+  let street: PokerStreet = state.street;
+  let evKind: 'flop' | 'turn' | 'river' = 'flop';
+  let dealt: PokerCard[] = [];
+
+  if (state.street === 'preflop') {
+    dealt = dealCards(3);
+    street = 'flop';
+    evKind = 'flop';
+  } else if (state.street === 'flop') {
+    dealt = dealCards(1);
+    street = 'turn';
+    evKind = 'turn';
+  } else {
+    dealt = dealCards(1);
+    street = 'river';
+    evKind = 'river';
+  }
+
+  const streetTitles: Record<'flop' | 'turn' | 'river', string> = {
+    flop: 'The Flop',
+    turn: 'The Turn',
+    river: 'The River',
+  };
+  const boardStr = dealt.map(formatCardLabel).join(' ');
+
+  return {
+    ...state,
+    deck,
+    community,
+    players,
+    street,
+    isAllInRunout: true,
+    currentBet: 0,
+    minRaiseDelta: state.bigBlind,
+    actionSeat: null,
+    actionLog: appendActionLog(
+      state.actionLog,
+      `Runout · ${streetTitles[evKind]}: ${boardStr}`,
+      street,
+    ),
+    statusLine: `All-In Runout · ${streetTitles[evKind]} · Pot $${state.pot.toLocaleString()}`,
     lastEvent: { id: state.lastEvent.id + 1, kind: evKind, seat: null },
   };
 }
@@ -906,7 +1347,7 @@ export function applyPokerAction(
   action: PokerAction,
   banter?: string | null,
 ): PokerTableState {
-  if (state.street === 'showdown' || state.actionSeat !== seat) return state;
+  if (state.street === 'showdown' || state.isAllInRunout || state.actionSeat !== seat) return state;
   const legal = getLegalPokerActions(state, seat);
 
   const players = state.players.map((p) => ({ ...p })) as [
@@ -1012,13 +1453,15 @@ export function applyPokerAction(
   }
 
   const nonFolded = players.filter((p) => !p.folded);
+  const actionLine = `${actor.name}: ${actor.lastActionLabel ?? action.kind}`;
   const nextStateBase: PokerTableState = {
     ...state,
     players,
     pot,
     currentBet,
     minRaiseDelta,
-    statusLine: `${actor.name}: ${actor.lastActionLabel ?? action.kind}`,
+    actionLog: appendActionLog(state.actionLog, actionLine, state.street),
+    statusLine: actionLine,
     lastEvent: {
       id: state.lastEvent.id + 1,
       kind: eventKind,
@@ -1136,17 +1579,41 @@ export function choosePokerBotAction(
     ((personality === 'maniac' && bluffRoll < 0.22) ||
       (personality === 'shark' && bluffRoll < 0.11));
 
-  // Monster hand or bold bluff -> Raise or All-In
+  const step = Math.max(5, state.smallBlind);
+  const roundToStep = (val: number): number =>
+    Math.max(legal.minRaiseTo, Math.min(legal.maxRaiseTo, Math.round(val / step) * step));
+  const spr = p.chips / Math.max(1, state.pot);
+  const isPreflop = state.street === 'preflop';
+  const facing3Bet = isPreflop && state.currentBet >= state.bigBlind * 5;
+
+  // Monster hand or bold bluff -> SPR-aware Raise or All-In
   if (legal.canRaise && (effective >= 0.78 - aggression * 0.4 || wantsBluff)) {
-    const wantsShove = effective >= 0.93 && rng() < 0.45;
-    const potSized = Math.max(
-      legal.minRaiseTo,
-      Math.min(
-        legal.maxRaiseTo,
-        Math.round((state.currentBet + Math.max(state.bigBlind * 2, state.pot * (0.55 + rng() * 0.45))) / 25) * 25,
-      ),
-    );
-    const target = wantsShove ? legal.maxRaiseTo : potSized;
+    // Gate preflop open-shoves by SPR <= 2.5 or facing a 3-bet+, preventing absurd 40BB open-jams
+    const wantsShove = isPreflop
+      ? (effective >= 0.93 && (spr <= 2.5 || facing3Bet) && rng() < 0.55) ||
+        (spr <= 1.6 && effective >= 0.82 && rng() < 0.65)
+      : effective >= 0.93 && (spr <= 2.5 || rng() < 0.35);
+
+    let sizedTarget: number;
+    if (isPreflop) {
+      if (state.currentBet <= state.bigBlind) {
+        // Standard 2.5x–3.5x BB preflop open
+        sizedTarget = roundToStep(state.bigBlind * (2.5 + rng() * 1.0));
+      } else {
+        // 3-bet / 4-bet sizing (~2.8x–3.3x facing bet)
+        sizedTarget = roundToStep(state.currentBet * (2.75 + rng() * 0.55));
+      }
+    } else if (state.currentBet === 0) {
+      // Standard 50%–75% pot postflop c-bet / value bet
+      sizedTarget = roundToStep(state.pot * (0.5 + rng() * 0.25));
+    } else {
+      // Postflop raise (~60%–90% pot over current bet)
+      sizedTarget = roundToStep(
+        state.currentBet + Math.max(state.minRaiseDelta, state.pot * (0.6 + rng() * 0.3)),
+      );
+    }
+
+    const target = wantsShove ? legal.maxRaiseTo : sizedTarget;
     const isAllIn = target >= legal.maxRaiseTo;
     return {
       action: { kind: 'raise', amount: target },
@@ -1162,10 +1629,10 @@ export function choosePokerBotAction(
   if (legal.canCheck) {
     // Occasionally stab-bet with medium strength
     if (legal.canRaise && effective >= 0.62 && rng() < 0.4 + aggression) {
-      const stab = Math.max(
-        legal.minRaiseTo,
-        Math.min(legal.maxRaiseTo, Math.round((Math.max(state.bigBlind, state.pot * 0.5)) / 25) * 25),
-      );
+      const stabRaw = isPreflop
+        ? state.bigBlind * (2.5 + rng() * 1.0)
+        : Math.max(state.bigBlind, state.pot * (0.5 + rng() * 0.22));
+      const stab = roundToStep(stabRaw);
       return {
         action: { kind: 'raise', amount: stab },
         banter: rng() < 0.35 ? pickLine(BOT_BANTER.raise, rng) : null,

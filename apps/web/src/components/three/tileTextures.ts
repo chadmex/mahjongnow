@@ -20,12 +20,12 @@ import type { ResolvedGraphicsTier } from '../../lib/graphicsTier';
 
 const CHINESE_NUMERALS = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
 
-const INK = '#151311';
-const RED = '#b81d13';
-const GREEN = '#0e6b46';
-const BLUE = '#12407a';
-const GOLD = '#b87a1e';
-const IVORY = '#fbf7ee';
+const INK = '#110f0d';
+const RED = '#781312';
+const GREEN = '#094a2f';
+const BLUE = '#0c2d5e';
+const GOLD = '#754610';
+const IVORY = '#e6dcc8';
 
 const faceTextureCache = new Map<string, THREE.CanvasTexture>();
 const bumpTextureCache = new Map<string, THREE.CanvasTexture>();
@@ -85,10 +85,14 @@ function scheduleFontTextureRefresh(): void {
       } else if (bonusQueue.length > 0) {
         const nextBonus = bonusQueue.splice(0, 3);
         for (const [key, tex] of nextBonus) {
-          const [bKind, tierRaw] = key.split(':');
+          const [bKind, tierRaw, matchRaw] = key.split(':');
           if (!bKind) continue;
           const tier = (tierRaw === 'high' || tierRaw === 'potato' ? tierRaw : 'balanced') as ResolvedGraphicsTier;
-          tex.image = drawBonusTileFaceCanvas(bKind as AnimalKind | OramaFlowerKind, tier);
+          tex.image = drawBonusTileFaceCanvas(
+            bKind as AnimalKind | OramaFlowerKind,
+            tier,
+            matchRaw === '1',
+          );
           tex.needsUpdate = true;
         }
         if (bonusQueue.length > 0) window.requestAnimationFrame(step);
@@ -100,6 +104,55 @@ function scheduleFontTextureRefresh(): void {
   });
 }
 
+function applyEngraveGrooveShadow(ctx: CanvasRenderingContext2D): void {
+  ctx.shadowColor = 'rgba(20, 12, 6, 0.30)';
+  ctx.shadowBlur = 1.6;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = -1.6;
+}
+
+function clearEngraveGrooveShadow(ctx: CanvasRenderingContext2D): void {
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+}
+
+function drawCarvedIvoryBase(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  clearEngraveGrooveShadow(ctx);
+
+  // Warm tactile bone ivory — never clips white under ACESFilmic
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#efe6d4');
+  grad.addColorStop(0.52, '#e6dcc8');
+  grad.addColorStop(1, '#d9ccb2');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle bone-edge vignette
+  const vigRadius = Math.hypot(w / 2, h / 2);
+  const vig = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, vigRadius);
+  vig.addColorStop(0, 'rgba(74, 52, 26, 0)');
+  vig.addColorStop(0.45, 'rgba(74, 52, 26, 0)');
+  vig.addColorStop(1, 'rgba(74, 52, 26, 0.12)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, w, h);
+
+  // Carved bevel border: outer dark groove
+  ctx.strokeStyle = 'rgba(68, 46, 22, 0.54)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(7, 7, w - 14, h - 14);
+
+  // Thin warm lower-right catch lip inset 1px inside the dark groove
+  ctx.strokeStyle = 'rgba(255, 248, 232, 0.36)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(12, h - 12);
+  ctx.lineTo(w - 12, h - 12);
+  ctx.lineTo(w - 12, 12);
+  ctx.stroke();
+}
+
 function drawDot(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -107,21 +160,29 @@ function drawDot(
   r: number,
   color: string,
 ): void {
+  ctx.save();
+  applyEngraveGrooveShadow(ctx);
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fillStyle = color;
   ctx.fill();
 
-  ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.58, 0, Math.PI * 2);
-  ctx.strokeStyle = '#f8f2e4';
-  ctx.lineWidth = r * 0.22;
+  clearEngraveGrooveShadow(ctx);
+  ctx.strokeStyle = 'rgba(16, 10, 6, 0.34)';
+  ctx.lineWidth = Math.max(1.5, r * 0.08);
   ctx.stroke();
 
   ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.24, 0, Math.PI * 2);
-  ctx.fillStyle = '#f8f2e4';
+  ctx.arc(cx, cy, r * 0.5, 0, Math.PI * 2);
+  ctx.strokeStyle = '#e8dfc9';
+  ctx.lineWidth = r * 0.16;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.18, 0, Math.PI * 2);
+  ctx.fillStyle = '#e8dfc9';
   ctx.fill();
+  ctx.restore();
 }
 
 function drawStalk(
@@ -132,20 +193,26 @@ function drawStalk(
   color: string,
   rotateDeg = 0,
 ): void {
-  const w = 27;
+  const w = 30;
   ctx.save();
   ctx.translate(x, y + h / 2);
   if (rotateDeg !== 0) {
     ctx.rotate((rotateDeg * Math.PI) / 180);
   }
+  applyEngraveGrooveShadow(ctx);
   ctx.fillStyle = color;
   ctx.beginPath();
   ctx.roundRect(-w / 2, -h / 2, w, h, 12);
   ctx.fill();
 
-  // Center bamboo node highlight
-  ctx.fillStyle = '#f8f2e4';
-  ctx.fillRect(-w / 2 - 3, -4.5, w + 6, 9);
+  clearEngraveGrooveShadow(ctx);
+  ctx.strokeStyle = 'rgba(14, 10, 6, 0.28)';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // Narrow center bamboo node highlight
+  ctx.fillStyle = '#e8dfc9';
+  ctx.fillRect(-w / 2 - 3, -3, w + 6, 6);
   ctx.restore();
 }
 
@@ -164,23 +231,14 @@ function drawTileFaceCanvas(
   const ctx = canvas.getContext('2d')!;
   ctx.scale(scale, scale);
 
-  // High-contrast bright warm ivory face so symbols pop dramatically against the felt on phones!
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, '#fffbf0');
-  grad.addColorStop(1, '#efe4cb');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
-
-  // Crisp carved face bevel inset
-  ctx.strokeStyle = 'rgba(92, 68, 36, 0.42)';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(7, 7, w - 14, h - 14);
+  drawCarvedIvoryBase(ctx, w, h);
 
   const suit = getTileSuit(kind);
   const rank = getTileRank(kind);
 
   // Bold corner index badge — super readable at a glance even on small phone screens!
   if (showIndex) {
+    clearEngraveGrooveShadow(ctx);
     let cornerText: string = kind;
     let cornerColor = INK;
     if (isDragonTile(kind)) {
@@ -194,7 +252,7 @@ function drawTileFaceCanvas(
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.lineWidth = 6;
-    ctx.strokeStyle = 'rgba(255, 252, 244, 0.98)';
+    ctx.strokeStyle = 'rgba(238, 228, 206, 0.92)';
     ctx.strokeText(cornerText, 14, 13);
     ctx.fillStyle = cornerColor;
     ctx.fillText(cornerText, 14, 13);
@@ -202,6 +260,7 @@ function drawTileFaceCanvas(
 
   // Characters (萬)
   if (suit === 'm' && rank !== null) {
+    applyEngraveGrooveShadow(ctx);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = INK;
@@ -211,6 +270,7 @@ function drawTileFaceCanvas(
     ctx.fillStyle = RED;
     ctx.font = '900 106px "Noto Serif TC", Georgia, serif';
     ctx.fillText('萬', w / 2, 236);
+    clearEngraveGrooveShadow(ctx);
   }
 
   // Dots (筒)
@@ -219,28 +279,32 @@ function drawTileFaceCanvas(
       // Ornate carved 8-petal flower rosette for 1-Dot (一筒)
       ctx.beginPath();
       ctx.arc(w / 2, 178, 76, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(168, 35, 28, 0.08)';
+      ctx.fillStyle = 'rgba(120, 19, 18, 0.08)';
       ctx.fill();
 
       for (let p = 0; p < 8; p += 1) {
         const ang = (p * Math.PI) / 4;
         const px = w / 2 + Math.cos(ang) * 58;
         const py = 178 + Math.sin(ang) * 58;
+        applyEngraveGrooveShadow(ctx);
         ctx.beginPath();
         ctx.arc(px, py, 14, 0, Math.PI * 2);
         ctx.fillStyle = p % 2 === 0 ? GREEN : BLUE;
         ctx.fill();
+        clearEngraveGrooveShadow(ctx);
         ctx.beginPath();
-        ctx.arc(px, py, 6, 0, Math.PI * 2);
-        ctx.fillStyle = '#fbf6ea';
+        ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#e8dfc9';
         ctx.fill();
       }
 
+      applyEngraveGrooveShadow(ctx);
       ctx.beginPath();
       ctx.arc(w / 2, 178, 52, 0, Math.PI * 2);
       ctx.strokeStyle = GREEN;
       ctx.lineWidth = 5;
       ctx.stroke();
+      clearEngraveGrooveShadow(ctx);
 
       drawDot(ctx, w / 2, 178, 44, RED);
     } else {
@@ -318,8 +382,10 @@ function drawTileFaceCanvas(
       // Sculpted Cantonese 1-Bamboo Peacock / Sparrow with feathered crest & tail plumes
       ctx.beginPath();
       ctx.arc(w / 2, 182, 72, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(19, 92, 64, 0.08)';
+      ctx.fillStyle = 'rgba(9, 74, 47, 0.08)';
       ctx.fill();
+
+      applyEngraveGrooveShadow(ctx);
 
       // Tail plumes (3 carved emerald/indigo fan feathers)
       const tailAngles = [-0.45, -0.18, 0.12];
@@ -378,9 +444,10 @@ function drawTileFaceCanvas(
       ctx.arc(124, 108, 5, 0, Math.PI * 2);
       ctx.fill();
 
+      clearEngraveGrooveShadow(ctx);
       ctx.beginPath();
       ctx.arc(154, 146, 6.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#fbf7ee';
+      ctx.fillStyle = '#e8dfc9';
       ctx.fill();
       ctx.beginPath();
       ctx.arc(155, 146, 2.8, 0, Math.PI * 2);
@@ -457,34 +524,72 @@ function drawTileFaceCanvas(
 
   // Winds (東 南 西 北)
   if (isWindTile(kind)) {
+    applyEngraveGrooveShadow(ctx);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = INK;
     ctx.font = '800 148px "Noto Serif TC", Georgia, serif';
     ctx.fillText(WIND_LABELS[kind].zh, w / 2, 184);
+    clearEngraveGrooveShadow(ctx);
   }
 
   // Dragons (中 發 白)
   if (isDragonTile(kind)) {
     if (kind === 'B') {
-      ctx.strokeStyle = BLUE;
-      ctx.lineWidth = 13;
+      // Subtle cobalt porcelain tint inside the carved frame so White Dragon never reads as blank
+      ctx.fillStyle = 'rgba(12, 45, 94, 0.05)';
       ctx.beginPath();
-      ctx.roundRect(56, 82, 144, 192, 16);
+      ctx.roundRect(54, 82, 148, 188, 12);
+      ctx.fill();
+
+      applyEngraveGrooveShadow(ctx);
+      ctx.strokeStyle = BLUE;
+      ctx.lineWidth = 15;
+      ctx.beginPath();
+      ctx.roundRect(48, 76, 160, 200, 14);
       ctx.stroke();
 
-      ctx.lineWidth = 5;
-      ctx.setLineDash([16, 10]);
+      // Double-groove inner cobalt porcelain frame
+      ctx.lineWidth = 5.5;
       ctx.beginPath();
-      ctx.roundRect(76, 102, 104, 152, 8);
+      ctx.roundRect(68, 96, 120, 160, 7);
+      ctx.stroke();
+
+      // Inner ornamental corner brackets
+      ctx.lineWidth = 7;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(82, 134);
+      ctx.lineTo(82, 110);
+      ctx.lineTo(106, 110);
+      ctx.moveTo(150, 110);
+      ctx.lineTo(174, 110);
+      ctx.lineTo(174, 134);
+      ctx.moveTo(82, 218);
+      ctx.lineTo(82, 242);
+      ctx.lineTo(106, 242);
+      ctx.moveTo(150, 242);
+      ctx.lineTo(174, 242);
+      ctx.lineTo(174, 218);
+      ctx.stroke();
+
+      // Dashed inner porcelain filigree
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([10, 8]);
+      ctx.beginPath();
+      ctx.roundRect(92, 120, 72, 112, 4);
       ctx.stroke();
       ctx.setLineDash([]);
+      clearEngraveGrooveShadow(ctx);
     } else {
+      applyEngraveGrooveShadow(ctx);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = kind === 'C' ? RED : GREEN;
       ctx.font = '800 156px "Noto Serif TC", Georgia, serif';
       ctx.fillText(kind === 'C' ? '中' : '發', w / 2, 186);
+      clearEngraveGrooveShadow(ctx);
     }
   }
 
@@ -543,7 +648,7 @@ export function getTileEngraveBumpTexture(
     const d = imgData.data;
     for (let i = 0; i < d.length; i += 4) {
       const lum = d[i]! * 0.299 + d[i + 1]! * 0.587 + d[i + 2]! * 0.114;
-      const h = lum > 205 ? 248 : Math.max(36, Math.round(lum * 0.65));
+      const h = lum > 172 ? 248 : Math.max(32, Math.round(lum * 0.72));
       d[i] = h;
       d[i + 1] = h;
       d[i + 2] = h;
@@ -595,7 +700,7 @@ export function getCachedTileFaceMaterial(options: {
   if (quality === 'potato') {
     mat = new THREE.MeshLambertMaterial({
       map: faceTex,
-      color: options.dimmed ? 0x9b958a : options.tsumogiriTint ? 0xf2ece0 : 0xffffff,
+      color: options.dimmed ? 0x8f877b : options.tsumogiriTint ? 0xd6cebe : 0xffffff,
       fog: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -603,11 +708,11 @@ export function getCachedTileFaceMaterial(options: {
   } else if (options.standing && quality === 'high') {
     const physMat = new THREE.MeshPhysicalMaterial({
       map: faceTex,
-      color: options.dimmed ? 0x9b958a : 0xffffff,
-      roughness: 0.42,
+      color: options.dimmed ? 0x8f877b : 0xffffff,
+      roughness: 0.5,
       metalness: 0.0,
-      clearcoat: 0.42,
-      clearcoatRoughness: 0.24,
+      clearcoat: 0.24,
+      clearcoatRoughness: 0.26,
       envMapIntensity: 0.22,
       fog: false,
       polygonOffset: true,
@@ -617,7 +722,7 @@ export function getCachedTileFaceMaterial(options: {
     const attachBump = () => {
       if (physMat.bumpMap) return;
       physMat.bumpMap = getTileEngraveBumpTexture(options.kind, options.showIndex);
-      physMat.bumpScale = 0.016;
+      physMat.bumpScale = 0.022;
       physMat.needsUpdate = true;
     };
     const win =
@@ -633,11 +738,11 @@ export function getCachedTileFaceMaterial(options: {
     }
     mat = physMat;
   } else {
-    // Matte flat/balanced face material kills grazing Fresnel glare & avoids heavy clearcoat/bump shaders!
+    // Calibrated matte porcelain face kills grazing Fresnel glare & keeps tsumogiri clearly readable
     mat = new THREE.MeshStandardMaterial({
       map: faceTex,
-      color: options.dimmed ? 0x9b958a : options.tsumogiriTint ? 0xf2ece0 : 0xffffff,
-      roughness: options.standing ? 0.46 : 0.72,
+      color: options.dimmed ? 0x8f877b : options.tsumogiriTint ? 0xd6cebe : 0xffffff,
+      roughness: options.standing ? 0.52 : 0.62,
       metalness: 0.0,
       envMapIntensity: 0.06,
       fog: false,
@@ -653,8 +758,9 @@ export function getCachedTileFaceMaterial(options: {
 function drawBonusTileFaceCanvas(
   bonusKind: AnimalKind | OramaFlowerKind,
   quality: ResolvedGraphicsTier = 'balanced',
+  isSeatMatch = false,
 ): HTMLCanvasElement {
-  const scale = quality === 'potato' ? 0.6 : quality === 'high' ? 1.35 : 0.85;
+  const scale = quality === 'potato' ? 0.6 : quality === 'high' ? 1.35 : 1.1;
   const w = 256;
   const h = 336;
   const canvas = document.createElement('canvas');
@@ -663,12 +769,8 @@ function drawBonusTileFaceCanvas(
   const ctx = canvas.getContext('2d')!;
   ctx.scale(scale, scale);
 
-  // Warm ivory face matching standard tiles
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, '#fffbf0');
-  grad.addColorStop(1, '#efe4cb');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
+  // Warm bone-ivory carved face matching standard tiles
+  drawCarvedIvoryBase(ctx, w, h);
 
   const isAnimal =
     bonusKind === 'cat' ||
@@ -676,18 +778,39 @@ function drawBonusTileFaceCanvas(
     bonusKind === 'rooster' ||
     bonusKind === 'centipede';
 
-  // Carved inner frame with gold/vermilion/emerald ornamental hairline
-  ctx.strokeStyle = 'rgba(92, 68, 36, 0.42)';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(7, 7, w - 14, h - 14);
+  if (isSeatMatch) {
+    // Subtle warm gold corner shimmer so seat-matching flowers/animals read instantly on the felt
+    const shimmerTL = ctx.createRadialGradient(16, 16, 4, 16, 16, 118);
+    shimmerTL.addColorStop(0, 'rgba(218, 168, 62, 0.24)');
+    shimmerTL.addColorStop(0.55, 'rgba(218, 168, 62, 0.08)');
+    shimmerTL.addColorStop(1, 'rgba(218, 168, 62, 0)');
+    ctx.fillStyle = shimmerTL;
+    ctx.fillRect(12, 12, w - 24, h - 24);
 
-  ctx.strokeStyle = isAnimal
-    ? 'rgba(184, 122, 30, 0.5)'
-    : ORAMA_FLOWER_LABELS[bonusKind].color === 'red'
-      ? 'rgba(184, 29, 19, 0.42)'
-      : 'rgba(14, 107, 70, 0.42)';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(18, 18, w - 36, h - 36);
+    const shimmerBR = ctx.createRadialGradient(w - 16, h - 16, 4, w - 16, h - 16, 124);
+    shimmerBR.addColorStop(0, 'rgba(218, 168, 62, 0.26)');
+    shimmerBR.addColorStop(0.55, 'rgba(218, 168, 62, 0.08)');
+    shimmerBR.addColorStop(1, 'rgba(218, 168, 62, 0)');
+    ctx.fillStyle = shimmerBR;
+    ctx.fillRect(12, 12, w - 24, h - 24);
+
+    // Crisp golden-brass double border (#b87f1e)
+    ctx.strokeStyle = '#b87f1e';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(15, 15, w - 30, h - 30);
+
+    ctx.strokeStyle = 'rgba(184, 127, 30, 0.78)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(22, 22, w - 44, h - 44);
+  } else {
+    ctx.strokeStyle = isAnimal
+      ? 'rgba(117, 70, 16, 0.48)'
+      : ORAMA_FLOWER_LABELS[bonusKind].color === 'red'
+        ? 'rgba(120, 19, 18, 0.42)'
+        : 'rgba(9, 74, 47, 0.42)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(18, 18, w - 36, h - 36);
+  }
 
   if (isAnimal) {
     const cornerChar =
@@ -703,6 +826,7 @@ function drawBonusTileFaceCanvas(
             ? 'ROOSTER'
             : 'CENTIPEDE';
 
+    clearEngraveGrooveShadow(ctx);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillStyle = cornerColor;
@@ -717,10 +841,11 @@ function drawBonusTileFaceCanvas(
     // Carved center animal silhouette
     ctx.save();
     if (bonusKind === 'cat') {
-      ctx.fillStyle = 'rgba(14, 107, 70, 0.1)';
+      ctx.fillStyle = 'rgba(9, 74, 47, 0.1)';
       ctx.beginPath();
       ctx.arc(128, 186, 74, 0, Math.PI * 2);
       ctx.fill();
+      applyEngraveGrooveShadow(ctx);
       // Curled tail
       ctx.strokeStyle = GREEN;
       ctx.lineWidth = 14;
@@ -752,6 +877,7 @@ function drawBonusTileFaceCanvas(
       ctx.closePath();
       ctx.fill();
       // Eyes & nose
+      clearEngraveGrooveShadow(ctx);
       ctx.fillStyle = IVORY;
       ctx.beginPath();
       ctx.arc(112, 154, 8, 0, Math.PI * 2);
@@ -762,6 +888,7 @@ function drawBonusTileFaceCanvas(
       ctx.arc(113, 154, 3.8, 0, Math.PI * 2);
       ctx.arc(143, 154, 3.8, 0, Math.PI * 2);
       ctx.fill();
+      applyEngraveGrooveShadow(ctx);
       ctx.fillStyle = RED;
       ctx.beginPath();
       ctx.moveTo(121, 166);
@@ -781,10 +908,11 @@ function drawBonusTileFaceCanvas(
       ctx.arc(128, 198, 9, 0, Math.PI * 2);
       ctx.fill();
     } else if (bonusKind === 'mouse') {
-      ctx.fillStyle = 'rgba(18, 64, 122, 0.1)';
+      ctx.fillStyle = 'rgba(12, 45, 94, 0.1)';
       ctx.beginPath();
       ctx.arc(128, 190, 74, 0, Math.PI * 2);
       ctx.fill();
+      applyEngraveGrooveShadow(ctx);
       // Tail
       ctx.strokeStyle = RED;
       ctx.lineWidth = 9;
@@ -810,6 +938,7 @@ function drawBonusTileFaceCanvas(
       ctx.ellipse(126, 202, 62, 42, 0, 0, Math.PI * 2);
       ctx.fill();
       // Eye & red snout
+      clearEngraveGrooveShadow(ctx);
       ctx.fillStyle = IVORY;
       ctx.beginPath();
       ctx.arc(92, 188, 8, 0, Math.PI * 2);
@@ -818,15 +947,17 @@ function drawBonusTileFaceCanvas(
       ctx.beginPath();
       ctx.arc(90, 188, 4, 0, Math.PI * 2);
       ctx.fill();
+      applyEngraveGrooveShadow(ctx);
       ctx.fillStyle = RED;
       ctx.beginPath();
       ctx.arc(62, 202, 9, 0, Math.PI * 2);
       ctx.fill();
     } else if (bonusKind === 'rooster') {
-      ctx.fillStyle = 'rgba(184, 29, 19, 0.08)';
+      ctx.fillStyle = 'rgba(120, 19, 18, 0.08)';
       ctx.beginPath();
       ctx.arc(128, 190, 74, 0, Math.PI * 2);
       ctx.fill();
+      applyEngraveGrooveShadow(ctx);
       // Tail plumes
       ctx.fillStyle = GREEN;
       ctx.beginPath();
@@ -860,6 +991,7 @@ function drawBonusTileFaceCanvas(
       ctx.lineTo(86, 172);
       ctx.closePath();
       ctx.fill();
+      clearEngraveGrooveShadow(ctx);
       ctx.fillStyle = IVORY;
       ctx.beginPath();
       ctx.arc(98, 156, 7.5, 0, Math.PI * 2);
@@ -870,10 +1002,11 @@ function drawBonusTileFaceCanvas(
       ctx.fill();
     } else {
       // Centipede
-      ctx.fillStyle = 'rgba(184, 122, 30, 0.12)';
+      ctx.fillStyle = 'rgba(117, 70, 16, 0.12)';
       ctx.beginPath();
       ctx.arc(128, 190, 74, 0, Math.PI * 2);
       ctx.fill();
+      applyEngraveGrooveShadow(ctx);
       const segs = [
         [96, 130, 18, RED],
         [120, 146, 17, GOLD],
@@ -884,6 +1017,7 @@ function drawBonusTileFaceCanvas(
         [98, 244, 14, RED],
       ] as const;
       for (const [cx, cy, r, c] of segs) {
+        applyEngraveGrooveShadow(ctx);
         ctx.strokeStyle = INK;
         ctx.lineWidth = 5;
         ctx.beginPath();
@@ -894,10 +1028,12 @@ function drawBonusTileFaceCanvas(
         ctx.beginPath();
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.fill();
+        clearEngraveGrooveShadow(ctx);
         ctx.strokeStyle = IVORY;
         ctx.lineWidth = 3;
         ctx.stroke();
       }
+      applyEngraveGrooveShadow(ctx);
       ctx.strokeStyle = RED;
       ctx.lineWidth = 6;
       ctx.lineCap = 'round';
@@ -910,6 +1046,7 @@ function drawBonusTileFaceCanvas(
     }
     ctx.restore();
 
+    clearEngraveGrooveShadow(ctx);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = INK;
@@ -923,6 +1060,7 @@ function drawBonusTileFaceCanvas(
     const ch = meta.zh[0]!;
 
     // Top-left numeral 1..4
+    clearEngraveGrooveShadow(ctx);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillStyle = numColor;
@@ -942,20 +1080,24 @@ function drawBonusTileFaceCanvas(
       // Spring 5-petal blossom
       for (let i = 0; i < 5; i += 1) {
         const a = ((i * 72 - 90) * Math.PI) / 180;
+        applyEngraveGrooveShadow(ctx);
         ctx.fillStyle = RED;
         ctx.beginPath();
         ctx.arc(128 + Math.cos(a) * 40, cy + Math.sin(a) * 40, 27, 0, Math.PI * 2);
         ctx.fill();
+        clearEngraveGrooveShadow(ctx);
         ctx.strokeStyle = IVORY;
         ctx.lineWidth = 4;
         ctx.stroke();
       }
+      applyEngraveGrooveShadow(ctx);
       ctx.fillStyle = GOLD;
       ctx.beginPath();
       ctx.arc(128, cy, 20, 0, Math.PI * 2);
       ctx.fill();
     } else if (bonusKind === 'f_r2') {
       // Summer lotus
+      applyEngraveGrooveShadow(ctx);
       ctx.fillStyle = GREEN;
       ctx.beginPath();
       ctx.ellipse(128, cy + 44, 66, 22, 0, 0, Math.PI * 2);
@@ -964,10 +1106,12 @@ function drawBonusTileFaceCanvas(
         ctx.save();
         ctx.translate(128, cy + 28);
         ctx.rotate(ang);
+        applyEngraveGrooveShadow(ctx);
         ctx.fillStyle = RED;
         ctx.beginPath();
         ctx.ellipse(0, -34, 18, 42, 0, 0, Math.PI * 2);
         ctx.fill();
+        clearEngraveGrooveShadow(ctx);
         ctx.strokeStyle = IVORY;
         ctx.lineWidth = 3;
         ctx.stroke();
@@ -975,10 +1119,11 @@ function drawBonusTileFaceCanvas(
       }
     } else if (bonusKind === 'f_r3') {
       // Autumn maple sunburst
-      ctx.fillStyle = 'rgba(184, 122, 30, 0.16)';
+      ctx.fillStyle = 'rgba(117, 70, 16, 0.14)';
       ctx.beginPath();
       ctx.arc(128, cy, 66, 0, Math.PI * 2);
       ctx.fill();
+      applyEngraveGrooveShadow(ctx);
       ctx.fillStyle = RED;
       ctx.beginPath();
       const pts = [
@@ -997,6 +1142,7 @@ function drawBonusTileFaceCanvas(
       ctx.stroke();
     } else if (bonusKind === 'f_r4') {
       // Winter snow crystal
+      applyEngraveGrooveShadow(ctx);
       ctx.strokeStyle = BLUE;
       ctx.lineWidth = 10;
       ctx.lineCap = 'round';
@@ -1020,6 +1166,7 @@ function drawBonusTileFaceCanvas(
       ctx.fill();
     } else if (bonusKind === 'f_b1') {
       // Plum branch + blossoms
+      applyEngraveGrooveShadow(ctx);
       ctx.strokeStyle = INK;
       ctx.lineWidth = 10;
       ctx.lineCap = 'round';
@@ -1042,6 +1189,7 @@ function drawBonusTileFaceCanvas(
       }
     } else if (bonusKind === 'f_b2') {
       // Orchid blades & flower
+      applyEngraveGrooveShadow(ctx);
       ctx.fillStyle = GREEN;
       ctx.beginPath();
       ctx.moveTo(128, 262);
@@ -1065,6 +1213,7 @@ function drawBonusTileFaceCanvas(
       ctx.fill();
     } else if (bonusKind === 'f_b3') {
       // Chrysanthemum
+      applyEngraveGrooveShadow(ctx);
       for (let i = 0; i < 12; i += 1) {
         ctx.save();
         ctx.translate(128, cy);
@@ -1087,6 +1236,7 @@ function drawBonusTileFaceCanvas(
       // Bamboo
       drawStalk(ctx, 100, 140, 118, GREEN);
       drawStalk(ctx, 154, 128, 130, BLUE);
+      applyEngraveGrooveShadow(ctx);
       ctx.fillStyle = GREEN;
       ctx.beginPath();
       ctx.ellipse(72, 168, 24, 7, 0.55, 0, Math.PI * 2);
@@ -1098,6 +1248,7 @@ function drawBonusTileFaceCanvas(
     }
     ctx.restore();
 
+    clearEngraveGrooveShadow(ctx);
     const flowerShort =
       bonusKind === 'f_r1'
         ? 'SPRING'
@@ -1128,16 +1279,18 @@ export function getCachedBonusTileFaceMaterial(options: {
   bonusKind: AnimalKind | OramaFlowerKind;
   maxAnisotropy: number;
   quality?: ResolvedGraphicsTier;
+  isSeatMatch?: boolean;
 }): THREE.Material {
   const quality: ResolvedGraphicsTier = options.quality ?? 'balanced';
-  const key = `${options.bonusKind}:${quality}`;
+  const isSeatMatch = Boolean(options.isSeatMatch);
+  const key = `${options.bonusKind}:${quality}:${isSeatMatch ? 1 : 0}`;
   const cached = bonusMaterialCache.get(key);
   if (cached) return cached;
 
   let tex = bonusTextureCache.get(key);
   if (!tex) {
     scheduleFontTextureRefresh();
-    const canvas = drawBonusTileFaceCanvas(options.bonusKind, quality);
+    const canvas = drawBonusTileFaceCanvas(options.bonusKind, quality, isSeatMatch);
     tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = options.maxAnisotropy;
@@ -1157,7 +1310,7 @@ export function getCachedBonusTileFaceMaterial(options: {
       : new THREE.MeshStandardMaterial({
           map: tex,
           color: 0xffffff,
-          roughness: 0.7,
+          roughness: 0.62,
           metalness: 0.0,
           envMapIntensity: 0.08,
           fog: false,
@@ -1202,32 +1355,32 @@ function drawFeltAoCanvas(size: number): HTMLCanvasElement {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, size, size);
 
-  // 4 inner wooden rail contact crevices (soft warm AO gradient calibrated for AgX!)
+  // 4 inner wooden rail contact crevices (deep warm AO gradient)
   const edgeW = size * 0.085;
   const gTop = ctx.createLinearGradient(0, 0, 0, edgeW);
-  gTop.addColorStop(0, 'rgba(62, 46, 38, 0.58)');
-  gTop.addColorStop(0.45, 'rgba(82, 66, 56, 0.22)');
+  gTop.addColorStop(0, 'rgba(18, 10, 6, 0.78)');
+  gTop.addColorStop(0.45, 'rgba(32, 20, 14, 0.36)');
   gTop.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = gTop;
   ctx.fillRect(0, 0, size, edgeW);
 
   const gBot = ctx.createLinearGradient(0, size, 0, size - edgeW);
-  gBot.addColorStop(0, 'rgba(62, 46, 38, 0.58)');
-  gBot.addColorStop(0.45, 'rgba(82, 66, 56, 0.22)');
+  gBot.addColorStop(0, 'rgba(18, 10, 6, 0.78)');
+  gBot.addColorStop(0.45, 'rgba(32, 20, 14, 0.36)');
   gBot.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = gBot;
   ctx.fillRect(0, size - edgeW, size, edgeW);
 
   const gLeft = ctx.createLinearGradient(0, 0, edgeW, 0);
-  gLeft.addColorStop(0, 'rgba(62, 46, 38, 0.58)');
-  gLeft.addColorStop(0.45, 'rgba(82, 66, 56, 0.22)');
+  gLeft.addColorStop(0, 'rgba(18, 10, 6, 0.78)');
+  gLeft.addColorStop(0.45, 'rgba(32, 20, 14, 0.36)');
   gLeft.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = gLeft;
   ctx.fillRect(0, 0, edgeW, size);
 
   const gRight = ctx.createLinearGradient(size, 0, size - edgeW, 0);
-  gRight.addColorStop(0, 'rgba(62, 46, 38, 0.58)');
-  gRight.addColorStop(0.45, 'rgba(82, 66, 56, 0.22)');
+  gRight.addColorStop(0, 'rgba(18, 10, 6, 0.78)');
+  gRight.addColorStop(0.45, 'rgba(32, 20, 14, 0.36)');
   gRight.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = gRight;
   ctx.fillRect(size - edgeW, 0, edgeW, size);
@@ -1241,7 +1394,7 @@ function drawFeltAoCanvas(size: number): HTMLCanvasElement {
     [size, size],
   ] as const) {
     const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, cornerR);
-    cg.addColorStop(0, 'rgba(48, 34, 28, 0.46)');
+    cg.addColorStop(0, 'rgba(14, 8, 5, 0.68)');
     cg.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = cg;
     ctx.fillRect(cx - cornerR, cy - cornerR, cornerR * 2, cornerR * 2);
@@ -1262,8 +1415,8 @@ function drawFeltAoCanvas(size: number): HTMLCanvasElement {
     size / 2,
     cHalf + skirtPad * 1.45,
   );
-  compGrad.addColorStop(0, 'rgba(40, 30, 24, 0.54)');
-  compGrad.addColorStop(0.65, 'rgba(64, 50, 42, 0.24)');
+  compGrad.addColorStop(0, 'rgba(14, 8, 5, 0.76)');
+  compGrad.addColorStop(0.65, 'rgba(14, 8, 5, 0.38)');
   compGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = compGrad;
   ctx.fillRect(cx0, cy0, cSpan, cSpan);
@@ -1277,7 +1430,7 @@ function drawFeltAoCanvas(size: number): HTMLCanvasElement {
       ? ctx.createLinearGradient(x, 0, x + w, 0)
       : ctx.createLinearGradient(0, y, 0, y + h);
     g.addColorStop(0, 'rgba(255, 255, 255, 0)');
-    g.addColorStop(0.5, 'rgba(44, 30, 22, 0.16)');
+    g.addColorStop(0.5, 'rgba(20, 12, 8, 0.28)');
     g.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = g;
     ctx.fillRect(x, y, w, h);
@@ -1321,18 +1474,18 @@ export function createFeltRoughnessMap(
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  // Base matte baize (220) with subtle center satin wear (188) from shuffled tiles
+  // Matte wool baize: center (204) -> mid (224) -> edge (238) [0.80..0.93]
   const rad = ctx.createRadialGradient(size / 2, size / 2, size * 0.04, size / 2, size / 2, size * 0.62);
-  rad.addColorStop(0, 'rgb(188, 188, 188)');
-  rad.addColorStop(0.65, 'rgb(214, 214, 214)');
-  rad.addColorStop(1, 'rgb(228, 228, 228)');
+  rad.addColorStop(0, 'rgb(204, 204, 204)');
+  rad.addColorStop(0.65, 'rgb(224, 224, 224)');
+  rad.addColorStop(1, 'rgb(238, 238, 238)');
   ctx.fillStyle = rad;
   ctx.fillRect(0, 0, size, size);
 
-  // 2-pass twill cross-hatch micro-fibers
+  // 2-pass fine cross-hatch twill micro-fibers
   const step = quality === 'high' ? 4 : 3;
   ctx.lineWidth = 1;
-  ctx.strokeStyle = 'rgba(246, 246, 246, 0.14)';
+  ctx.strokeStyle = 'rgba(252, 252, 252, 0.18)';
   ctx.beginPath();
   for (let i = -size; i < size * 2; i += step * 2) {
     ctx.moveTo(i, 0);
@@ -1340,7 +1493,7 @@ export function createFeltRoughnessMap(
   }
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(154, 154, 154, 0.12)';
+  ctx.strokeStyle = 'rgba(130, 130, 130, 0.16)';
   ctx.beginPath();
   for (let i = -size; i < size * 2; i += step * 2) {
     ctx.moveTo(i + size, 0);
@@ -1591,9 +1744,9 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, s, s);
 
   const g = ctx.createRadialGradient(s / 2, s / 2, s * 0.14, s / 2, s / 2, s * 0.48);
-  g.addColorStop(0, 'rgba(18, 10, 6, 0.72)');
-  g.addColorStop(0.58, 'rgba(22, 12, 8, 0.36)');
-  g.addColorStop(1, 'rgba(22, 12, 8, 0)');
+  g.addColorStop(0, 'rgba(10, 5, 3, 0.82)');
+  g.addColorStop(0.58, 'rgba(14, 8, 5, 0.42)');
+  g.addColorStop(1, 'rgba(14, 8, 5, 0)');
   ctx.fillStyle = g;
   ctx.beginPath();
   ctx.roundRect(2, 2, s - 4, s - 4, 14);
@@ -1666,7 +1819,7 @@ export function createDieFaceTexture(
   material: DiceMaterialId = 'ivory',
   quality: ResolvedGraphicsTier = 'balanced',
 ): THREE.CanvasTexture {
-  const pxSize = quality === 'high' ? 128 : 64;
+  const pxSize = quality === 'potato' ? 64 : 128;
   const cacheKey = `${material}:${pips}:${pxSize}`;
   const existing = dieFaceTextureCache.get(cacheKey);
   if (existing) return existing;
@@ -1682,24 +1835,24 @@ export function createDieFaceTexture(
 
   const grad = ctx.createLinearGradient(0, 0, s, s);
   if (material === 'jade') {
-    grad.addColorStop(0, '#277a58');
-    grad.addColorStop(1, '#124632');
+    grad.addColorStop(0, '#1c5f43');
+    grad.addColorStop(1, '#0d3625');
   } else if (material === 'gold') {
-    grad.addColorStop(0, '#f0cc78');
-    grad.addColorStop(1, '#b5842e');
+    grad.addColorStop(0, '#d8ae52');
+    grad.addColorStop(1, '#94661d');
   } else {
-    grad.addColorStop(0, '#fffdf8');
-    grad.addColorStop(1, '#ebe2cf');
+    grad.addColorStop(0, '#ede4d2');
+    grad.addColorStop(1, '#d9ccb2');
   }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, s, s);
 
   ctx.strokeStyle =
     material === 'jade'
-      ? 'rgba(218, 245, 230, 0.28)'
+      ? 'rgba(218, 245, 230, 0.24)'
       : material === 'gold'
-        ? 'rgba(72, 46, 12, 0.34)'
-        : 'rgba(130, 110, 80, 0.25)';
+        ? 'rgba(56, 34, 8, 0.38)'
+        : 'rgba(92, 70, 42, 0.3)';
   ctx.lineWidth = 4;
   ctx.strokeRect(4, 4, s - 8, s - 8);
 
@@ -1707,15 +1860,11 @@ export function createDieFaceTexture(
   const color =
     material === 'jade'
       ? isRed
-        ? '#f2604c'
-        : '#f4e3b2'
-      : material === 'gold'
-        ? isRed
-          ? '#a61c17'
-          : '#24180c'
-        : isRed
-          ? '#bf2d22'
-          : '#1b1d20';
+        ? '#e8523f'
+        : '#ede0b8'
+      : isRed
+        ? '#8f1714'
+        : '#141311';
   const r = pips === 1 ? 18 : 11;
 
   const coords: Record<number, [number, number][]> = {
@@ -1753,10 +1902,43 @@ export function createDieFaceTexture(
   };
 
   for (const [cx, cy] of coords[pips] ?? []) {
+    ctx.save();
+    // Subtle lower-right rim highlight catching light on the drilled pip edge
+    ctx.beginPath();
+    ctx.arc(cx + 0.9, cy + 0.9, r + 0.6, 0, Math.PI * 2);
+    ctx.fillStyle =
+      material === 'jade'
+        ? 'rgba(218, 245, 230, 0.2)'
+        : 'rgba(255, 248, 232, 0.34)';
+    ctx.fill();
+
+    // Base recessed pip pigment
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fillStyle = color;
     ctx.fill();
+
+    // Subtle concave bowl gradient & inner-pip shadow ring so pips look physically drilled
+    const pipGrad = ctx.createRadialGradient(
+      cx + r * 0.24,
+      cy + r * 0.24,
+      r * 0.1,
+      cx,
+      cy,
+      r,
+    );
+    pipGrad.addColorStop(0, 'rgba(255, 250, 240, 0.12)');
+    pipGrad.addColorStop(0.62, 'rgba(10, 6, 4, 0.08)');
+    pipGrad.addColorStop(1, 'rgba(10, 6, 4, 0.44)');
+    ctx.fillStyle = pipGrad;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 0.75, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(10, 6, 4, 0.38)';
+    ctx.lineWidth = Math.max(1.5, r * 0.14);
+    ctx.stroke();
+    ctx.restore();
   }
 
   const tex = new THREE.CanvasTexture(canvas);

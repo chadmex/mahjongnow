@@ -358,6 +358,11 @@
   border-color: #ffd166;
 }
 
+/* Hide duplicate Last Thrown card across desktop & mobile while the Claim Bar displays the exact same tile! */
+.mj-game-shell.is-claim-open .mj-last-discard-card {
+  display: none !important;
+}
+
 .mj-last-discard-card__eyebrow {
   display: inline-flex;
   align-items: center;
@@ -1028,7 +1033,7 @@
   position: absolute;
   top: 10px;
   left: 12px;
-  bottom: 138px;
+  bottom: calc(var(--mj-bottom-hud-h, 138px) + 10px);
   width: 176px;
   z-index: 24;
   display: flex;
@@ -1057,7 +1062,7 @@
   position: absolute;
   top: 10px;
   right: 12px;
-  bottom: 138px;
+  bottom: calc(var(--mj-bottom-hud-h, 138px) + 10px);
   z-index: 24;
   display: flex;
   flex-direction: column;
@@ -1465,7 +1470,7 @@
 /* Floating Grab / Toy Hover Hint Pill (Floats Above Turn Bar — Never Covers Neon Sign!) */
 .mj-grab-hint-pill {
   position: absolute;
-  bottom: 146px;
+  bottom: calc(var(--mj-bottom-hud-h, 138px) + 10px);
   top: auto;
   left: 50%;
   transform: translateX(-50%);

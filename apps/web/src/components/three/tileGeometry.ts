@@ -36,6 +36,7 @@ function createBeveledFlatSlab(
   cornerRadius: number,
   bevelSize: number,
   curveSegments: number,
+  bevelSegments = 2,
 ): THREE.BufferGeometry {
   const innerW = Math.max(0.05, width - bevelSize * 2);
   const innerD = Math.max(0.05, depth - bevelSize * 2);
@@ -45,7 +46,7 @@ function createBeveledFlatSlab(
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: extrudeDepth,
     bevelEnabled: true,
-    bevelSegments: 1,
+    bevelSegments,
     steps: 1,
     bevelSize,
     bevelThickness: bevelSize,
@@ -80,6 +81,7 @@ function createBeveledStandingSlab(
   cornerRadius: number,
   bevelSize: number,
   curveSegments: number,
+  bevelSegments = 2,
 ): THREE.BufferGeometry {
   const innerW = Math.max(0.05, width - bevelSize * 2);
   const innerH = Math.max(0.05, height - bevelSize * 2);
@@ -89,7 +91,7 @@ function createBeveledStandingSlab(
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: extrudeDepth,
     bevelEnabled: true,
-    bevelSegments: 1,
+    bevelSegments,
     steps: 1,
     bevelSize,
     bevelThickness: bevelSize,
@@ -163,16 +165,17 @@ export function getSharedTileGeometries(tier: ResolvedGraphicsTier = 'balanced')
       playerStandFacePlate,
     };
   } else {
-    const curveSegments = tier === 'high' ? 3 : 1;
+    const curveSegments = tier === 'high' ? 3 : 2;
+    const bevelSegments = tier === 'high' ? 3 : 2;
     geos = {
-      flatIvory: createBeveledFlatSlab(TILE_W, TILE_D, flatIvoryH, 0.045, 0.018, curveSegments),
-      flatBack: createBeveledFlatSlab(TILE_W, TILE_D, flatBackH, 0.045, 0.018, curveSegments),
+      flatIvory: createBeveledFlatSlab(TILE_W, TILE_D, flatIvoryH, 0.045, 0.018, curveSegments, bevelSegments),
+      flatBack: createBeveledFlatSlab(TILE_W, TILE_D, flatBackH, 0.045, 0.018, curveSegments, bevelSegments),
       flatFacePlate,
-      standIvory: createBeveledStandingSlab(STAND_W, STAND_H, standIvoryT, 0.048, 0.018, curveSegments),
-      standBack: createBeveledStandingSlab(STAND_W, STAND_H, standBackT, 0.048, 0.018, curveSegments),
+      standIvory: createBeveledStandingSlab(STAND_W, STAND_H, standIvoryT, 0.048, 0.018, curveSegments, bevelSegments),
+      standBack: createBeveledStandingSlab(STAND_W, STAND_H, standBackT, 0.048, 0.018, curveSegments, bevelSegments),
       standFacePlate,
-      playerStandIvory: createBeveledStandingSlab(pW, pH, pIvoryT, 0.055, 0.02, curveSegments),
-      playerStandBack: createBeveledStandingSlab(pW, pH, pBackT, 0.055, 0.02, curveSegments),
+      playerStandIvory: createBeveledStandingSlab(pW, pH, pIvoryT, 0.055, 0.02, curveSegments, bevelSegments),
+      playerStandBack: createBeveledStandingSlab(pW, pH, pBackT, 0.055, 0.02, curveSegments, bevelSegments),
       playerStandFacePlate,
     };
   }

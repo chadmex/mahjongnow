@@ -1696,6 +1696,412 @@ class MahjongSoundEngine {
     osc.start(now);
     osc.stop(now + 0.07);
   }
+
+  // ============================================================================
+  // Casino Poker Procedural Web Audio Synths (Linen Cards & Clay-Composite Chips)
+  // ============================================================================
+
+  /** Internal helper: single clay-composite casino chip ceramic clink + woody knock */
+  private scheduleClayChipHit(
+    ctx: AudioContext,
+    out: AudioNode,
+    startTime: number,
+    power = 1,
+    pitchScale = 1,
+  ): void {
+    const jitter = (0.95 + Math.random() * 0.10) * pitchScale;
+
+    // 1. Dual inharmonic clay-ceramic modal partials (3.2kHz–5.4kHz)
+    const modeFreqs: [number, number, number][] = [
+      [(3320 + Math.random() * 680) * jitter, 0.088 * power, 0.032],
+      [(4520 + Math.random() * 880) * jitter, 0.062 * power, 0.024],
+    ];
+    for (const [freq, amp, dur] of modeFreqs) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, startTime);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.96, startTime + dur);
+      gain.gain.setValueAtTime(0.0008, startTime);
+      gain.gain.linearRampToValueAtTime(amp, startTime + 0.0015);
+      gain.gain.exponentialRampToValueAtTime(0.0006, startTime + dur);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(startTime);
+      osc.stop(startTime + dur + 0.004);
+    }
+
+    // 2. Crisp ceramic rim-contact transient (reuses shared noise buffer)
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(4250 * jitter, startTime);
+    bp.Q.setValueAtTime(8.5, startTime);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.22 * power, startTime);
+    nGain.gain.exponentialRampToValueAtTime(0.0008, startTime + 0.015);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(out);
+    const noiseOffset = (Math.random() * 0.14);
+    noise.start(startTime, noiseOffset, 0.018);
+
+    // 3. Dense clay-composite woody body thump
+    const thump = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(410 * jitter, startTime);
+    thump.frequency.exponentialRampToValueAtTime(160 * jitter, startTime + 0.022);
+    tGain.gain.setValueAtTime(0.082 * power, startTime);
+    tGain.gain.exponentialRampToValueAtTime(0.0008, startTime + 0.025);
+    thump.connect(tGain);
+    tGain.connect(out);
+    thump.start(startTime);
+    thump.stop(startTime + 0.028);
+  }
+
+  /** Crisp linen card flick + soft baize slide (~70ms) */
+  playCardDeal(pan = 0): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.routeSpatial(ctx, pan, true);
+    const jitter = 0.94 + Math.random() * 0.12;
+
+    // Bandpassed noise burst sweeping 2.4kHz -> 4.2kHz for linen card glide
+    const slide = ctx.createBufferSource();
+    slide.buffer = this.getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2400 * jitter, now);
+    bp.frequency.exponentialRampToValueAtTime(4200 * jitter, now + 0.064);
+    bp.Q.setValueAtTime(1.85, now);
+    const sGain = ctx.createGain();
+    sGain.gain.setValueAtTime(0.001, now);
+    sGain.gain.linearRampToValueAtTime(0.18, now + 0.008);
+    sGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.070);
+    slide.connect(bp);
+    bp.connect(sGain);
+    sGain.connect(out);
+    slide.start(now, Math.random() * 0.12, 0.074);
+
+    // Short dry linen snap transient at release
+    const snap = ctx.createBufferSource();
+    snap.buffer = this.getNoiseBuffer(ctx);
+    const snapBp = ctx.createBiquadFilter();
+    snapBp.type = 'bandpass';
+    snapBp.frequency.setValueAtTime(3950 * jitter, now);
+    snapBp.Q.setValueAtTime(4.2, now);
+    const snapGain = ctx.createGain();
+    snapGain.gain.setValueAtTime(0.14, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.015);
+    snap.connect(snapBp);
+    snapBp.connect(snapGain);
+    snapGain.connect(out);
+    snap.start(now, 0.05 + Math.random() * 0.1, 0.018);
+
+    // Subtle card-stock body tick
+    const tick = ctx.createOscillator();
+    const tickGain = ctx.createGain();
+    tick.type = 'triangle';
+    tick.frequency.setValueAtTime(920 * jitter, now);
+    tick.frequency.exponentialRampToValueAtTime(360 * jitter, now + 0.018);
+    tickGain.gain.setValueAtTime(0.032, now);
+    tickGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.020);
+    tick.connect(tickGain);
+    tickGain.connect(out);
+    tick.start(now);
+    tick.stop(now + 0.022);
+  }
+
+  /** Brisk paper whip-snap for Flop/Turn/River & Showdown reveal (~95ms) */
+  playCardFlip(pan = 0): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.routeSpatial(ctx, pan, true);
+    const jitter = 0.94 + Math.random() * 0.12;
+
+    // 1. Air-curl paper whoosh
+    const whip = ctx.createBufferSource();
+    whip.buffer = this.getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1350 * jitter, now);
+    bp.frequency.exponentialRampToValueAtTime(3650 * jitter, now + 0.034);
+    bp.frequency.exponentialRampToValueAtTime(2100 * jitter, now + 0.092);
+    bp.Q.setValueAtTime(2.1, now);
+    const wGain = ctx.createGain();
+    wGain.gain.setValueAtTime(0.001, now);
+    wGain.gain.linearRampToValueAtTime(0.21, now + 0.022);
+    wGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.095);
+    whip.connect(bp);
+    bp.connect(wGain);
+    wGain.connect(out);
+    whip.start(now, Math.random() * 0.10, 0.098);
+
+    // 2. Crisp midpoint paper snap-crack as card turns face-up
+    const snapT = now + 0.026;
+    const snap = ctx.createBufferSource();
+    snap.buffer = this.getNoiseBuffer(ctx);
+    const sBp = ctx.createBiquadFilter();
+    sBp.type = 'bandpass';
+    sBp.frequency.setValueAtTime(4600 * jitter, snapT);
+    sBp.Q.setValueAtTime(4.8, snapT);
+    const sGain = ctx.createGain();
+    sGain.gain.setValueAtTime(0.24, snapT);
+    sGain.gain.exponentialRampToValueAtTime(0.0008, snapT + 0.022);
+    snap.connect(sBp);
+    sBp.connect(sGain);
+    sGain.connect(out);
+    snap.start(snapT, 0.04 + Math.random() * 0.1, 0.025);
+
+    // 3. Soft card slap on baize
+    const slap = ctx.createOscillator();
+    const slapGain = ctx.createGain();
+    slap.type = 'triangle';
+    slap.frequency.setValueAtTime(640 * jitter, snapT);
+    slap.frequency.exponentialRampToValueAtTime(190 * jitter, snapT + 0.028);
+    slapGain.gain.setValueAtTime(0.055, snapT);
+    slapGain.gain.exponentialRampToValueAtTime(0.0008, snapT + 0.032);
+    slap.connect(slapGain);
+    slapGain.connect(out);
+    slap.start(snapT);
+    slap.stop(snapT + 0.035);
+  }
+
+  /** Authentic clay-composite casino chip cascade (1–4 staggered ceramic pings) */
+  playChipClink(count = 2, pan = 0): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.routeSpatial(ctx, pan, true);
+    const chips = Math.max(1, Math.min(4, Math.round(count)));
+
+    let offset = 0;
+    for (let i = 0; i < chips; i += 1) {
+      const power = 1.0 - i * 0.10;
+      const pitchScale = 0.96 + i * 0.035;
+      this.scheduleClayChipHit(ctx, out, now + offset, power, pitchScale);
+      offset += 0.032 + Math.random() * 0.016;
+    }
+  }
+
+  /** Dramatic All-In multi-chip stack slide + low mahogany rail thump + 5-chip scatter */
+  playChipShove(pan = 0): void {
+    this.haptic([16, 22, 14]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.routeSpatial(ctx, pan, true);
+
+    // 1. Heavy baize chip-stack push slide
+    const slide = ctx.createBufferSource();
+    slide.buffer = this.getNoiseBuffer(ctx);
+    slide.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(860, now);
+    bp.frequency.exponentialRampToValueAtTime(1980, now + 0.065);
+    bp.frequency.exponentialRampToValueAtTime(1180, now + 0.19);
+    bp.Q.setValueAtTime(1.6, now);
+    const sGain = ctx.createGain();
+    sGain.gain.setValueAtTime(0.001, now);
+    sGain.gain.linearRampToValueAtTime(0.20, now + 0.036);
+    sGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.195);
+    slide.connect(bp);
+    bp.connect(sGain);
+    sGain.connect(out);
+    slide.start(now);
+    slide.stop(now + 0.205);
+
+    // 2. Low mahogany rail/table thump giving physical stack weight
+    const thumpT = now + 0.042;
+    const thump = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(158, thumpT);
+    thump.frequency.exponentialRampToValueAtTime(52, thumpT + 0.11);
+    tGain.gain.setValueAtTime(0.28, thumpT);
+    tGain.gain.exponentialRampToValueAtTime(0.001, thumpT + 0.12);
+    thump.connect(tGain);
+    tGain.connect(out);
+    thump.start(thumpT);
+    thump.stop(thumpT + 0.13);
+
+    // 3. 5-chip ceramic scatter cascade
+    const scatterOffsets = [0.032, 0.070, 0.108, 0.154, 0.206];
+    scatterOffsets.forEach((baseOff, idx) => {
+      const t = now + baseOff + Math.random() * 0.012;
+      const power = idx === 0 ? 1.05 : 0.96 - idx * 0.11;
+      const pitchScale = 0.94 + idx * 0.032;
+      this.scheduleClayChipHit(ctx, out, t, power, pitchScale);
+    });
+  }
+
+  /** Classic casino double knuckle tap on felt/wood (tap-tap, 105ms apart, 165Hz–260Hz wood thud) */
+  playCheckTap(pan = 0): void {
+    if (Math.abs(pan) < 0.15) this.haptic([8, 90, 8]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.routeSpatial(ctx, pan, true);
+
+    const taps: [number, number, number][] = [
+      [0, 0.96, 1.0],
+      [0.105, 1.06, 1.05],
+    ];
+    for (const [offset, power, pitch] of taps) {
+      const t = now + offset;
+      const jitter = (0.97 + Math.random() * 0.06) * pitch;
+
+      // Primary warm mahogany resonance (250Hz -> 165Hz)
+      const wood = ctx.createOscillator();
+      const wGain = ctx.createGain();
+      wood.type = 'sine';
+      wood.frequency.setValueAtTime(252 * jitter, t);
+      wood.frequency.exponentialRampToValueAtTime(165 * jitter, t + 0.052);
+      wGain.gain.setValueAtTime(0.001, t);
+      wGain.gain.linearRampToValueAtTime(0.26 * power, t + 0.003);
+      wGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.060);
+      wood.connect(wGain);
+      wGain.connect(out);
+      wood.start(t);
+      wood.stop(t + 0.065);
+
+      // Subtle low table body warmth
+      const sub = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      sub.type = 'triangle';
+      sub.frequency.setValueAtTime(182 * jitter, t);
+      sub.frequency.exponentialRampToValueAtTime(94 * jitter, t + 0.044);
+      subGain.gain.setValueAtTime(0.10 * power, t);
+      subGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.048);
+      sub.connect(subGain);
+      subGain.connect(out);
+      sub.start(t);
+      sub.stop(t + 0.052);
+
+      // Felt-damped knuckle attack transient
+      const knock = ctx.createBufferSource();
+      knock.buffer = this.getNoiseBuffer(ctx);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(780 * jitter, t);
+      bp.Q.setValueAtTime(2.4, t);
+      const kGain = ctx.createGain();
+      kGain.gain.setValueAtTime(0.14 * power, t);
+      kGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.018);
+      knock.connect(bp);
+      bp.connect(kGain);
+      kGain.connect(out);
+      knock.start(t, Math.random() * 0.14, 0.022);
+    }
+  }
+
+  /** Soft downward muted paper whoosh into the muck (~85ms) */
+  playCardFold(pan = 0): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.routeSpatial(ctx, pan, true);
+    const jitter = 0.94 + Math.random() * 0.12;
+
+    // Downward muted paper air-whoosh
+    const whoosh = ctx.createBufferSource();
+    whoosh.buffer = this.getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2150 * jitter, now);
+    bp.frequency.exponentialRampToValueAtTime(620 * jitter, now + 0.082);
+    bp.Q.setValueAtTime(1.5, now);
+    const wGain = ctx.createGain();
+    wGain.gain.setValueAtTime(0.001, now);
+    wGain.gain.linearRampToValueAtTime(0.14, now + 0.012);
+    wGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.085);
+    whoosh.connect(bp);
+    bp.connect(wGain);
+    wGain.connect(out);
+    whoosh.start(now, Math.random() * 0.12, 0.090);
+
+    // Gentle damped felt brush settling into the muck
+    const brush = ctx.createBufferSource();
+    brush.buffer = this.getNoiseBuffer(ctx);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(820 * jitter, now);
+    const bGain = ctx.createGain();
+    bGain.gain.setValueAtTime(0.001, now + 0.010);
+    bGain.gain.linearRampToValueAtTime(0.055, now + 0.024);
+    bGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.085);
+    brush.connect(lp);
+    lp.connect(bGain);
+    bGain.connect(out);
+    brush.start(now + 0.010, 0.06 + Math.random() * 0.08, 0.080);
+  }
+
+  /** Celebratory cascading clay-chip rake sweep + subtle warm brass chime on Showdown pot win */
+  playPotSweep(): void {
+    this.haptic([16, 26, 16, 24, 28]);
+    this.duckBgm(0.32, 850);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const centerOut = this.routeSpatial(ctx, 0, true);
+
+    // 1. Felt chip-rake sweep noise across the baize
+    const rake = ctx.createBufferSource();
+    rake.buffer = this.getNoiseBuffer(ctx);
+    rake.loop = true;
+    const rakeBp = ctx.createBiquadFilter();
+    rakeBp.type = 'bandpass';
+    rakeBp.frequency.setValueAtTime(1120, now);
+    rakeBp.frequency.exponentialRampToValueAtTime(2650, now + 0.14);
+    rakeBp.frequency.exponentialRampToValueAtTime(1400, now + 0.34);
+    rakeBp.Q.setValueAtTime(1.7, now);
+    const rGain = ctx.createGain();
+    rGain.gain.setValueAtTime(0.001, now);
+    rGain.gain.linearRampToValueAtTime(0.15, now + 0.065);
+    rGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.35);
+    rake.connect(rakeBp);
+    rakeBp.connect(rGain);
+    rGain.connect(centerOut);
+    rake.start(now);
+    rake.stop(now + 0.36);
+
+    // 2. 7-chip stereo cascading rake sweep across the pot
+    for (let i = 0; i < 7; i += 1) {
+      const pan = -0.36 + (i / 6) * 0.72;
+      const chipOut = this.routeSpatial(ctx, pan, true);
+      const t = now + 0.020 + i * 0.044 + Math.random() * 0.010;
+      const power = 0.78 + Math.sin((i / 6) * Math.PI) * 0.28;
+      const pitchScale = 0.94 + i * 0.030;
+      this.scheduleClayChipHit(ctx, chipOut, t, power, pitchScale);
+    }
+
+    // 3. Subtle warm parlor brass victory chime (C5-E5-G5-D6 major-9th shimmer)
+    const chimeNotes = [523.25, 659.25, 783.99, 1174.66];
+    chimeNotes.forEach((freq, idx) => {
+      const t = now + 0.14 + idx * 0.065;
+      const osc = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2200, t);
+      lp.frequency.exponentialRampToValueAtTime(980, t + 0.52);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(idx === 3 ? 0.072 : 0.088, t + 0.016);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.56);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(centerOut);
+      osc.start(t);
+      osc.stop(t + 0.58);
+    });
+  }
 }
 
 export const soundEngine = new MahjongSoundEngine();

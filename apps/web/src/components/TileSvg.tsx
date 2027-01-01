@@ -4,10 +4,10 @@ import type { TileKind } from '@mahjongnow/engine';
 
 const CHINESE_NUMERALS = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
 
-const INK = '#1a1816';
-const RED = '#a8231c';
-const GREEN = '#135c40';
-const BLUE = '#183d6b';
+const INK = '#12100e';
+const RED = '#8e1612';
+const GREEN = '#0b5336';
+const BLUE = '#0e3263';
 
 function renderDot(cx: number, cy: number, r: number, color: string, key: string) {
   return (
@@ -262,26 +262,35 @@ function renderDragon(kind: 'C' | 'F' | 'B') {
     return (
       <g>
         <rect
-          x={14}
+          x={13}
           y={20}
-          width={36}
+          width={38}
           height={48}
           rx={4.5}
-          fill="none"
+          fill="rgba(14, 50, 99, 0.05)"
           stroke={BLUE}
-          strokeWidth={3.1}
+          strokeWidth={3.8}
         />
         <rect
-          x={19}
-          y={25}
-          width={26}
-          height={38}
+          x={18.5}
+          y={25.5}
+          width={27}
+          height={37}
           rx={2.5}
           fill="none"
           stroke={BLUE}
-          strokeWidth={1.3}
-          strokeDasharray="4 2.5"
-          opacity={0.75}
+          strokeWidth={1.85}
+          strokeDasharray="4.2 2.4"
+          opacity={0.9}
+        />
+        <path
+          d="M21 33 V28 H26 M38 28 H43 V33 M21 55 V60 H26 M38 60 H43 V55"
+          fill="none"
+          stroke={BLUE}
+          strokeWidth={1.7}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity={0.88}
         />
       </g>
     );

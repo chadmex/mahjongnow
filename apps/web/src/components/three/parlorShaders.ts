@@ -42,9 +42,9 @@ void main() {
   float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
   float edgeFade = pow(clamp(ndv, 0.0, 1.0), 1.65);
 
-  // Vertical profile: soft lamp throat fade at top (vUv.y = 1) & smooth fade near felt (vUv.y = 0)
+  // Vertical profile: soft lamp throat fade at top (vUv.y = 1) & smooth fade well above felt/tiles (vUv.y = 0)
   float topFade = 1.0 - smoothstep(0.80, 1.0, vUv.y);
-  float bottomFade = smoothstep(0.0, 0.34, vUv.y);
+  float bottomFade = smoothstep(0.0, 0.48, vUv.y);
   float verticalProfile = topFade * bottomFade * (0.52 + 0.48 * vUv.y);
 
   // Slow drifting warm incense haze wisps (trig-only, zero texture lookups)
@@ -64,10 +64,10 @@ export function createVolumetricLightCone(quality: ResolvedGraphicsTier): Volume
   const uniforms = {
     uTime: { value: 0 },
     uBlackout: { value: 0 },
-    uIntensity: { value: isHigh ? 0.135 : 0.105 },
-    uColor: { value: new THREE.Color(0xffd28a) },
+    uIntensity: { value: isHigh ? 0.042 : 0.032 },
+    uColor: { value: new THREE.Color(0xffb454) },
   };
-  const geo = new THREE.CylinderGeometry(1.25, 6.8, 12.2, isHigh ? 32 : 24, 1, true);
+  const geo = new THREE.CylinderGeometry(0.95, 5.2, 10.2, isHigh ? 32 : 24, 1, true);
   const mat = new THREE.ShaderMaterial({
     vertexShader: CONE_VERT,
     fragmentShader: CONE_FRAG,
@@ -76,11 +76,11 @@ export function createVolumetricLightCone(quality: ResolvedGraphicsTier): Volume
     premultipliedAlpha: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
     fog: false,
   });
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(0, 6.65, 0.25);
+  mesh.position.set(0, 7.6, 0.25);
   mesh.frustumCulled = false;
   mesh.renderOrder = 2;
 
@@ -133,7 +133,7 @@ void main() {
   float halo = exp(-r2 * 2.8) * 0.36;
   float edge = 1.0 - smoothstep(0.65, 1.0, r2);
   float pulse = 0.93 + 0.07 * sin(uTime * 2.1 + uPhase);
-  vec3 col = mix(vec3(1.0, 0.32, 0.12), vec3(1.0, 0.78, 0.38), clamp(core * 1.6, 0.0, 1.0));
+  vec3 col = mix(vec3(0.95, 0.18, 0.06), vec3(1.0, 0.68, 0.28), clamp(core * 1.5, 0.0, 1.0));
   float a = (core + halo) * edge * pulse * uIntensity * mix(1.0, 0.12, clamp(uBlackout, 0.0, 1.0));
   gl_FragColor = vec4(col * a, a);
 }
@@ -141,7 +141,7 @@ void main() {
 
 export function createLanternGlowHalos(quality: ResolvedGraphicsTier): LanternGlowHalos {
   const group = new THREE.Group();
-  const baseIntensity = quality === 'high' ? 0.78 : quality === 'balanced' ? 0.68 : 0.58;
+  const baseIntensity = quality === 'high' ? 0.58 : quality === 'balanced' ? 0.50 : 0.42;
   const quadGeo = new THREE.PlaneGeometry(4.4, 4.4);
   const mats: THREE.ShaderMaterial[] = [];
 
@@ -225,7 +225,7 @@ void main() {
   float envX = smoothstep(0.0, 0.34, vUv.x) * (1.0 - smoothstep(0.66, 1.0, vUv.x));
   float envY = smoothstep(0.0, 0.28, vUv.y) * (1.0 - smoothstep(0.58, 1.0, vUv.y));
   float ray = 0.80 + 0.20 * sin(vUv.x * 16.0 + uTime * 0.24) * cos(vUv.y * 7.5 - uTime * 0.16);
-  vec3 col = vec3(1.0, 0.78, 0.46);
+  vec3 col = vec3(1.0, 0.64, 0.26);
   float a = fres * envX * envY * ray * uIntensity * mix(1.0, 0.08, clamp(uBlackout, 0.0, 1.0));
   gl_FragColor = vec4(col * a, a);
 }
@@ -301,7 +301,7 @@ export function createClerestorySunbeams(quality: ResolvedGraphicsTier): Clerest
   const uniforms = {
     uTime: { value: 0 },
     uBlackout: { value: 0 },
-    uIntensity: { value: quality === 'high' ? 0.08 : 0.06 },
+    uIntensity: { value: quality === 'high' ? 0.055 : 0.040 },
   };
   const mat = new THREE.ShaderMaterial({
     vertexShader: SUNBEAM_VERT,
@@ -344,8 +344,8 @@ export function enhanceFeltMaterialWithVelvetShader(
   mat: THREE.MeshPhysicalMaterial,
   options?: { railHalfExtent?: number; railRx?: number; railRz?: number; poolSpread?: number },
 ): FeltVelvetShaderHandle {
-  const railHalf = options?.railHalfExtent ?? 5.58;
-  const railInner = Math.max(0.5, railHalf - 0.53);
+  const railHalf = Math.max(0.25, options?.railHalfExtent ?? 5.58);
+  const railInner = Math.min(railHalf - 0.05, Math.max(0.5, railHalf - 0.53));
   const railRx = options?.railRx;
   const railRz = options?.railRz;
   const isElliptical = typeof railRx === 'number' && typeof railRz === 'number';
@@ -353,11 +353,11 @@ export function enhanceFeltMaterialWithVelvetShader(
   const uFeltBlackout = { value: 0 };
 
   const rimExpr = isElliptical
-    ? `smoothstep(0.84, 1.0, length(vec2(vFeltWorldPos.x / ${railRx.toFixed(2)}, vFeltWorldPos.z / ${railRz.toFixed(2)})))`
+    ? `smoothstep(0.84, 1.0, length(vec2(vFeltWorldPos.x / ${Math.max(0.01, railRx).toFixed(2)}, vFeltWorldPos.z / ${Math.max(0.01, railRz).toFixed(2)})))`
     : `smoothstep(${railInner.toFixed(2)}, ${railHalf.toFixed(2)}, max(abs(vFeltWorldPos.x), abs(vFeltWorldPos.z)))`;
 
   mat.customProgramCacheKey = () =>
-    `parlor-felt-velvet-v2-${isElliptical ? `ell-${railRx.toFixed(2)}x${railRz.toFixed(2)}` : `sq-${railHalf.toFixed(2)}`}-${poolSpread.toFixed(4)}`;
+    `parlor-felt-velvet-v3-${isElliptical ? `ell-${railRx.toFixed(2)}x${railRz.toFixed(2)}` : `sq-${railHalf.toFixed(2)}`}-${poolSpread.toFixed(4)}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uFeltBlackout = uFeltBlackout;
 
@@ -384,21 +384,24 @@ varying vec3 vFeltWorldPos;`,
         '#include <map_fragment>',
         `#include <map_fragment>
 {
-  vec2 fCoord = vFeltWorldPos.xz * 38.0;
+  vec2 fCoord = vFeltWorldPos.xz * 44.0;
   float twill = sin(fCoord.x + fCoord.y) * cos(fCoord.x - fCoord.y * 0.85);
-  diffuseColor.rgb *= (1.0 + twill * 0.032);
+  float microNap = sin(fCoord.x * 2.7 - fCoord.y * 1.9) * 0.5;
+  diffuseColor.rgb *= (1.0 + (twill * 0.036 + microNap * 0.018));
   vec2 dPool = vFeltWorldPos.xz - vec2(0.0, 0.2);
   float pool = exp(-dot(dPool, dPool) * ${poolSpread.toFixed(4)}) * (1.0 - clamp(uFeltBlackout, 0.0, 1.0));
-  diffuseColor.rgb *= mix(vec3(1.0), vec3(1.16, 1.12, 1.05), pool);
+  diffuseColor.rgb *= mix(vec3(0.74, 0.72, 0.76), vec3(1.04, 1.00, 0.94), pool);
 }`,
       )
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
 {
-  float feltFres = pow(1.0 - clamp(dot(normalize(normal), normalize(geometryViewDir)), 0.0, 1.0), 2.8);
-  float railKiss = ${rimExpr} * (1.0 - clamp(uFeltBlackout, 0.0, 1.0));
-  reflectedLight.directDiffuse += diffuseColor.rgb * (feltFres * 0.14 + railKiss * 0.06) * vec3(1.05, 0.96, 0.82);
+  float feltFres = pow(1.0 - clamp(dot(normalize(normal), normalize(geometryViewDir)), 0.0, 1.0), 3.0);
+  float railCrevice = ${rimExpr};
+  reflectedLight.directDiffuse *= (1.0 - railCrevice * 0.26);
+  reflectedLight.indirectDiffuse *= (1.0 - railCrevice * 0.34);
+  reflectedLight.directDiffuse += diffuseColor.rgb * (feltFres * 0.045) * vec3(1.04, 0.95, 0.80);
 }`,
       );
   };
@@ -448,16 +451,16 @@ void main() {
   // Gentle vertical edge fade & soft twinkle
   float yFade = smoothstep(0.4, 1.35, py) * (1.0 - smoothstep(8.1, 9.4, py));
   float twinkle = 0.60 + 0.40 * sin(uTime * (1.2 + aSeed.y * 1.9) + aSeed.z * 12.0);
-  vAlpha = yFade * twinkle * mix(0.20, 0.62, inBeam) * mix(1.0, 0.25, clamp(uBlackout, 0.0, 1.0));
+  vAlpha = yFade * twinkle * mix(0.08, 0.38, inBeam) * mix(1.0, 0.25, clamp(uBlackout, 0.0, 1.0));
 
-  vec3 warmCol = vec3(1.0, 0.88, 0.58);
-  vec3 coolCol = vec3(0.76, 0.90, 0.96);
+  vec3 warmCol = vec3(1.0, 0.80, 0.44);
+  vec3 coolCol = vec3(0.58, 0.74, 0.86);
   vColor = mix(coolCol, warmCol, clamp(aWarmth * 0.65 + inBeam * 0.55, 0.0, 1.0));
 
   vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
   gl_Position = projectionMatrix * mvPos;
-  float basePx = mix(20.0, 36.0, aSeed.x) * (0.85 + 0.35 * inBeam);
-  gl_PointSize = clamp((basePx * uPixelRatio) / max(1.5, -mvPos.z), 1.8, 9.5);
+  float basePx = mix(14.0, 26.0, aSeed.x) * (0.85 + 0.35 * inBeam);
+  gl_PointSize = clamp((basePx * uPixelRatio) / max(1.5, -mvPos.z), 1.4, 6.5);
 }
 `;
 

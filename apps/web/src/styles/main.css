@@ -755,16 +755,15 @@ input:focus-visible {
 }
 
 /* ==========================================================================
-   Centered Creative Sculpted Mahjong-Tile Play Buttons
+   Centered Creative Sculpted Mahjong-Tile Play Buttons (2-Up 560px Grid)
    ========================================================================== */
 .mj-tile-actions {
-  margin-top: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  width: 100%;
+  margin-top: 22px;
+  display: grid;
+  grid-template-columns: 1.12fr 1fr;
+  align-items: stretch;
+  gap: 14px;
+  width: min(560px, 100%);
 }
 
 .mj-tile-cta {
@@ -772,8 +771,9 @@ input:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 14px;
-  min-width: 228px;
-  padding: 13px 20px 13px 14px;
+  width: 100%;
+  min-width: 0;
+  padding: 13px 18px 13px 14px;
   border-radius: 13px;
   cursor: pointer;
   text-align: left;
@@ -845,43 +845,6 @@ input:focus-visible {
     0 6px 14px rgba(0, 0, 0, 0.36);
 }
 
-/* VR Poker — Oxblood Crimson-Gold Luxury Card CTA */
-.mj-tile-cta--poker {
-  background: linear-gradient(180deg, #5e1922 0%, #3a0f15 100%);
-  border: 1.5px solid rgba(232, 190, 104, 0.62);
-  color: #fbf3e2;
-  box-shadow:
-    inset 0 1.5px 0 rgba(255, 232, 184, 0.22),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
-    0 5px 0 #20070a,
-    0 14px 30px rgba(0, 0, 0, 0.44);
-}
-
-.mj-tile-cta--poker:hover:not(:disabled) {
-  transform: translateY(-2px);
-  filter: brightness(1.07);
-  border-color: #f4ce78;
-  box-shadow:
-    inset 0 1.5px 0 rgba(255, 236, 194, 0.3),
-    0 7px 0 #20070a,
-    0 18px 36px rgba(0, 0, 0, 0.5);
-}
-
-.mj-tile-cta--poker:active:not(:disabled) {
-  transform: translateY(3px);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 232, 184, 0.18),
-    0 2px 0 #20070a,
-    0 6px 14px rgba(0, 0, 0, 0.38);
-}
-
-[data-theme='zen'] .mj-tile-cta--poker {
-  box-shadow:
-    inset 0 1.5px 0 rgba(255, 232, 184, 0.24),
-    0 5px 0 #20070a,
-    0 10px 22px rgba(24, 20, 14, 0.16);
-}
-
 [data-theme='zen'] .mj-tile-cta--solo {
   box-shadow:
     inset 0 1.5px 0 #ffffff,
@@ -920,12 +883,6 @@ input:focus-visible {
   color: #fff6e0;
 }
 
-.mj-tile-cta--poker .mj-tile-cta__glyph {
-  background: rgba(232, 190, 104, 0.14);
-  border: 1px solid rgba(242, 206, 126, 0.45);
-  color: #f8d889;
-}
-
 .mj-tile-cta__corner {
   position: absolute;
   top: 3px;
@@ -949,6 +906,7 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .mj-tile-cta__copy strong {
@@ -961,7 +919,297 @@ input:focus-visible {
 .mj-tile-cta__copy span {
   font-size: 11.5px;
   font-weight: 600;
-  opacity: 0.68;
+  line-height: 1.28;
+  opacity: 0.76;
+}
+
+.mj-tile-cta--private .mj-tile-cta__copy span {
+  opacity: 0.86;
+}
+
+/* ==========================================================================
+   Bespoke Full-Width VIP Casino Baize Banner — VR Poker Entry
+   ========================================================================== */
+.mj-poker-vip-section {
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mj-poker-vip-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  color: rgba(232, 190, 104, 0.76);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.mj-poker-vip-divider::before,
+.mj-poker-vip-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(232, 190, 104, 0.34) 50%,
+    rgba(232, 190, 104, 0.14) 100%
+  );
+}
+
+.mj-poker-vip-divider::after {
+  background: linear-gradient(
+    270deg,
+    transparent 0%,
+    rgba(232, 190, 104, 0.34) 50%,
+    rgba(232, 190, 104, 0.14) 100%
+  );
+}
+
+[data-theme='zen'] .mj-poker-vip-divider {
+  color: rgba(112, 86, 44, 0.85);
+}
+
+[data-theme='zen'] .mj-poker-vip-divider::before,
+[data-theme='zen'] .mj-poker-vip-divider::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(130, 98, 46, 0.36) 50%,
+    rgba(130, 98, 46, 0.16) 100%
+  );
+}
+
+.mj-poker-vip-cta {
+  position: relative;
+  width: min(560px, 100%);
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 13px 16px 13px 15px;
+  border-radius: 13px;
+  border: 1.5px solid rgba(232, 190, 104, 0.56);
+  background: linear-gradient(135deg, #154e37 0%, #0d3525 58%, #082318 100%);
+  color: #fff8e6;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 186, 0.24),
+    inset 0 0 0 1px rgba(232, 190, 104, 0.12),
+    0 5px 0 #05160f,
+    0 14px 28px rgba(0, 0, 0, 0.42);
+  transition:
+    transform 130ms var(--ease-spring),
+    box-shadow 130ms var(--ease-spring),
+    border-color 140ms ease,
+    filter 140ms ease;
+}
+
+.mj-poker-vip-cta::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 60% 110% at 14% 50%, rgba(42, 148, 102, 0.24) 0%, transparent 72%),
+    linear-gradient(180deg, rgba(255, 236, 186, 0.08) 0%, transparent 44%);
+}
+
+.mj-poker-vip-cta:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.mj-poker-vip-cta:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: rgba(246, 208, 124, 0.84);
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 198, 0.32),
+    inset 0 0 0 1px rgba(244, 204, 118, 0.22),
+    0 7px 0 #05160f,
+    0 18px 34px rgba(0, 0, 0, 0.48);
+}
+
+.mj-poker-vip-cta:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 234, 182, 0.16),
+    0 2px 0 #05160f,
+    0 6px 14px rgba(0, 0, 0, 0.36);
+}
+
+.mj-poker-vip-cta:focus-visible {
+  outline: 2px solid #f4ce78;
+  outline-offset: 3px;
+}
+
+[data-theme='zen'] .mj-poker-vip-cta {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 186, 0.24),
+    inset 0 0 0 1px rgba(232, 190, 104, 0.12),
+    0 5px 0 #05160f,
+    0 10px 22px rgba(24, 20, 14, 0.18);
+}
+
+/* Bespoke Fanned Playing-Card Glyph (K♥ back +11deg, A♠ front -5deg) */
+.mj-poker-card-fan {
+  position: relative;
+  width: 52px;
+  height: 46px;
+  flex-shrink: 0;
+  z-index: 1;
+}
+
+.mj-poker-card {
+  position: absolute;
+  width: 28px;
+  height: 39px;
+  border-radius: 5px;
+  background: linear-gradient(165deg, #fbf6ea 0%, #f3ead8 65%, #e7dbc2 100%);
+  border: 1px solid rgba(114, 92, 60, 0.46);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 4px 10px rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 180ms var(--ease-spring);
+}
+
+.mj-poker-card--back {
+  left: 20px;
+  top: 4px;
+  color: #8e1612;
+  transform: rotate(11deg);
+  z-index: 1;
+}
+
+.mj-poker-card--front {
+  left: 4px;
+  top: 3px;
+  color: #111318;
+  transform: rotate(-5deg);
+  z-index: 2;
+}
+
+.mj-poker-vip-cta:hover:not(:disabled) .mj-poker-card--back {
+  transform: rotate(14deg) translate(1px, -1px);
+}
+
+.mj-poker-vip-cta:hover:not(:disabled) .mj-poker-card--front {
+  transform: rotate(-7deg) translate(-1px, -1px);
+}
+
+.mj-poker-card__corner {
+  position: absolute;
+  top: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 0.92;
+}
+
+.mj-poker-card--front .mj-poker-card__corner {
+  left: 3px;
+}
+
+.mj-poker-card--back .mj-poker-card__corner {
+  right: 3px;
+}
+
+.mj-poker-card__corner b {
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+}
+
+.mj-poker-card__corner i {
+  font-style: normal;
+  font-size: 8.5px;
+  margin-top: 0.5px;
+}
+
+.mj-poker-card__pip {
+  font-size: 14px;
+  line-height: 1;
+  margin-top: 7px;
+  opacity: 0.9;
+}
+
+.mj-poker-card--back .mj-poker-card__pip {
+  margin-left: 5px;
+}
+
+.mj-poker-vip-cta__copy {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mj-poker-vip-cta__copy strong {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  color: #fff8e6;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+}
+
+.mj-poker-vip-cta__copy span {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: rgba(246, 236, 212, 0.9);
+}
+
+.mj-poker-vip-cta__badge {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 238, 190, 0.65);
+  background: linear-gradient(180deg, #f3d284 0%, #d4a653 100%);
+  color: #191108;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 232, 0.68),
+    0 2px 6px rgba(0, 0, 0, 0.3);
+  transition: filter 140ms ease, transform 140ms var(--ease-spring);
+}
+
+.mj-poker-vip-cta__arrow {
+  display: inline-block;
+  transition: transform 140ms var(--ease-spring);
+}
+
+.mj-poker-vip-cta:hover:not(:disabled) .mj-poker-vip-cta__badge {
+  filter: brightness(1.06);
+}
+
+.mj-poker-vip-cta:hover:not(:disabled) .mj-poker-vip-cta__arrow {
+  transform: translateX(2px);
 }
 
 /* Subtle secondary quick links (Daily Puzzle & AI Cage) */
@@ -1164,15 +1412,13 @@ input:focus-visible {
     padding: 6px 3px;
   }
   .mj-tile-actions {
-    margin-top: 22px;
-    flex-direction: column;
+    margin-top: 16px;
     gap: 12px;
   }
   .mj-tile-cta {
     width: 100%;
-    max-width: 340px;
     min-width: 0;
-    padding: 12px 18px 12px 13px;
+    padding: 12px 16px 12px 13px;
   }
   .mj-landing-dock__inner {
     padding: 12px max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
@@ -1186,6 +1432,53 @@ input:focus-visible {
     flex: 1;
     max-width: 210px;
     font-size: 16px;
+  }
+}
+
+@media (max-width: 520px) {
+  .mj-tile-actions {
+    grid-template-columns: 1fr;
+    gap: 11px;
+  }
+  .mj-tile-cta {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    padding: 12px 16px 12px 13px;
+  }
+  .mj-poker-vip-cta {
+    padding: 11px 13px;
+    gap: 11px;
+  }
+  .mj-poker-card-fan {
+    width: 46px;
+    height: 42px;
+  }
+  .mj-poker-card {
+    width: 25px;
+    height: 35px;
+  }
+  .mj-poker-card--back {
+    left: 17px;
+  }
+  .mj-poker-vip-cta__copy strong {
+    font-size: 16.5px;
+  }
+  .mj-poker-vip-cta__copy span {
+    font-size: 11.5px;
+  }
+  .mj-poker-vip-cta__badge {
+    padding: 5px 10px;
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 350px) {
+  .mj-poker-vip-cta {
+    flex-wrap: wrap;
+  }
+  .mj-poker-vip-cta__badge {
+    margin-left: auto;
   }
 }
 
@@ -4916,6 +5209,40 @@ input:focus-visible {
   transform: none;
 }
 
+/* Protected ORAMA Wildcard Joker — NEVER dimmed/greyed; luminous warm gold border & halo */
+.mj-rack-tile-btn.is-protected-joker,
+.mj-rack-tile-btn.is-blocked.is-protected-joker,
+.mj-rack-tile-btn.is-orama-joker.is-blocked,
+.mj-rack-tile.is-protected-joker,
+.mj-tile.is-protected-joker {
+  opacity: 1;
+  filter: none;
+  cursor: default;
+}
+
+.mj-rack-tile-btn.is-protected-joker:hover,
+.mj-rack-tile-btn.is-blocked.is-protected-joker:hover,
+.mj-rack-tile-btn.is-orama-joker.is-blocked:hover,
+.mj-rack-tile.is-protected-joker:hover {
+  opacity: 1;
+  filter: none;
+  cursor: default;
+  transform: none;
+}
+
+.mj-rack-tile-btn.is-protected-joker .mj-tile__body,
+.mj-rack-tile-btn.is-blocked.is-protected-joker .mj-tile__body,
+.mj-rack-tile-btn.is-orama-joker .mj-tile__body,
+.mj-rack-tile.is-protected-joker .mj-tile__body,
+.mj-tile.is-protected-joker .mj-tile__body {
+  border-color: rgba(244, 198, 92, 0.88);
+  box-shadow:
+    inset 0 0 0 1.5px rgba(244, 198, 92, 0.62),
+    inset 0 0 10px rgba(244, 198, 92, 0.24),
+    0 0 0 1.5px rgba(244, 198, 92, 0.88),
+    0 4px 14px rgba(212, 166, 83, 0.32);
+}
+
 .mj-rack-tile-btn.is-riichi-candidate .mj-tile__body {
   box-shadow: 0 0 0 2px #e04d3c, 0 8px 20px rgba(201, 59, 46, 0.36);
 }
@@ -7601,8 +7928,7 @@ input:focus-visible {
 /* Tactile Spring Keycap Feel (press squish -> crisp bounce rebound) */
 .mj-btn,
 .mj-chaos-btn,
-.mj-mobile-fab-btn,
-.mj-tile-cta {
+.mj-mobile-fab-btn {
   transition:
     transform 150ms var(--ease-bounce),
     background-color 140ms ease,
@@ -7612,8 +7938,7 @@ input:focus-visible {
 
 .mj-btn:active:not(:disabled),
 .mj-chaos-btn:active:not(:disabled),
-.mj-mobile-fab-btn:active:not(:disabled),
-.mj-tile-cta:active:not(:disabled) {
+.mj-mobile-fab-btn:active:not(:disabled) {
   transform: translateY(1.5px) scale(0.95);
 }
 
@@ -8977,6 +9302,17 @@ html[data-text-scale='xlarge'] .mj-tile--rack {
   box-shadow:
     0 0 0 2px #f2c86b,
     0 4px 12px rgba(212, 166, 83, 0.45);
+}
+
+/* 2D Tsumogiri (drawn-and-discarded) subtle warm-stone shading */
+.mj-discard-tile.is-tsumogiri,
+.mj-tile.is-tsumogiri,
+.mj-discard-river .is-tsumogiri:not(.mj-discard-tile):not(.mj-tile) {
+  filter: brightness(0.90) saturate(0.92);
+}
+
+.mj-discard-tile.is-tsumogiri .mj-tile.is-tsumogiri {
+  filter: none;
 }
 
 .mj-seat-zone--top .mj-discard-river,

@@ -35,6 +35,8 @@ export interface PlayerRackProps {
   jokerTileKind?: TileKind | null;
   /** Optional explicit illegal discard IDs (e.g., ORAMA Jokers) */
   illegalDiscardTileIds?: Set<number> | null;
+  /** Active Riichi Dora tile kinds for subtle Dora bonus pips on tiles in hand */
+  doraKinds?: Set<TileKind> | null;
   safeTileKinds?: Set<TileKind> | null;
   coachRecommendedTileId?: number | null;
   coachMode?: 'sensei' | 'devil' | null;
@@ -64,6 +66,7 @@ export const PlayerRack = React.memo(function PlayerRack({
   lockedTileId = null,
   jokerTileKind = null,
   illegalDiscardTileIds = null,
+  doraKinds = null,
   safeTileKinds = null,
   coachRecommendedTileId = null,
   coachMode = null,
@@ -494,11 +497,20 @@ export const PlayerRack = React.memo(function PlayerRack({
 
   const renderTileButton = (tile: TileInstance, isDrawn: boolean, flatIndex: number) => {
     const isSelected = selectedTileId === tile.id;
+    const isHovered = hoveredIdx === flatIndex;
     const isPreDiscard = preDiscardTileId !== null && preDiscardTileId === tile.id;
     const isClaimPreview = Boolean(claimPreviewTileIds?.has(tile.id));
     const isLaunching = launchingTileId === tile.id || pendingDiscardTileId === tile.id;
     const blocked = isTileBlocked(tile.id);
     const isJoker = Boolean(jokerTileKind && tile.kind === jokerTileKind);
+    const isProtectedJoker = Boolean(
+      isJoker &&
+        !(pendingDiscardTileId !== null && pendingDiscardTileId === tile.id) &&
+        !(riichiAllowedTileIds && !riichiAllowedTileIds.has(tile.id)) &&
+        !(lockedTileId !== null && canDiscard && tile.id !== lockedTileId),
+    );
+    const showBlockedStyle = blocked && !isProtectedJoker;
+    const isDora = Boolean(doraKinds?.has(tile.kind));
     const riichiCandidate = Boolean(riichiAllowedTileIds?.has(tile.id));
     const isSafe = Boolean(safeTileKinds?.has(tile.kind));
     const isCoachPick = coachRecommendedTileId !== null && coachRecommendedTileId === tile.id;
@@ -525,7 +537,8 @@ export const PlayerRack = React.memo(function PlayerRack({
           else buttonRefs.current.delete(tile.id);
         }}
         type="button"
-        disabled={blocked}
+        disabled={showBlockedStyle}
+        aria-disabled={blocked || undefined}
         className={[
           'mj-rack-tile-btn',
           isSelected ? 'is-selected' : '',
@@ -533,8 +546,10 @@ export const PlayerRack = React.memo(function PlayerRack({
           isClaimPreview ? 'is-claim-preview' : '',
           isDrawn ? 'is-drawn-slot' : '',
           isLaunching ? 'is-launching' : '',
-          blocked ? 'is-blocked' : '',
+          showBlockedStyle ? 'is-blocked' : '',
           isJoker ? 'is-orama-joker' : '',
+          isProtectedJoker ? 'is-protected-joker' : '',
+          isDora ? 'is-dora-tile' : '',
           riichiCandidate ? 'is-riichi-candidate' : '',
           isCoachPick ? `is-coach-pick is-coach-${coachMode ?? 'sensei'}` : '',
         ]
@@ -542,8 +557,12 @@ export const PlayerRack = React.memo(function PlayerRack({
           .join(' ')}
         style={tileStyle}
         aria-pressed={isSelected || isPreDiscard}
-        aria-label={`${formatTileName(tile.kind)}${isDrawn ? ' (Newly drawn)' : ''}${isSafe ? ' (Safe)' : ''}${isPreDiscard ? ' (Queued discard)' : ''}${isSelected ? ' (Selected — tap again to discard)' : ''}`}
-        title={`${formatTileName(tile.kind)} · ${seenCount}/4 seen${!canDiscard && onTogglePreDiscard ? ' · Click to queue pre-discard' : ''}`}
+        aria-label={`${formatTileName(tile.kind)}${isProtectedJoker ? ' (Joker — cannot discard)' : ''}${isDora ? ' (Dora)' : ''}${isDrawn ? ' (Newly drawn)' : ''}${isSafe ? ' (Safe)' : ''}${isPreDiscard ? ' (Queued discard)' : ''}${isSelected ? ' (Selected — tap again to discard)' : ''}`}
+        title={
+          isProtectedJoker
+            ? `${formatTileName(tile.kind)} · Joker (cannot discard) · ${seenCount}/4 seen`
+            : `${formatTileName(tile.kind)}${isDora ? ' · Dora (+1 Han)' : ''} · ${seenCount}/4 seen${!canDiscard && onTogglePreDiscard ? ' · Click to queue pre-discard' : ''}`
+        }
         data-tile-id={tile.id}
         data-tile-kind={tile.kind}
         onPointerDown={(e) => handlePointerDown(tile, e)}
@@ -574,7 +593,7 @@ export const PlayerRack = React.memo(function PlayerRack({
         {isJoker ? (
           <span
             className="mj-joker-badge"
-            title="PB ORAMA 108 Wildcard Joker — protected (cannot be discarded per BAB XIII.7)"
+            title="Joker (cannot discard)"
           >
             JOKER
           </span>
@@ -596,6 +615,26 @@ export const PlayerRack = React.memo(function PlayerRack({
             SAFE
           </span>
         ) : null}
+        {isDora && (
+          <span
+            className="mj-dora-pip"
+            title="Dora (+1 Han)"
+            aria-label="Dora bonus tile"
+            style={{
+              position: 'absolute',
+              top: '4px',
+              left: '4px',
+              width: '7px',
+              height: '7px',
+              borderRadius: '999px',
+              background:
+                'radial-gradient(circle at 35% 35%, #fff3b0 0%, #f59e0b 58%, #b45309 100%)',
+              boxShadow: '0 0 0 1px rgba(18, 12, 6, 0.72), 0 0 6px rgba(245, 158, 11, 0.85)',
+              pointerEvents: 'none',
+              zIndex: 5,
+            }}
+          />
+        )}
         {isCoachPick && (
           <span
             className={`mj-coach-pip is-${coachMode ?? 'sensei'}`}
@@ -604,7 +643,7 @@ export const PlayerRack = React.memo(function PlayerRack({
             {coachMode === 'devil' ? '賭' : '師'}
           </span>
         )}
-        {isSelected && seenCount > 0 && (
+        {(isSelected || isHovered) && seenCount > 0 && (
           <span className="mj-seen-pip" aria-label={`${seenCount} of 4 seen`}>
             {seenCount}/4
           </span>

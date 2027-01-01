@@ -4,12 +4,12 @@ import type { AnimalKind, OramaFlowerKind, WindCode } from '@mahjongnow/engine';
 
 export type BonusTileKind = AnimalKind | OramaFlowerKind;
 
-const INK = '#1a1816';
-const RED = '#a8231c';
-const GREEN = '#135c40';
-const BLUE = '#183d6b';
-const GOLD = '#b87a1e';
-const IVORY = '#fbf7ee';
+const INK = '#12100e';
+const RED = '#8e1612';
+const GREEN = '#0b5336';
+const BLUE = '#0e3263';
+const GOLD = '#9c6314';
+const IVORY = '#f5eee0';
 
 export function isAnimalBonusKind(kind: BonusTileKind): kind is AnimalKind {
   return kind === 'cat' || kind === 'mouse' || kind === 'rooster' || kind === 'centipede';
@@ -534,7 +534,23 @@ export const BonusMahjongTile = React.memo(function BonusMahjongTile({
         </svg>
       </span>
       {isSeatMatch && (
-        <span className="mj-bonus-tile__star" aria-hidden="true">
+        <span
+          className="mj-bonus-tile__star"
+          aria-hidden="true"
+          style={
+            size === 'xs'
+              ? {
+                  top: 'auto',
+                  bottom: '-3px',
+                  right: '-3px',
+                  width: '11px',
+                  height: '11px',
+                  fontSize: '7.5px',
+                  lineHeight: '11px',
+                }
+              : undefined
+          }
+        >
           ★
         </span>
       )}

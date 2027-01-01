@@ -5,7 +5,6 @@ import {
   ChevronDown,
   Pencil,
   Plus,
-  Radio,
   RotateCcw,
   SlidersHorizontal,
   Timer,
@@ -32,8 +31,22 @@ import type {
 } from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
 import { getRegionalRulesetOrder, useLocale } from '../lib/i18n';
-import { soundCore as soundEngine } from '../lib/soundCore';
 import { MahjongTile } from './MahjongTile';
+
+// Keep sound.ts code-split out of the initial landing bundle for snappy startup
+let cachedSoundPromise: Promise<typeof import('../lib/sound')> | null = null;
+const loadSound = () => (cachedSoundPromise ??= import('../lib/sound'));
+const soundEngine = {
+  playSelect: () => {
+    void loadSound().then((m) => m.soundEngine.playSelect());
+  },
+  playDiscard: () => {
+    void loadSound().then((m) => m.soundEngine.playDiscard());
+  },
+  playChipClink: (count = 2) => {
+    void loadSound().then((m) => m.soundEngine.playChipClink(count));
+  },
+};
 import { ChipStackGlyph, KowloonSealBadge } from './icons/ParlorGlyphs';
 import type { ParlorLedgerTab } from './ParlorLedgerModal';
 import { ParlorSponsorSlot } from './ParlorSponsorSlot';
@@ -342,7 +355,7 @@ export function LandingView({
             )}
           </p>
 
-          {/* Primary 2-Button Play Actions */}
+          {/* Primary 2-Up Mahjong Actions */}
           <div className="mj-tile-actions">
             <button
               type="button"
@@ -402,40 +415,11 @@ export function LandingView({
                 </span>
               </span>
             </button>
-
-            {onPlayPokerVR && (
-              <button
-                type="button"
-                className="mj-tile-cta mj-tile-cta--poker"
-                disabled={busyMode !== null}
-                onPointerEnter={onPrefetchPoker}
-                onTouchStart={onPrefetchPoker}
-                onClick={() => {
-                  soundEngine.playDiscard();
-                  onPlayPokerVR();
-                }}
-              >
-                <span className="mj-tile-cta__glyph" aria-hidden="true">
-                  <span className="mj-tile-cta__corner">A</span>
-                  <strong>♠</strong>
-                </span>
-                <span className="mj-tile-cta__copy">
-                  <strong>{t('VR Poker', 'VR Poker', 'VR 德州撲克')}</strong>
-                  <span>
-                    {t(
-                      'Texas Hold’em · 3D Parlor',
-                      'Texas Hold’em · Parlor 3D',
-                      '3D 雀館德州撲克即時開局',
-                    )}
-                  </span>
-                </span>
-              </button>
-            )}
           </div>
 
-          {onPractice && (busyMode === 'solo' || !busyMode) && (
+          {onPractice && busyMode === 'solo' && (
             <div className="mj-practice-wrap" role="status">
-              {busyMode && <p>{t('Waiting for the game server…', 'Menunggu server…', '正在等候遊戲伺服器…')}</p>}
+              <p>{t('Waiting for the game server…', 'Menunggu server…', '正在等候遊戲伺服器…')}</p>
               <button type="button" className="mj-btn mj-btn--secondary mj-practice-cta" onClick={onPractice}>
                 {t('Play now · Local practice, no stakes', 'Main sekarang · Latihan tanpa taruhan', '立即開始 · 本機練習，不計積分')}
               </button>
@@ -665,6 +649,67 @@ export function LandingView({
             )}
           </div>
 
+          {/* Bespoke Full-Width VIP Casino Baize Banner — VR Poker */}
+          {onPlayPokerVR && (
+            <div className="mj-poker-vip-section">
+              <div className="mj-poker-vip-divider" role="separator">
+                <span>
+                  {t(
+                    'OR TRY THE VIP POKER TABLE',
+                    'ATAU COBA MEJA POKER VIP',
+                    '或前往 VIP 德州撲克廳',
+                  )}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                className="mj-poker-vip-cta"
+                disabled={busyMode !== null}
+                onMouseEnter={onPrefetchPoker}
+                onFocus={onPrefetchPoker}
+                onTouchStart={onPrefetchPoker}
+                onClick={() => {
+                  soundEngine.playChipClink(3);
+                  onPlayPokerVR();
+                }}
+              >
+                <span className="mj-poker-card-fan" aria-hidden="true">
+                  <span className="mj-poker-card mj-poker-card--back">
+                    <span className="mj-poker-card__corner">
+                      <b>K</b>
+                      <i>♥</i>
+                    </span>
+                    <span className="mj-poker-card__pip">♥</span>
+                  </span>
+                  <span className="mj-poker-card mj-poker-card--front">
+                    <span className="mj-poker-card__corner">
+                      <b>A</b>
+                      <i>♠</i>
+                    </span>
+                    <span className="mj-poker-card__pip">♠</span>
+                  </span>
+                </span>
+
+                <span className="mj-poker-vip-cta__copy">
+                  <strong>{t('VR Poker', 'VR Poker', 'VR 德州撲克')}</strong>
+                  <span>
+                    {t(
+                      "No-Limit Texas Hold'em · 3D Kowloon Parlor",
+                      "No-Limit Texas Hold'em · Parlor Kowloon 3D",
+                      '無限注德州撲克 · 3D 九龍雀館',
+                    )}
+                  </span>
+                </span>
+
+                <span className="mj-poker-vip-cta__badge">
+                  <span>{t('Sit In', 'Duduk', '入座')}</span>
+                  <span className="mj-poker-vip-cta__arrow" aria-hidden="true">→</span>
+                </span>
+              </button>
+            </div>
+          )}
+
           {/* Quiet Secondary Links (includes Rules & Settings on phones where top nav stays compact) */}
           <div className="mj-poster-quick-links">
             <button
@@ -688,29 +733,24 @@ export function LandingView({
             >
               {t('Settings & Language', 'Pengaturan & Bahasa', '設定與語言')}
             </button>
-            <span className="mj-poster-quick-sep mj-mobile-only-inline" aria-hidden="true">·</span>
-            <button
-              type="button"
-              className="mj-poster-quick-link is-live"
-              onClick={() => {
-                soundEngine.playSelect();
-                onOpenLiveTables();
-              }}
-            >
-              <Radio size={12} />
-              <span>
-                {liveRoomCount > 0
-                  ? t(
-                      `Spectate or Join Live (${liveRoomCount})`,
-                      `Tonton / Gabung Meja Aktif (${liveRoomCount})`,
-                      `觀戰或加入牌桌 (${liveRoomCount})`,
-                    )
-                  : t('Browse Live Tables', 'Lihat Meja Aktif', '瀏覽進行中牌桌')}
-              </span>
-            </button>
+            {(onPractice || onOpenDailyPuzzle || onStartCageMatch) && (
+              <span className="mj-poster-quick-sep mj-mobile-only-inline" aria-hidden="true">·</span>
+            )}
+            {onPractice && (
+              <button
+                type="button"
+                className="mj-poster-quick-link"
+                onClick={() => {
+                  soundEngine.playSelect();
+                  onPractice();
+                }}
+              >
+                {t('Practice Offline', 'Latihan Offline', '離線練習')}
+              </button>
+            )}
             {onOpenDailyPuzzle && (
               <>
-                <span className="mj-poster-quick-sep" aria-hidden="true">·</span>
+                {onPractice && <span className="mj-poster-quick-sep" aria-hidden="true">·</span>}
                 <button
                   type="button"
                   className="mj-poster-quick-link"
@@ -725,7 +765,9 @@ export function LandingView({
             )}
             {onStartCageMatch && (
               <>
-                <span className="mj-poster-quick-sep" aria-hidden="true">·</span>
+                {(onPractice || onOpenDailyPuzzle) && (
+                  <span className="mj-poster-quick-sep" aria-hidden="true">·</span>
+                )}
                 <button
                   type="button"
                   className="mj-poster-quick-link"

@@ -184,14 +184,14 @@ function createFloorTileTexture(): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  // Classic retro Hong Kong Cha Chaan Teng / Mahjong Parlor mosaic checker tiles (lifted for AgX!)
+  // Classic retro Hong Kong Cha Chaan Teng / Mahjong Parlor mosaic checker tiles (deep celadon & slate)
   const step = 64;
   for (let y = 0; y < size; y += step) {
     for (let x = 0; x < size; x += step) {
       const even = ((x / step) + (y / step)) % 2 === 0;
-      ctx.fillStyle = even ? '#557566' : '#3e4c45';
+      ctx.fillStyle = even ? '#3a5448' : '#28342f';
       ctx.fillRect(x, y, step, step);
-      ctx.strokeStyle = '#8f8572';
+      ctx.strokeStyle = '#5e5648';
       ctx.lineWidth = 3;
       ctx.strokeRect(x + 1.5, y + 1.5, step - 3, step - 3);
     }
@@ -212,14 +212,14 @@ function createFloorRoughnessMap(): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  // Matte grout base (228) vs glazed ceramic mosaic squares (72..88)
-  ctx.fillStyle = 'rgb(228, 228, 228)';
+  // Matte grout base (236) vs glazed ceramic mosaic squares (64 / 82)
+  ctx.fillStyle = 'rgb(236, 236, 236)';
   ctx.fillRect(0, 0, size, size);
   const step = 64;
   for (let y = 0; y < size; y += step) {
     for (let x = 0; x < size; x += step) {
       const even = ((x / step) + (y / step)) % 2 === 0;
-      const v = even ? 72 : 88;
+      const v = even ? 64 : 82;
       ctx.fillStyle = `rgb(${v}, ${v}, ${v})`;
       ctx.fillRect(x + 3, y + 3, step - 6, step - 6);
     }
@@ -375,7 +375,7 @@ export function createParlorWorld(options?: {
   group.add(pedestalAoSkirt);
 
   // Heavy oiled teak pedestal under the parlor table so it never floats in mid-air!
-  const pedestalMat = makeMat({ color: 0x633c24, roughness: 0.48 });
+  const pedestalMat = makeMat({ color: 0x3d2214, roughness: 0.42 });
   const pedestal = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.6, 3.4), pedestalMat);
   pedestal.position.y = -2.32;
   group.add(pedestal);
@@ -383,9 +383,9 @@ export function createParlorWorld(options?: {
   // 2. Warm Teahouse Plaster + Oiled Teak Wainscoting + Panoramic Golden-Hour Kowloon Veranda Windows!
   // Wainscot base spans y = -4.1 .. +0.85 so seated players look straight out through teak-and-brass
   // veranda windows onto the luminous golden-hour HDRI sunset & Victoria Harbour skyline!
-  const wallMat = makeMat({ color: 0x755c4a, roughness: 0.82 });
-  const wainscotMat = makeMat({ color: 0x844f30, roughness: 0.46, metalness: 0.06, envMapIntensity: 0.85 });
-  const clerestoryBrassMat = makeMat({ color: 0xecc56d, roughness: 0.24, metalness: 0.86, envMapIntensity: 1.25 });
+  const wallMat = makeMat({ color: 0x4e3c30, roughness: 0.88 });
+  const wainscotMat = makeMat({ color: 0x4a2917, roughness: 0.42, metalness: 0.04, envMapIntensity: 0.85 });
+  const clerestoryBrassMat = makeMat({ color: 0xd9ad52, roughness: 0.24, metalness: 0.90, envMapIntensity: 1.25 });
 
   // Lower wainscoting perimeter walls (y = -4.1 .. +0.85, height = 4.95, centered at y = -1.625)
   const wainscotBack = new THREE.Mesh(new THREE.BoxGeometry(38.0, 4.95, 0.72), wainscotMat);
@@ -466,8 +466,8 @@ export function createParlorWorld(options?: {
   const ensureFreeroamShellBuilt = (chairAssets: SharedChairAssets) => {
     if (freeroamShellBuilt) return;
     freeroamShellBuilt = true;
-    const southWallMat = makeMat({ color: 0x755c4a, roughness: 0.82, side: THREE.FrontSide });
-    const southWainscotMat = makeMat({ color: 0x844f30, roughness: 0.46, side: THREE.FrontSide });
+    const southWallMat = makeMat({ color: 0x4e3c30, roughness: 0.88, side: THREE.FrontSide });
+    const southWainscotMat = makeMat({ color: 0x4a2917, roughness: 0.42, metalness: 0.04, side: THREE.FrontSide });
     const wallSouth = new THREE.Mesh(new THREE.PlaneGeometry(38, 11.4), southWallMat);
     wallSouth.position.set(0, 1.5, 18.2);
     wallSouth.rotation.y = Math.PI;
@@ -500,7 +500,7 @@ export function createParlorWorld(options?: {
     noFlipPoster.rotation.y = Math.PI;
 
     // 4-beam recessed Kowloon skylight frame at y = 11.4 leaving a wide open 14x14 golden-hour sky aperture!
-    const ceilingMat = makeMat({ color: 0x4f3b2f, roughness: 0.84, side: THREE.FrontSide });
+    const ceilingMat = makeMat({ color: 0x2c1f18, roughness: 0.90, side: THREE.FrontSide });
     const ceilNorth = new THREE.Mesh(new THREE.PlaneGeometry(38, 10.5), ceilingMat);
     ceilNorth.position.set(0, 11.4, -12.25);
     ceilNorth.rotation.x = Math.PI / 2;
@@ -557,14 +557,14 @@ export function createParlorWorld(options?: {
     map: neonTex,
     emissive: 0xffc080,
     emissiveMap: neonTex,
-    emissiveIntensity: 1.35,
+    emissiveIntensity: isPotato ? 1.0 : 1.15,
     roughness: 0.28,
   }) as THREE.MeshStandardMaterial;
   const neonSign = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 1.5), neonMat);
   neonSign.position.set(0, 3.28, -14.95);
   group.add(neonSign);
 
-  const neonGlowLight = isRich ? new THREE.PointLight(0xff7f4a, 3.6, 28, 1.4) : null;
+  const neonGlowLight = isRich ? new THREE.PointLight(0xff6836, 2.4, 24, 1.6) : null;
   if (neonGlowLight) {
     neonGlowLight.position.set(0, 3.6, -12.8);
     group.add(neonGlowLight);
@@ -620,10 +620,10 @@ export function createParlorWorld(options?: {
     strokes: readonly WhiteboardStroke[],
     liveStroke?: WhiteboardStroke | null,
   ) => {
-    // Bright crisp warm-ivory parlor whiteboard (pops unmistakably against the dark Kowloon wall!)
+    // Warm bone-parchment parlor whiteboard (crisp & readable without glowing like a white searchlight!)
     const grad = wbCtx.createLinearGradient(0, 0, 0, 512);
-    grad.addColorStop(0, '#f8f4eb');
-    grad.addColorStop(1, '#eae2d0');
+    grad.addColorStop(0, '#ded6c5');
+    grad.addColorStop(1, '#ccc2ae');
     wbCtx.fillStyle = grad;
     wbCtx.fillRect(0, 0, 1024, 512);
 
@@ -696,8 +696,8 @@ export function createParlorWorld(options?: {
 
   // Oiled teak wood frame
   const wbFrameMat = new THREE.MeshStandardMaterial({
-    color: 0x633c24,
-    roughness: 0.44,
+    color: 0x3d2214,
+    roughness: 0.42,
     metalness: 0.12,
   });
   const wbBackFrame = new THREE.Mesh(new THREE.BoxGeometry(9.4, 3.35, 0.24), wbFrameMat);
@@ -708,7 +708,7 @@ export function createParlorWorld(options?: {
     metalness: 0.02,
     emissive: 0xffffff,
     emissiveMap: wbTex,
-    emissiveIntensity: 0.62,
+    emissiveIntensity: isRich ? 0.16 : 0.24,
     fog: false,
   });
   const whiteboardMesh = new THREE.Mesh(new THREE.PlaneGeometry(9.0, 2.95), wbSurfaceMat);
@@ -746,16 +746,16 @@ export function createParlorWorld(options?: {
   paintWhiteboard([], null);
 
   // Warm overhead whiteboard lamp on BOTH High & Balanced; soft self-lit emissive keeps it crisp on Potato!
-  const wbLamp = isRich ? new THREE.PointLight(0xffebd0, 2.6, 20, 1.35) : null;
+  const wbLamp = isRich ? new THREE.PointLight(0xffdfb8, 1.35, 18, 1.6) : null;
   if (wbLamp) {
     wbLamp.position.set(0, 3.2, -12.4);
     group.add(wbLamp);
   } else {
-    wbSurfaceMat.emissiveIntensity = 0.76;
+    wbSurfaceMat.emissiveIntensity = 0.24;
   }
 
   // 3C. Two Parlor Side Tables + Physical Draggable & Throwable Room Props (shared geometries!)
-  const sideTableMat = makeMat({ color: 0x633c24, roughness: 0.48 });
+  const sideTableMat = makeMat({ color: 0x3d2214, roughness: 0.42 });
   const sideTableTopGeo = new THREE.BoxGeometry(3.1, 0.26, 4.4);
   const sideTableLegGeo = new THREE.CylinderGeometry(0.1, 0.08, 4.1, 8);
   for (const sx of [-10.2, 10.2]) {
@@ -852,12 +852,12 @@ export function createParlorWorld(options?: {
   // 4. Two Swaying Red Silk Parlor Lanterns (silhouetted right inside the panoramic sunset windows!)
   const lanterns: THREE.Group[] = [];
   const lanternRedMat = makeMat({
-    color: 0xf03228,
-    emissive: 0xff4c24,
-    emissiveIntensity: 1.45,
+    color: 0xcc221a,
+    emissive: 0xff3b18,
+    emissiveIntensity: 1.25,
     roughness: 0.42,
   });
-  const brassMat = makeMat({ color: 0xecc56d, roughness: 0.24, metalness: 0.86, envMapIntensity: 1.25 });
+  const brassMat = makeMat({ color: 0xd9ad52, roughness: 0.24, metalness: 0.90, envMapIntensity: 1.25 });
   const lanternCordGeo = new THREE.CylinderGeometry(0.04, 0.04, 2.2, 6);
   const lanternGlobeGeo = new THREE.SphereGeometry(0.92, isPotato ? 10 : 16, isPotato ? 8 : 14);
   const lanternCapGeo = new THREE.CylinderGeometry(0.4, 0.46, 0.2, 10);
@@ -918,7 +918,7 @@ export function createParlorWorld(options?: {
   const luckyCat = new THREE.Group();
   luckyCat.position.set(-5.93, 0.29, 5.15);
   luckyCat.rotation.y = 0.55;
-  const goldMat = new THREE.MeshStandardMaterial({ color: 0xf7c948, roughness: 0.28, metalness: 0.62 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xd9a838, roughness: 0.24, metalness: 0.78 });
   const catRed = new THREE.MeshStandardMaterial({ color: 0xd92626, roughness: 0.4 });
   const catBody = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), goldMat);
   catBody.scale.set(0.95, 1.15, 0.9);
@@ -947,8 +947,8 @@ export function createParlorWorld(options?: {
   // 8. Clickable Rail Fidget Toy #2: Bamboo Dim Sum Steamer Basket seated flush on front-right wood rail!
   const dimSum = new THREE.Group();
   dimSum.position.set(5.93, 0.27, 5.15);
-  const bambooMat = new THREE.MeshStandardMaterial({ color: 0xd9a86c, roughness: 0.68 });
-  const bambooDark = new THREE.MeshStandardMaterial({ color: 0x9c6e38, roughness: 0.72 });
+  const bambooMat = new THREE.MeshStandardMaterial({ color: 0xb8864c, roughness: 0.74 });
+  const bambooDark = new THREE.MeshStandardMaterial({ color: 0x7d5326, roughness: 0.74 });
   const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.32, 16), bambooMat);
   basket.position.y = 0.16;
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.04, 8, 16), bambooDark);
@@ -973,8 +973,8 @@ export function createParlorWorld(options?: {
   const seatShadowGeo = new THREE.PlaneGeometry(1.75, 1.75);
   seatShadowGeo.rotateX(-Math.PI / 2);
   const sharedChairAssets: SharedChairAssets = {
-    wood: makeMat({ color: 0x633c24, roughness: 0.46 }),
-    cushion: makeMat({ color: 0x8f242c, roughness: 0.62 }),
+    wood: makeMat({ color: 0x3d2214, roughness: 0.42 }),
+    cushion: makeMat({ color: 0x63161d, roughness: 0.72 }),
     redPlastic: makeMat({ color: 0xd92626, roughness: 0.36 }),
     brokeSignMat: makeMat({ map: brokeSignTex, roughness: 0.7 }),
     contactAoMat: new THREE.MeshBasicMaterial({
@@ -1104,7 +1104,7 @@ export function createParlorWorld(options?: {
     },
 
     setWhiteboardHover(hovered) {
-      wbSurfaceMat.emissiveIntensity = hovered ? 0.88 : isRich ? 0.62 : 0.76;
+      wbSurfaceMat.emissiveIntensity = hovered ? 0.30 : isRich ? 0.16 : 0.24;
     },
 
     pickUpProp(id) {
@@ -1182,9 +1182,9 @@ export function createParlorWorld(options?: {
       }
 
       // Flicker Kowloon neon slightly for lived-in HK parlor charm (dims during Blackout)
-      const neonBase = state.blackoutActive ? 0.14 : isPotato ? 1.2 : 1.35 + Math.sin(t * 7.3) * 0.06;
+      const neonBase = state.blackoutActive ? 0.14 : isPotato ? 1.0 : 1.15 + Math.sin(t * 7.3) * 0.05;
       neonMat.emissiveIntensity = neonBase;
-      if (neonGlowLight) neonGlowLight.intensity = state.blackoutActive ? 0.22 : 3.6;
+      if (neonGlowLight) neonGlowLight.intensity = state.blackoutActive ? 0.22 : 2.4;
       switchToggle.rotation.x = state.blackoutActive ? 0.55 : -0.45;
 
       // Beckoning Lucky Cat paw wave!
@@ -1278,7 +1278,7 @@ export function createParlorWorld(options?: {
       }
 
       // Blackout dims whiteboard lamp slightly too
-      if (wbLamp) wbLamp.intensity = state.blackoutActive ? 0.40 : 2.6;
+      if (wbLamp) wbLamp.intensity = state.blackoutActive ? 0.25 : 1.35;
 
       // Riichi Excalibur golden aura ring!
       if (excaliburTimer > 0) {

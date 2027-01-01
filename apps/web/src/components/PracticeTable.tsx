@@ -1,8 +1,14 @@
-﻿import React, { useCallback, useEffect, useMemo, useState } from 'react';
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { applyAction, createInitialHand } from '@mahjongnow/engine';
-import type { OramaSkillLevel, PlayerAction, RulesetId } from '@mahjongnow/engine';
+import type { BotSpeedMode, OramaSkillLevel, PlayerAction, RulesetId } from '@mahjongnow/engine';
 import { advancePractice, nextBot, practiceRoom } from '../lib/practice';
 import { GameTable } from './GameTable';
+
+const BOT_PACING_MS: Record<BotSpeedMode, { turn: number; claim: number }> = {
+  chill: { turn: 1050, claim: 480 },
+  snappy: { turn: 620, claim: 280 },
+  turbo: { turn: 210, claim: 110 },
+};
 
 export function PracticeTable({
   rulesetId,
@@ -24,16 +30,20 @@ export function PracticeTable({
   onOpenSettings: () => void;
 }) {
   const [state, setState] = useState(() => createInitialHand({ rulesetId, oramaLevel }));
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const [botSpeed, setBotSpeed] = useState<BotSpeedMode>('snappy');
   const [actionError, setActionError] = useState<string | null>(null);
-  const room = useMemo(() => practiceRoom(state), [state]);
+  const room = useMemo(() => ({ ...practiceRoom(state), botSpeed }), [state, botSpeed]);
 
-  // Smooth, readable bot pacing: 620ms turn delay, 280ms claim delay so throws & calls never teleport!
+  // Smooth, tunable bot pacing so throws & calls never teleport!
   useEffect(() => {
+    const pacing = BOT_PACING_MS[botSpeed];
     const delay =
       nextBot(state) !== undefined
         ? state.phase === 'claim'
-          ? 280
-          : 620
+          ? pacing.claim
+          : pacing.turn
         : state.pendingClaim
           ? Math.max(0, state.pendingClaim.deadlineAt - Date.now())
           : null;
@@ -47,18 +57,28 @@ export function PracticeTable({
       }
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [state]);
+  }, [state, botSpeed]);
+
+  // Auto-dismiss transient illegal-move banners after 3.5s
+  useEffect(() => {
+    if (!actionError) return;
+    const timer = window.setTimeout(() => setActionError(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [actionError]);
 
   const handleClearError = useCallback(() => setActionError(null), []);
   const handleAction = useCallback(async (action: PlayerAction) => {
     setActionError(null);
-    setState((current) => {
-      try {
-        return applyAction(current, 0, action);
-      } catch {
-        return current;
-      }
-    });
+    try {
+      const next = applyAction(stateRef.current, 0, action);
+      setState(next);
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : 'That move is not legal right now.';
+      setActionError(message);
+    }
   }, []);
   const handleNextHand = useCallback(async () => {
     setActionError(null);
@@ -96,6 +116,7 @@ export function PracticeTable({
       onClearActionError={handleClearError}
       onAction={handleAction}
       onNextHand={handleNextHand}
+      onChangeBotSpeed={setBotSpeed}
       loadingNext={false}
       onGoHome={onGoHome}
       onOpenLearn={onOpenLearn}
