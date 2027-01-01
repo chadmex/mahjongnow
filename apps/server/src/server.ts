@@ -36,6 +36,9 @@ import type {
   TurnTimerPreset,
   VrAvatarStyle,
 } from '@mahjongnow/engine';
+import type { PokerAction } from '@mahjongnow/engine/poker';
+import { PokerRoomStore } from './pokerRoomStore.js';
+import type { PokerRoomStoreOptions } from './pokerRoomStore.js';
 import { RoomManager } from './rooms.js';
 import type { RoomManagerOptions, ServerChaosKind } from './rooms.js';
 import { SessionStore } from './sessions.js';
@@ -46,6 +49,7 @@ export const SESSION_HEADER_NAME = 'x-mahjongnow-session';
 
 export interface BuildServerOptions {
   roomManagerOptions?: RoomManagerOptions;
+  pokerRoomStoreOptions?: PokerRoomStoreOptions;
   sessionStoreOptions?: SessionStoreOptions;
   serveStaticDir?: string;
   corsOrigins?: string[];
@@ -92,9 +96,11 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
   app: FastifyInstance;
   sessions: SessionStore;
   rooms: RoomManager;
+  pokerRooms: PokerRoomStore;
 }> {
   const app = Fastify({ logger: false, trustProxy: true });
   const sessions = new SessionStore(options.sessionStoreOptions);
+  const pokerRooms = new PokerRoomStore(options.pokerRoomStoreOptions);
   const rooms = new RoomManager({
     ...options.roomManagerOptions,
     onRoomChange: () => sessions.scheduleSave(),
@@ -1347,6 +1353,397 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     },
   );
 
+  // =========================================================================
+  // Multiplayer Poker Parlor REST & WebSocket Endpoints
+  // =========================================================================
+
+  app.post<{ Body: { name?: string; highRoller?: boolean } }>(
+    '/api/poker/rooms',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      if (typeof request.body?.name === 'string' && request.body.name.trim().length > 0) {
+        sessions.updateName(session.token, request.body.name);
+      }
+      const room = pokerRooms.createRoom({
+        hostGuestId: session.guestId,
+        hostName: session.name,
+        highRoller: Boolean(request.body?.highRoller),
+      });
+      return reply.code(201).send({
+        code: room.code,
+        room,
+        wsToken: session.token,
+      });
+    },
+  );
+
+  app.post<{ Params: { code: string }; Body: { name?: string } }>(
+    '/api/poker/rooms/:code/join',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      if (typeof request.body?.name === 'string' && request.body.name.trim().length > 0) {
+        sessions.updateName(session.token, request.body.name);
+      }
+      const res = pokerRooms.joinRoom(request.params.code, session.guestId, session.name);
+      if (!res.ok) {
+        return reply.code(404).send({ error: res.error, reason: 'not_found' });
+      }
+      return {
+        code: res.room.code,
+        room: res.room,
+        wsToken: session.token,
+      };
+    },
+  );
+
+  app.get<{ Params: { code: string } }>(
+    '/api/poker/rooms/:code',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      const room = pokerRooms.getRoomState(request.params.code, session.guestId);
+      if (!room) {
+        return reply.code(404).send({
+          error: 'Poker room not found. The invite code may be invalid or expired.',
+          reason: 'not_found',
+        });
+      }
+      return {
+        room,
+        wsToken: session.token,
+      };
+    },
+  );
+
+  app.post<{ Params: { code: string }; Body: { action?: PokerAction } }>(
+    '/api/poker/rooms/:code/action',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      if (!request.body?.action || typeof request.body.action.kind !== 'string') {
+        return reply.code(400).send({ error: 'Missing poker action payload.' });
+      }
+      const res = pokerRooms.applyAction(request.params.code, session.guestId, request.body.action);
+      if (!res.ok) {
+        return reply.code(400).send({ error: res.error });
+      }
+      return { room: res.room };
+    },
+  );
+
+  app.post<{ Params: { code: string } }>(
+    '/api/poker/rooms/:code/next-hand',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      const res = pokerRooms.nextHand(request.params.code, session.guestId);
+      if (!res.ok) {
+        return reply.code(400).send({ error: res.error });
+      }
+      return { room: res.room };
+    },
+  );
+
+  app.post<{ Params: { code: string } }>(
+    '/api/poker/rooms/:code/rebuy',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      const res = pokerRooms.rebuy(request.params.code, session.guestId);
+      if (!res.ok) {
+        return reply.code(400).send({ error: res.error });
+      }
+      return { room: res.room };
+    },
+  );
+
+  app.post<{ Params: { code: string } }>(
+    '/api/poker/rooms/:code/stakes',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      const res = pokerRooms.toggleStakes(request.params.code, session.guestId);
+      if (!res.ok) {
+        return reply.code(400).send({ error: res.error });
+      }
+      return { room: res.room };
+    },
+  );
+
+  app.get<{ Querystring: { room?: string; wsToken?: string } }>(
+    '/ws/poker',
+    { websocket: true },
+    (socket, request) => {
+      const roomCode = request.query?.room?.trim().toUpperCase();
+      const queryToken = request.query?.wsToken?.trim();
+      const cookieToken = request.cookies[SESSION_COOKIE_NAME];
+      const session =
+        (queryToken ? sessions.getByToken(queryToken) : null) ??
+        (cookieToken ? sessions.getByToken(cookieToken) : null);
+
+      if (!roomCode) {
+        socket.send(JSON.stringify({ type: 'error', error: 'Missing room code.' }));
+        socket.close(1008, 'Missing room code');
+        return;
+      }
+
+      if (!session) {
+        socket.send(
+          JSON.stringify({ type: 'error', error: 'Guest session missing. Refresh to initialize.' }),
+        );
+        socket.close(1008, 'Missing session');
+        return;
+      }
+
+      const attached = pokerRooms.attachSocket(roomCode, socket, session);
+      if (!attached) {
+        socket.send(
+          JSON.stringify({ type: 'error', error: 'Poker room not found.', reason: 'not_found' }),
+        );
+        socket.close(1008, 'Room not found');
+        return;
+      }
+
+      const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+      const checkRate = (bucket: string, limitPerSec: number): boolean => {
+        const now = Date.now();
+        const cur = rateBuckets.get(bucket);
+        if (!cur || now >= cur.resetAt) {
+          rateBuckets.set(bucket, { count: 1, resetAt: now + 1000 });
+          return true;
+        }
+        if (cur.count >= limitPerSec) return false;
+        cur.count += 1;
+        return true;
+      };
+
+      const socketToken = session.token;
+      socket.on('message', (rawData: Buffer | ArrayBuffer | Buffer[]) => {
+        if (session.token !== socketToken) return;
+        try {
+          const parsed = JSON.parse(rawData.toString()) as {
+            type?: string;
+            action?: PokerAction;
+            url?: string;
+            presetId?: AmbientPresetId;
+            title?: string;
+            source?: 'tab_stream' | 'screen_share';
+            command?: 'play' | 'pause' | 'seek' | 'stop';
+            positionSec?: number;
+            muted?: boolean;
+            toGuestId?: string;
+            signal?: unknown;
+            data?: string;
+            sr?: number;
+            stroke?: {
+              id?: string;
+              color?: string;
+              width?: number;
+              points?: unknown;
+              stamp?: string;
+            };
+            event?: unknown;
+          };
+
+          if (parsed.type === 'ping') {
+            socket.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+            return;
+          }
+
+          if (parsed.type === 'voice_audio') {
+            if (!checkRate('voice_audio', 40)) return;
+            if (typeof parsed.data === 'string') {
+              pokerRooms.relayVoiceAudio(roomCode, session, parsed.data, parsed.sr);
+            }
+            return;
+          }
+
+          if (
+            parsed.type === 'voice_signal' ||
+            parsed.type === 'watch_signal' ||
+            parsed.type === 'music_signal'
+          ) {
+            if (!checkRate('rtc_signal', 120)) return;
+          } else if (parsed.type === 'whiteboard_stroke') {
+            if (!checkRate('live_canvas', 45)) return;
+          } else if (!checkRate('general', 32)) {
+            return;
+          }
+
+          if (parsed.type === 'poker_action' && parsed.action) {
+            const res = pokerRooms.applyAction(roomCode, session.guestId, parsed.action);
+            if (!res.ok) {
+              socket.send(JSON.stringify({ type: 'poker_error', error: res.error }));
+            }
+            return;
+          }
+
+          if (parsed.type === 'poker_next_hand') {
+            const res = pokerRooms.nextHand(roomCode, session.guestId);
+            if (!res.ok) {
+              socket.send(JSON.stringify({ type: 'poker_error', error: res.error }));
+            }
+            return;
+          }
+
+          if (parsed.type === 'poker_rebuy') {
+            const res = pokerRooms.rebuy(roomCode, session.guestId);
+            if (!res.ok) {
+              socket.send(JSON.stringify({ type: 'poker_error', error: res.error }));
+            }
+            return;
+          }
+
+          if (parsed.type === 'poker_toggle_stakes') {
+            const res = pokerRooms.toggleStakes(roomCode, session.guestId);
+            if (!res.ok) {
+              socket.send(JSON.stringify({ type: 'poker_error', error: res.error }));
+            }
+            return;
+          }
+
+          if (parsed.type === 'music_set') {
+            const res = pokerRooms.setMusic(roomCode, session, {
+              url: parsed.url,
+              presetId: parsed.presetId,
+              title: parsed.title,
+              source: parsed.source === 'tab_stream' ? 'tab_stream' : undefined,
+            });
+            if (!res.ok) {
+              socket.send(JSON.stringify({ type: 'music_error', error: res.error }));
+            }
+            return;
+          }
+
+          if (parsed.type === 'music_control' && parsed.command) {
+            const res = pokerRooms.controlMusic(
+              roomCode,
+              session,
+              parsed.command,
+              parsed.positionSec,
+            );
+            if (!res.ok) {
+              socket.send(JSON.stringify({ type: 'music_error', error: res.error }));
+            }
+            return;
+          }
+
+          if (parsed.type === 'music_stream_request') {
+            pokerRooms.requestMusicStream(roomCode, session);
+            return;
+          }
+
+          if (
+            parsed.type === 'music_signal' &&
+            typeof parsed.toGuestId === 'string' &&
+            parsed.signal
+          ) {
+            pokerRooms.relayMusicSignal(roomCode, session, parsed.toGuestId, parsed.signal);
+            return;
+          }
+
+          if (parsed.type === 'watch_set') {
+            const res = pokerRooms.setWatch(roomCode, session, {
+              url: parsed.url,
+              source: parsed.source === 'screen_share' ? 'screen_share' : undefined,
+              title: parsed.title,
+            });
+            if (!res.ok) {
+              socket.send(JSON.stringify({ type: 'watch_error', error: res.error }));
+            }
+            return;
+          }
+
+          if (parsed.type === 'watch_control' && parsed.command) {
+            const res = pokerRooms.controlWatch(
+              roomCode,
+              session,
+              parsed.command,
+              parsed.positionSec,
+            );
+            if (!res.ok) {
+              socket.send(JSON.stringify({ type: 'watch_error', error: res.error }));
+            }
+            return;
+          }
+
+          if (parsed.type === 'watch_stream_request') {
+            pokerRooms.requestWatchStream(roomCode, session);
+            return;
+          }
+
+          if (
+            parsed.type === 'watch_signal' &&
+            typeof parsed.toGuestId === 'string' &&
+            parsed.signal
+          ) {
+            pokerRooms.relayWatchSignal(roomCode, session, parsed.toGuestId, parsed.signal);
+            return;
+          }
+
+          if (parsed.type === 'voice_join') {
+            const ok = pokerRooms.joinVoice(roomCode, session, Boolean(parsed.muted));
+            if (!ok) {
+              socket.send(
+                JSON.stringify({
+                  type: 'voice_error',
+                  error: 'Could not join voice channel — refresh or reconnect to this table.',
+                }),
+              );
+            }
+            return;
+          }
+
+          if (parsed.type === 'voice_leave') {
+            pokerRooms.leaveVoice(roomCode, session);
+            return;
+          }
+
+          if (parsed.type === 'voice_mute') {
+            pokerRooms.setVoiceMute(roomCode, session, Boolean(parsed.muted));
+            return;
+          }
+
+          if (
+            parsed.type === 'voice_signal' &&
+            typeof parsed.toGuestId === 'string' &&
+            parsed.signal
+          ) {
+            pokerRooms.relayVoiceSignal(roomCode, session, parsed.toGuestId, parsed.signal);
+            return;
+          }
+
+          if (parsed.type === 'whiteboard_stroke' && parsed.stroke) {
+            pokerRooms.addWhiteboardStroke(roomCode, session, parsed.stroke);
+            return;
+          }
+
+          if (parsed.type === 'whiteboard_clear') {
+            pokerRooms.clearWhiteboard(roomCode, session);
+            return;
+          }
+
+          if (parsed.type === 'chaos_event') {
+            pokerRooms.relayChaosEvent(roomCode, session, parsed.event ?? parsed);
+            return;
+          }
+        } catch {
+          socket.send(JSON.stringify({ type: 'error', error: 'Malformed WebSocket message.' }));
+        }
+      });
+
+      let alive = true;
+      socket.on('pong', () => {
+        alive = true;
+      });
+      const heartbeat = setInterval(() => {
+        if (!alive) return socket.terminate();
+        alive = false;
+        if (socket.readyState === 1) socket.ping();
+      }, 15_000);
+      heartbeat.unref();
+      socket.on('close', () => {
+        clearInterval(heartbeat);
+        pokerRooms.detachSocket(roomCode, socket);
+      });
+    },
+  );
+
   // Serve built web bundle when running single-server production mode
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const staticDir = options.serveStaticDir ?? path.resolve(__dirname, '../../web/dist');
@@ -1376,7 +1773,8 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     clearInterval(sessionGcTimer);
     sessions.dispose();
     rooms.dispose();
+    pokerRooms.dispose();
   });
 
-  return { app, sessions, rooms };
+  return { app, sessions, rooms, pokerRooms };
 }

@@ -42,9 +42,12 @@ export interface PokerPlayerState {
   seat: PokerSeatIndex;
   name: string;
   isBot: boolean;
+  guestId?: string | null;
   personality?: BotPersonality;
   chips: number;
   holeCards: PokerCard[];
+  /** Number of dealt hole cards when masked by server in multiplayer mode */
+  holeCardCount?: number;
   streetBet: number;
   totalCommitted: number;
   folded: boolean;

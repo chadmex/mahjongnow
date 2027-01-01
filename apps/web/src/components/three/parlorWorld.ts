@@ -560,13 +560,13 @@ export function createParlorWorld(options?: {
     emissiveIntensity: isPotato ? 1.0 : 1.15,
     roughness: 0.28,
   }) as THREE.MeshStandardMaterial;
-  const neonSign = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 1.5), neonMat);
-  neonSign.position.set(0, 3.28, -14.95);
+  const neonSign = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 1.05), neonMat);
+  neonSign.position.set(0, 5.22, -14.95);
   group.add(neonSign);
 
   const neonGlowLight = isRich ? new THREE.PointLight(0xff6836, 2.4, 24, 1.6) : null;
   if (neonGlowLight) {
-    neonGlowLight.position.set(0, 3.6, -12.8);
+    neonGlowLight.position.set(0, 5.2, -12.8);
     group.add(neonGlowLight);
   }
 
@@ -691,8 +691,8 @@ export function createParlorWorld(options?: {
   };
 
   const wbGroup = new THREE.Group();
-  // Mathematically positioned below .mj-3d-badge--top (48-85px from screen top across 768p..1440p!)
-  wbGroup.position.set(0, 0.72, -14.62);
+  // Pixel-verified height: bottom edge (y = 2.28) sits cleanly ABOVE Uncle Ah Seng's straw hat, top (y = 4.62) inside viewport!
+  wbGroup.position.set(0, 3.45, -14.62);
 
   // Oiled teak wood frame
   const wbFrameMat = new THREE.MeshStandardMaterial({
@@ -700,7 +700,7 @@ export function createParlorWorld(options?: {
     roughness: 0.42,
     metalness: 0.12,
   });
-  const wbBackFrame = new THREE.Mesh(new THREE.BoxGeometry(9.4, 3.35, 0.24), wbFrameMat);
+  const wbBackFrame = new THREE.Mesh(new THREE.BoxGeometry(8.8, 2.35, 0.24), wbFrameMat);
   wbBackFrame.position.z = -0.06;
   const wbSurfaceMat = new THREE.MeshStandardMaterial({
     map: wbTex,
@@ -711,14 +711,14 @@ export function createParlorWorld(options?: {
     emissiveIntensity: isRich ? 0.16 : 0.24,
     fog: false,
   });
-  const whiteboardMesh = new THREE.Mesh(new THREE.PlaneGeometry(9.0, 2.95), wbSurfaceMat);
+  const whiteboardMesh = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 2.02), wbSurfaceMat);
   whiteboardMesh.position.z = 0.07;
   whiteboardMesh.userData.parlorAction = 'whiteboard';
   wbBackFrame.userData.parlorAction = 'whiteboard';
 
   // Oiled teak marker tray + bright markers & felt eraser
-  const wbTray = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.16, 0.42), wbFrameMat);
-  wbTray.position.set(0, -1.66, 0.2);
+  const wbTray = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.14, 0.38), wbFrameMat);
+  wbTray.position.set(0, -1.16, 0.18);
   wbTray.userData.parlorAction = 'whiteboard';
   wbGroup.add(wbBackFrame, whiteboardMesh, wbTray);
 
@@ -729,15 +729,15 @@ export function createParlorWorld(options?: {
       new THREE.MeshStandardMaterial({ color: hex, roughness: 0.65 }),
     );
     mk.rotation.z = Math.PI / 2;
-    mk.position.set(-2.0 + idx * 0.96, -1.54, 0.26);
+    mk.position.set(-2.0 + idx * 0.96, -1.06, 0.24);
     mk.userData.parlorAction = 'whiteboard';
     wbGroup.add(mk);
   });
   const eraser = new THREE.Mesh(
-    new THREE.BoxGeometry(0.66, 0.16, 0.24),
+    new THREE.BoxGeometry(0.66, 0.14, 0.22),
     new THREE.MeshStandardMaterial({ color: 0x5c3721, roughness: 0.78 }),
   );
-  eraser.position.set(2.15, -1.53, 0.24);
+  eraser.position.set(2.15, -1.05, 0.22);
   eraser.userData.parlorAction = 'whiteboard';
   wbGroup.add(eraser);
   clickablesGroup.add(wbGroup);
@@ -748,7 +748,7 @@ export function createParlorWorld(options?: {
   // Warm overhead whiteboard lamp on BOTH High & Balanced; soft self-lit emissive keeps it crisp on Potato!
   const wbLamp = isRich ? new THREE.PointLight(0xffdfb8, 1.35, 18, 1.6) : null;
   if (wbLamp) {
-    wbLamp.position.set(0, 3.2, -12.4);
+    wbLamp.position.set(0, 4.9, -12.4);
     group.add(wbLamp);
   } else {
     wbSurfaceMat.emissiveIntensity = 0.24;

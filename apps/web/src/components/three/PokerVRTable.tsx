@@ -1,16 +1,21 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import type { ClientRoomState, WhiteboardStroke } from '@mahjongnow/engine';
 import {
   ArrowLeft,
   Coins,
+  Copy,
   Crosshair,
   FastForward,
   Hand,
   Palette,
+  Pencil,
   RefreshCw,
   RotateCw,
   ScrollText,
+  SlidersHorizontal,
   Sparkles,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -28,9 +33,16 @@ import {
   startNextPokerHand,
   SUIT_SYMBOLS,
   type PokerCard,
+  type PokerPlayerState,
   type PokerSeatIndex,
   type PokerTableState,
 } from '../../lib/pokerEngine';
+import {
+  createPokerRoom,
+  usePokerRoom,
+  type PokerChaosEvent,
+} from '../../lib/usePokerRoom';
+import type { RoomVoiceBridge } from '../RoomMediaDock';
 import {
   applyDocumentGraphicsTier,
   estimateGraphicsTier,
@@ -71,9 +83,72 @@ import {
 } from './pokerCardTextures';
 import '../../styles/poker-vr.css';
 
+const PokerParlorMediaDock = lazy(() =>
+  import('../PokerParlorMediaDock').then((m) => ({ default: m.PokerParlorMediaDock })),
+);
+const RoomMediaDock = lazy(() =>
+  import('../RoomMediaDock').then((m) => ({ default: m.RoomMediaDock })),
+);
+const AvatarVideoBubble = lazy(() =>
+  import('../AvatarVideoBubble').then((m) => ({ default: m.AvatarVideoBubble })),
+);
+const WhiteboardOverlay = lazy(() =>
+  import('../WhiteboardOverlay').then((m) => ({ default: m.WhiteboardOverlay })),
+);
+const TableSettingsModal = lazy(() =>
+  import('../TableSettingsModal').then((m) => ({ default: m.TableSettingsModal })),
+);
+
 interface PokerVRTableProps {
   playerName: string;
+  roomCode?: string | null;
+  onEnterPokerRoom?: (code: string) => void;
   onGoHome: () => void;
+}
+
+export function rotateSeatToRel(
+  serverSeat: PokerSeatIndex,
+  viewerSeat: PokerSeatIndex,
+): PokerSeatIndex {
+  return ((((serverSeat - viewerSeat) % 4) + 4) % 4) as PokerSeatIndex;
+}
+
+function relToServerSeat(
+  relSeat: PokerSeatIndex,
+  viewerSeat: PokerSeatIndex,
+): PokerSeatIndex {
+  return ((relSeat + viewerSeat) % 4) as PokerSeatIndex;
+}
+
+function rotatePokerTableForViewer(
+  raw: PokerTableState,
+  viewerSeat: PokerSeatIndex,
+): PokerTableState {
+  if (viewerSeat === 0) return raw;
+  const r = (s: PokerSeatIndex) => rotateSeatToRel(s, viewerSeat);
+  const players = [0, 1, 2, 3].map((rel) => {
+    const src = raw.players[relToServerSeat(rel as PokerSeatIndex, viewerSeat)];
+    return { ...src, seat: rel as PokerSeatIndex };
+  }) as [PokerPlayerState, PokerPlayerState, PokerPlayerState, PokerPlayerState];
+
+  return {
+    ...raw,
+    dealerSeat: r(raw.dealerSeat),
+    smallBlindSeat: r(raw.smallBlindSeat),
+    bigBlindSeat: r(raw.bigBlindSeat),
+    actionSeat: raw.actionSeat !== null ? r(raw.actionSeat) : null,
+    players,
+    winners: raw.winners.map((w) => ({ ...w, seat: r(w.seat) })),
+    pots: raw.pots.map((pot) => ({
+      ...pot,
+      eligibleSeats: pot.eligibleSeats.map(r),
+      winnerSeats: pot.winnerSeats.map(r),
+    })),
+    lastEvent: {
+      ...raw.lastEvent,
+      seat: raw.lastEvent.seat !== null ? r(raw.lastEvent.seat) : null,
+    },
+  };
 }
 
 const FOUR_COLOR_STORAGE_KEY = 'mahjongnow:poker:fourColorDeck';
@@ -107,9 +182,9 @@ const SEAT_BET_POS: Record<PokerSeatIndex, [number, number]> = {
 
 const SEAT_STACK_POS: Record<PokerSeatIndex, [number, number]> = {
   0: [-2.85, 2.95],
-  1: [4.55, 0.85],
+  1: [4.35, 1.55],
   2: [2.55, -2.95],
-  3: [-4.55, -0.85],
+  3: [-4.35, -1.55],
 };
 
 const DEALER_DECK_POS: [number, number, number] = [0.22, 0.08, -1.52];
@@ -581,8 +656,14 @@ function PokerCard2D({
   );
 }
 
-export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
+export function PokerVRTable({
+  playerName,
+  roomCode = null,
+  onEnterPokerRoom,
+  onGoHome,
+}: PokerVRTableProps) {
   const { prefs, updatePrefs } = useTheme();
+  const isMultiplayer = Boolean(roomCode);
   const [highRoller, setHighRoller] = useState(false);
   const [fourColorDeck, setFourColorDeck] = useState<boolean>(() => {
     try {
@@ -591,7 +672,7 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
       return false;
     }
   });
-  const [table, setTable] = useState<PokerTableState>(() =>
+  const [soloTable, setSoloTable] = useState<PokerTableState>(() =>
     createInitialPokerTable({
       playerName: playerName || 'You',
       startingChips: 2000,
@@ -603,16 +684,88 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
   const [raiseInput, setRaiseInput] = useState(100);
   const [showActionFeed, setShowActionFeed] = useState(false);
   const [mobileFunOpen, setMobileFunOpen] = useState(false);
+  const [whiteboardOpen, setWhiteboardOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [soloWbStrokes, setSoloWbStrokes] = useState<WhiteboardStroke[]>([]);
+  const [liveWbStroke, setLiveWbStroke] = useState<WhiteboardStroke | null>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [toastMsg, setToastMsg] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [voiceBridge, setVoiceBridge] = useState<RoomVoiceBridge>({
+    speakingGuestIds: new Set<string>(),
+    videoStreamsByGuestId: {},
+    inVoice: false,
+    toggleMute: () => {},
+    triggerVoiceEffect: () => {},
+  });
   const [sessionPnL, setSessionPnL] = useState(0);
   const [handsWon, setHandsWon] = useState(0);
   const [webglError, setWebglError] = useState(false);
 
+  const showToast = useCallback((text: string, isError = false) => {
+    setToastMsg({ text, isError });
+    window.setTimeout(() => {
+      setToastMsg((prev) => (prev?.text === text ? null : prev));
+    }, 4000);
+  }, []);
+
+  const viewerSeatRef = useRef<PokerSeatIndex>(0);
+
+  const handleIncomingChaos = useCallback((ev: PokerChaosEvent) => {
+    const vSeat = viewerSeatRef.current;
+    const fromRel = ev.fromSeat !== null ? rotateSeatToRel(ev.fromSeat, vSeat) : null;
+    const targetRel = ev.targetSeat !== null ? rotateSeatToRel(ev.targetSeat, vSeat) : null;
+    const fromSide: ChaosSide | 'bottom' =
+      fromRel === 0 || fromRel === null ? 'bottom' : SEAT_TO_CHAOS_SIDE[fromRel];
+    const targetSide: ChaosSide | 'bottom' =
+      targetRel === 0 || targetRel === null ? 'bottom' : SEAT_TO_CHAOS_SIDE[targetRel];
+
+    if (ev.kind === 'table_slam') {
+      soundEngine.playTableSlam();
+      chaosSystemRef.current?.triggerTableSlam();
+      burstSystemRef.current?.spawnBurst(new THREE.Vector3(0, 0.25, 0), 0xf6c96e, 20, 'slam');
+    } else if (ev.kind === 'slap') {
+      soundEngine.playSlap();
+      chaosSystemRef.current?.launchSlap(fromSide, targetSide, () => soundEngine.playBonk());
+    } else if (ev.kind === 'cash' || ev.kind === 'slipper' || ev.kind === 'pie') {
+      soundEngine.playYeet();
+      chaosSystemRef.current?.launchProp(ev.kind, fromSide, targetSide, null, () =>
+        soundEngine.playBonk(),
+      );
+    }
+  }, []);
+
+  const mp = usePokerRoom({
+    roomCode: roomCode ?? null,
+    playerName: playerName || 'You',
+    onChaosEvent: handleIncomingChaos,
+  });
+  const mpRoom = mp.room;
+  const viewerSeat: PokerSeatIndex = isMultiplayer ? (mpRoom?.viewerSeat ?? 0) : 0;
+  viewerSeatRef.current = viewerSeat;
+
+  const activeHighRoller = isMultiplayer && mpRoom ? mpRoom.highRoller : highRoller;
+  const table: PokerTableState = useMemo(() => {
+    if (isMultiplayer && mpRoom?.table) {
+      return rotatePokerTableForViewer(mpRoom.table, viewerSeat);
+    }
+    return soloTable;
+  }, [isMultiplayer, mpRoom?.table, viewerSeat, soloTable]);
+
+  const activeWbStrokes = isMultiplayer
+    ? (mpRoom?.whiteboardStrokes ?? [])
+    : soloWbStrokes;
+
   const mountRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
+  const parlorWorldRef = useRef<ParlorWorld | null>(null);
+  const wbStrokesRef = useRef<readonly WhiteboardStroke[]>(activeWbStrokes);
+  wbStrokesRef.current = activeWbStrokes;
+  const liveWbStrokeRef = useRef<WhiteboardStroke | null>(liveWbStroke);
+  liveWbStrokeRef.current = liveWbStroke;
   const tableRef = useRef<PokerTableState>(table);
   tableRef.current = table;
-  const highRollerRef = useRef(highRoller);
-  highRollerRef.current = highRoller;
+  const highRollerRef = useRef(activeHighRoller);
+  highRollerRef.current = activeHighRoller;
   const fourColorRef = useRef(fourColorDeck);
   fourColorRef.current = fourColorDeck;
   const topDownRef = useRef(topDownFocus);
@@ -621,6 +774,26 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
   showFeedRef.current = showActionFeed;
   const mobileFunRef = useRef(mobileFunOpen);
   mobileFunRef.current = mobileFunOpen;
+
+  // Repaint 3D parlor back-wall whiteboard whenever strokes or live stroke preview update
+  useEffect(() => {
+    parlorWorldRef.current?.redrawWhiteboard(activeWbStrokes, liveWbStroke);
+  }, [activeWbStrokes, liveWbStroke]);
+
+  // Lightweight ClientRoomState adapter for RoomMediaDock in Multiplayer Poker mode
+  const mediaRoomAdapter = useMemo<ClientRoomState | null>(() => {
+    if (!isMultiplayer || !mpRoom) return null;
+    return {
+      roomCode: mpRoom.code || roomCode || '',
+      viewerGuestId: mpRoom.viewerGuestId,
+      viewerName: mpRoom.viewerName || playerName || 'You',
+      viewerSeat: mpRoom.viewerSeat,
+      music: mpRoom.music,
+      watch: mpRoom.watch,
+      voiceParticipants: mpRoom.voiceParticipants,
+      whiteboardStrokes: mpRoom.whiteboardStrokes,
+    } as unknown as ClientRoomState;
+  }, [isMultiplayer, mpRoom, roomCode, playerName]);
 
   // Track exact settled Session P&L & Hands Won per hand
   const handStartChipsRef = useRef<number>(2000);
@@ -646,7 +819,7 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
   useEffect(() => {
     const clean = playerName.trim();
     if (!clean) return;
-    setTable((cur) => {
+    setSoloTable((cur) => {
       if (cur.players[0].name === clean) return cur;
       const players = cur.players.map((p, i) => (i === 0 ? { ...p, name: clean } : p)) as typeof cur.players;
       return { ...cur, players };
@@ -763,18 +936,19 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
   const presetsRef = useRef(raisePresets);
   presetsRef.current = raisePresets;
 
-  // Dramatic 1050ms street-by-street All-In Runout cadence!
+  // Dramatic 1050ms street-by-street All-In Runout cadence (Solo mode only; server drives Multiplayer!)
   useEffect(() => {
-    if (!table.isAllInRunout || table.street === 'showdown') return undefined;
+    if (isMultiplayer || !table.isAllInRunout || table.street === 'showdown') return undefined;
     const timer = window.setTimeout(() => {
-      setTable((cur) => advancePokerRunoutStreet(cur));
+      setSoloTable((cur) => advancePokerRunoutStreet(cur));
     }, 1050);
     return () => window.clearTimeout(timer);
-  }, [table.isAllInRunout, table.street, table.handNumber]);
+  }, [isMultiplayer, table.isAllInRunout, table.street, table.handNumber]);
 
-  // Bot turn scheduler (auto-accelerates to 210ms when player folds!)
+  // Bot turn scheduler (Solo mode only; auto-accelerates to 210ms when player folds!)
   useEffect(() => {
     if (
+      isMultiplayer ||
       table.street === 'showdown' ||
       table.isAllInRunout ||
       table.actionSeat === null ||
@@ -786,7 +960,7 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
     const playerFolded = table.players[0].folded;
     const delay = playerFolded ? 210 : 620 + Math.floor(Math.random() * 440);
     const timer = window.setTimeout(() => {
-      setTable((cur) => {
+      setSoloTable((cur) => {
         if (cur.street === 'showdown' || cur.isAllInRunout || cur.actionSeat !== actingSeat) {
           return cur;
         }
@@ -795,7 +969,7 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
       });
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [table.street, table.isAllInRunout, table.actionSeat, table.lastEvent.id, table.players]);
+  }, [isMultiplayer, table.street, table.isAllInRunout, table.actionSeat, table.lastEvent.id, table.players]);
 
   // Re-sync 3D card face materials immediately when 4-Color Deck is toggled
   useEffect(() => {
@@ -874,23 +1048,39 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
     }
   }, [table]);
 
-  const handlePlayerAction = useCallback((kind: 'fold' | 'check' | 'call' | 'raise', amount?: number) => {
-    setTable((cur) => applyPokerAction(cur, 0, { kind, amount }));
-  }, []);
+  const handlePlayerAction = useCallback(
+    (kind: 'fold' | 'check' | 'call' | 'raise', amount?: number) => {
+      if (isMultiplayer) {
+        void mp.sendAction({ kind, amount });
+        return;
+      }
+      setSoloTable((cur) => applyPokerAction(cur, 0, { kind, amount }));
+    },
+    [isMultiplayer, mp],
+  );
 
   const handleDealNext = useCallback(() => {
+    if (isMultiplayer) {
+      if (tableRef.current.players[0].chips < tableRef.current.bigBlind) {
+        void mp.sendRebuy();
+      } else {
+        void mp.sendNextHand();
+      }
+      return;
+    }
     const rebuyAmt = highRollerRef.current ? 10000 : 2000;
-    setTable((cur) =>
+    setSoloTable((cur) =>
       startNextPokerHand(cur, Math.random, {
         autoRebuyBots: true,
         rebuyPlayerTo: cur.players[0].chips < cur.bigBlind ? rebuyAmt : undefined,
       }),
     );
-  }, []);
+  }, [isMultiplayer, mp]);
 
   const handleFastForward = useCallback(() => {
+    if (isMultiplayer) return;
     soundEngine.playCardDeal(0);
-    setTable((cur) => {
+    setSoloTable((cur) => {
       let next = cur;
       let guard = 0;
       while (next.street !== 'showdown' && guard < 80) {
@@ -906,7 +1096,7 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
       }
       return next;
     });
-  }, []);
+  }, [isMultiplayer]);
 
   // Full Casino Keyboard Hotkeys (Escape ONLY closes drawers/Look-Down — NEVER leaves table!)
   useEffect(() => {
@@ -1000,6 +1190,10 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
 
   const handleToggleStakes = useCallback(() => {
     soundEngine.playSelect();
+    if (isMultiplayer) {
+      void mp.sendToggleStakes();
+      return;
+    }
     const next = !highRoller;
     lastEventIdRef.current = -1;
     settledHandKeyRef.current = '';
@@ -1008,7 +1202,7 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
     setHandsWon(0);
     const startChips = next ? 10000 : 2000;
     handStartChipsRef.current = startChips;
-    setTable(
+    setSoloTable(
       createInitialPokerTable({
         playerName: playerName || 'You',
         startingChips: startChips,
@@ -1016,7 +1210,64 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
         bigBlind: next ? 200 : 50,
       }),
     );
-  }, [highRoller, playerName]);
+  }, [isMultiplayer, mp, highRoller, playerName]);
+
+  const handleInviteFriends = useCallback(async () => {
+    if (inviteBusy) return;
+    soundEngine.playSelect();
+    setInviteBusy(true);
+    try {
+      const created = await createPokerRoom(playerName || 'You', highRollerRef.current);
+      const inviteUrl = `${window.location.origin}/poker/${created.code}`;
+      onEnterPokerRoom?.(created.code);
+      try {
+        await navigator.clipboard.writeText(inviteUrl);
+        showToast(`Room ${created.code} created — invite link copied!`);
+      } catch {
+        showToast(`Room ${created.code} created — share ${inviteUrl}`);
+      }
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to create poker room.', true);
+    } finally {
+      setInviteBusy(false);
+    }
+  }, [inviteBusy, onEnterPokerRoom, playerName, showToast]);
+
+  const handleCopyInviteLink = useCallback(async () => {
+    if (!roomCode) return;
+    soundEngine.playSelect();
+    const url = `${window.location.origin}/poker/${roomCode.toUpperCase()}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast(`Invite link copied for Room ${roomCode.toUpperCase()}!`);
+    } catch {
+      showToast(url);
+    }
+  }, [roomCode, showToast]);
+
+  const handleWhiteboardStroke = useCallback(
+    (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) => {
+      if (isMultiplayer) {
+        mp.sendWhiteboardStroke(stroke);
+        return;
+      }
+      const full: WhiteboardStroke = {
+        ...stroke,
+        guestId: 'poker-local-player',
+        name: playerName || 'You',
+      };
+      setSoloWbStrokes((prev) => [...prev.slice(-349), full]);
+    },
+    [isMultiplayer, mp, playerName],
+  );
+
+  const handleWhiteboardClear = useCallback(() => {
+    if (isMultiplayer) {
+      mp.sendWhiteboardClear();
+      return;
+    }
+    setSoloWbStrokes([]);
+  }, [isMultiplayer, mp]);
 
   const handleToggleFourColor = useCallback(() => {
     soundEngine.playSelect();
@@ -1031,29 +1282,47 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
     });
   }, []);
 
-  const handleSlapOpponent = useCallback((seat: 1 | 2 | 3) => {
-    const side = SEAT_TO_CHAOS_SIDE[seat];
-    soundEngine.playSlap();
-    chaosSystemRef.current?.launchSlap('bottom', side, () => {
-      soundEngine.playBonk();
-    });
-  }, []);
+  const handleSlapOpponent = useCallback(
+    (seat: 1 | 2 | 3) => {
+      const side = SEAT_TO_CHAOS_SIDE[seat];
+      soundEngine.playSlap();
+      chaosSystemRef.current?.launchSlap('bottom', side, () => {
+        soundEngine.playBonk();
+      });
+      if (isMultiplayer) {
+        mp.sendChaosEvent({ kind: 'slap', targetSeat: relToServerSeat(seat, viewerSeatRef.current) });
+      }
+    },
+    [isMultiplayer, mp],
+  );
 
-  const handleThrowProp = useCallback((kind: 'cash' | 'slipper' | 'pie') => {
-    const activeOpps = ([2, 1, 3] as const).filter((s) => !tableRef.current.players[s].folded);
-    const targetSeat = activeOpps[Math.floor(Math.random() * activeOpps.length)] ?? 2;
-    const side = SEAT_TO_CHAOS_SIDE[targetSeat];
-    soundEngine.playYeet();
-    chaosSystemRef.current?.launchProp(kind, 'bottom', side, null, () => {
-      soundEngine.playBonk();
-    });
-  }, []);
+  const handleThrowProp = useCallback(
+    (kind: 'cash' | 'slipper' | 'pie') => {
+      const activeOpps = ([2, 1, 3] as const).filter((s) => !tableRef.current.players[s].folded);
+      const targetSeat = activeOpps[Math.floor(Math.random() * activeOpps.length)] ?? 2;
+      const side = SEAT_TO_CHAOS_SIDE[targetSeat];
+      soundEngine.playYeet();
+      chaosSystemRef.current?.launchProp(kind, 'bottom', side, null, () => {
+        soundEngine.playBonk();
+      });
+      if (isMultiplayer) {
+        mp.sendChaosEvent({
+          kind,
+          targetSeat: relToServerSeat(targetSeat, viewerSeatRef.current),
+        });
+      }
+    },
+    [isMultiplayer, mp],
+  );
 
   const handleTableSlam = useCallback(() => {
     soundEngine.playTableSlam();
     chaosSystemRef.current?.triggerTableSlam();
     burstSystemRef.current?.spawnBurst(new THREE.Vector3(0, 0.25, 0), 0xf6c96e, 20, 'slam');
-  }, []);
+    if (isMultiplayer) {
+      mp.sendChaosEvent({ kind: 'table_slam', targetSeat: null });
+    }
+  }, [isMultiplayer, mp]);
 
   // ============================================================================
   // Mount Filmic 3D Kowloon VR Poker Parlor Scene (ACESFilmic Calibrated Rig)
@@ -1138,6 +1407,8 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
       },
     });
     scene.add(parlorWorld.group);
+    parlorWorldRef.current = parlorWorld;
+    parlorWorld.redrawWhiteboard(wbStrokesRef.current, liveWbStrokeRef.current);
 
     // 2. Calibrated 5-Light Filmic Casino Rig (Color Grader Bible)
     const keyDirLight = new THREE.DirectionalLight(0xfff0d8, isPotato ? 2.4 : 2.15);
@@ -1809,7 +2080,7 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
       }
       prevSyncedState = st;
 
-      // 1. Center 5 Community Cards (staggered 95ms on Flop!)
+      // 1. Center 5 Community Cards — tilted cleanly UP toward the seated player camera!
       const comCount = st.community.length;
       let newComOrder = 0;
       for (let i = 0; i < comCount; i += 1) {
@@ -1825,10 +2096,10 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
           handPrefix,
           card,
           true,
-          [x, 0.032, -0.15],
-          [0, 0, 0],
+          [x, 0.44, -0.18],
+          [0.56, 0, 0],
           isShowdown && winIds.has(card.id),
-          1.08,
+          1.14,
           delay,
         );
       }
@@ -1848,10 +2119,10 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
           handPrefix,
           myP.holeCards[0]!,
           true,
-          [-0.58, 0.44, 2.75],
-          [0.52, 0.09, 0],
+          [-0.58, 0.48, 2.68],
+          [0.62, 0.09, 0],
           isShowdown && winIds.has(myP.holeCards[0]!.id),
-          1.16,
+          1.18,
           d0,
         );
         upsertCardEntry(
@@ -1859,15 +2130,15 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
           handPrefix,
           myP.holeCards[1]!,
           true,
-          [0.58, 0.44, 2.75],
-          [0.52, -0.09, 0],
+          [0.58, 0.48, 2.68],
+          [0.62, -0.09, 0],
           isShowdown && winIds.has(myP.holeCards[1]!.id),
-          1.16,
+          1.18,
           d1,
         );
       }
 
-      // 3. Opponent Hole Cards (face-down during play; flip face-up immediately on Showdown OR All-In Runout!)
+      // 3. Opponent Hole Cards (flat face-down during play; lifted & tilted toward player at Showdown / All-In Runout!)
       const oppSpecs: Array<{
         seat: 1 | 2 | 3;
         positions: [[number, number], [number, number]];
@@ -1881,24 +2152,41 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
         (isShowdown || st.isAllInRunout) && st.players.filter((p) => !p.folded).length > 1;
       for (const spec of oppSpecs) {
         const opp = st.players[spec.seat];
-        if (opp.folded || opp.holeCards.length < 2) continue;
-        opp.holeCards.forEach((card, idx) => {
+        const cardCount = Math.max(opp.holeCards.length, opp.holeCardCount ?? 0);
+        if (opp.folded || cardCount < 2) continue;
+        for (let idx = 0; idx < 2; idx += 1) {
+          const card = opp.holeCards[idx] ?? null;
+          const showFace = revealAll && card !== null;
           const [cx, cz] = spec.positions[idx]!;
           const key = `${handPrefix}:seat-${spec.seat}-${idx}`;
           seenKeys.add(key);
           const d = !cardEntryMap.has(key) ? dealOrder++ * 0.075 : 0;
+          const pos: [number, number, number] = showFace ? [cx, 0.36, cz] : [cx, 0.032, cz];
+          const rot: [number, number, number] = showFace
+            ? [
+                0.48,
+                spec.seat === 2
+                  ? idx === 0
+                    ? -0.06
+                    : 0.06
+                  : spec.seat === 3
+                    ? 0.28
+                    : -0.28,
+                0,
+              ]
+            : [0, spec.rotY + (idx === 0 ? -0.08 : 0.08), 0];
           upsertCardEntry(
             key,
             handPrefix,
-            revealAll ? card : null,
-            revealAll,
-            [cx, 0.032, cz],
-            [0, spec.rotY + (idx === 0 ? -0.08 : 0.08), 0],
-            isShowdown && revealAll && winIds.has(card.id),
-            0.88,
+            showFace ? card : null,
+            showFace,
+            pos,
+            rot,
+            isShowdown && showFace && card !== null && winIds.has(card.id),
+            showFace ? 0.98 : 0.88,
             d,
           );
-        });
+        }
       }
 
       // Folded cards slide face-down into the muck; previous-hand cards clear immediately!
@@ -1979,7 +2267,7 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
     syncSceneCardsRef.current = syncPoker3DScene;
     syncPoker3DScene(tableRef.current);
 
-    // Click any 3D VR avatar directly to slap them!
+    // Click the 3D back-wall Whiteboard to draw, or click any 3D VR avatar directly to slap them!
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
     const handleCanvasClick = (e: MouseEvent) => {
@@ -1987,6 +2275,12 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
       ndc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
       ndc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
       raycaster.setFromCamera(ndc, camera);
+      const wbHits = raycaster.intersectObject(parlorWorld.whiteboardMesh, false);
+      if (wbHits.length > 0) {
+        soundEngine.playSelect();
+        setWhiteboardOpen(true);
+        return;
+      }
       const hits = raycaster.intersectObjects(chaosSys.avatarHitProxies, false);
       const side = hits[0]?.object?.userData?.chaosSide as ChaosSide | undefined;
       if (side === 'top' || side === 'left' || side === 'right') {
@@ -1994,7 +2288,22 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
         chaosSys.launchSlap('bottom', side, () => soundEngine.playBonk());
       }
     };
+    let lastHoverCheck = 0;
+    const handleCanvasMove = (e: PointerEvent) => {
+      const now = performance.now();
+      if (now - lastHoverCheck < 50) return;
+      lastHoverCheck = now;
+      const rect = renderer.domElement.getBoundingClientRect();
+      ndc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      ndc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+      raycaster.setFromCamera(ndc, camera);
+      const wbHit = raycaster.intersectObject(parlorWorld.whiteboardMesh, false).length > 0;
+      parlorWorld.setWhiteboardHover(wbHit);
+      const avHit = !wbHit && raycaster.intersectObjects(chaosSys.avatarHitProxies, false).length > 0;
+      renderer.domElement.style.cursor = wbHit || avHit ? 'pointer' : '';
+    };
     renderer.domElement.addEventListener('click', handleCanvasClick);
+    renderer.domElement.addEventListener('pointermove', handleCanvasMove);
 
     // Measure .pk-bottom-dock dynamically & apply camera.setViewOffset so hole cards & pot sit cleanly ABOVE the dock!
     const updateSize = () => {
@@ -2180,8 +2489,10 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
       window.cancelAnimationFrame(rafId);
       ro.disconnect();
       renderer.domElement.removeEventListener('click', handleCanvasClick);
+      renderer.domElement.removeEventListener('pointermove', handleCanvasMove);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLoss);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+      parlorWorldRef.current = null;
       for (const entry of cardEntryMap.values()) {
         entry.shadowMat.dispose();
       }
@@ -2251,6 +2562,94 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
         </div>
 
         <div className="pk-topbar__right">
+          {/* Full Parlor Media Suite: Watch Together, Table Music, Voice Chat & Live Camera */}
+          <Suspense fallback={null}>
+            {isMultiplayer && mediaRoomAdapter && roomCode ? (
+              <RoomMediaDock
+                roomCode={roomCode.toUpperCase()}
+                roomState={mediaRoomAdapter}
+                connectionState={mp.connectionState === 'disconnected' ? 'error' : mp.connectionState}
+                musicError={mp.musicError}
+                clearMusicError={mp.clearMusicError}
+                watchError={mp.watchError}
+                clearWatchError={mp.clearWatchError}
+                sendMusicSet={mp.sendMusicSet}
+                sendMusicControl={mp.sendMusicControl}
+                sendMusicStreamRequest={mp.sendMusicStreamRequest}
+                sendMusicSignal={mp.sendMusicSignal}
+                sendWatchSet={mp.sendWatchSet}
+                sendWatchControl={mp.sendWatchControl}
+                sendWatchStreamRequest={mp.sendWatchStreamRequest}
+                sendWatchSignal={mp.sendWatchSignal}
+                sendVoiceJoin={mp.sendVoiceJoin}
+                sendVoiceLeave={mp.sendVoiceLeave}
+                sendVoiceMute={mp.sendVoiceMute}
+                sendVoiceSignal={mp.sendVoiceSignal}
+                sendVoiceAudio={mp.sendVoiceAudio}
+                setMediaHandlers={mp.setMediaHandlers}
+                onVoiceBridgeChange={setVoiceBridge}
+              />
+            ) : (
+              <PokerParlorMediaDock playerName={playerName || 'You'} />
+            )}
+          </Suspense>
+
+          <button
+            type="button"
+            className={`pk-btn ${whiteboardOpen ? 'is-active' : ''}`}
+            onClick={() => {
+              soundEngine.playSelect();
+              setWhiteboardOpen(true);
+            }}
+            title="Open Interactive Parlor Whiteboard (or click the wall board!)"
+          >
+            <Pencil size={13} />
+            <span>Board</span>
+          </button>
+
+          {isMultiplayer && roomCode ? (
+            <>
+              <button
+                type="button"
+                className="pk-btn pk-btn--room-code"
+                onClick={() => void handleCopyInviteLink()}
+                title="Copy multiplayer invite link for friends"
+              >
+                <Copy size={12} />
+                <span>{roomCode.toUpperCase()}</span>
+              </button>
+              {mpRoom && (
+                <span className="pk-pill pk-pill--humans pk-pill--hide-sm">
+                  {mpRoom.humanCount}/4 Humans
+                </span>
+              )}
+            </>
+          ) : (
+            <button
+              type="button"
+              className="pk-btn pk-btn--invite"
+              disabled={inviteBusy}
+              onClick={() => void handleInviteFriends()}
+              title="Create a live Multiplayer Poker Room & copy invite link for friends"
+            >
+              <Users size={13} />
+              <span>{inviteBusy ? 'Creating…' : 'Invite Friends'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`pk-btn ${settingsOpen ? 'is-active' : ''}`}
+            onClick={() => {
+              soundEngine.playSelect();
+              setSettingsOpen(true);
+            }}
+            title="Table & Graphics Settings"
+            aria-label="Table Settings"
+          >
+            <SlidersHorizontal size={13} />
+          </button>
+
           <button
             type="button"
             className={`pk-btn ${fourColorDeck ? 'is-active' : ''}`}
@@ -2262,12 +2661,12 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
           </button>
           <button
             type="button"
-            className={`pk-btn ${highRoller ? 'is-active' : ''}`}
+            className={`pk-btn ${activeHighRoller ? 'is-active' : ''}`}
             onClick={handleToggleStakes}
             title="Switch between Street (25/50) and High Roller (100/200) blinds"
           >
             <Sparkles size={13} />
-            <span>{highRoller ? 'High Roller' : 'Street 25/50'}</span>
+            <span>{activeHighRoller ? 'High Roller' : 'Street 25/50'}</span>
           </button>
           <button
             type="button"
@@ -2466,6 +2865,15 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
               showCards && table.community.length >= 3
                 ? evaluateBestHand([...p.holeCards, ...table.community])
                 : null;
+            const serverSeat = relToServerSeat(seatIdx, viewerSeat);
+            const oppGuestId =
+              p.guestId ?? mpRoom?.seats.find((s) => s.seat === serverSeat)?.guestId ?? null;
+            const oppVideoStream = oppGuestId
+              ? voiceBridge.videoStreamsByGuestId[oppGuestId]
+              : undefined;
+            const oppVoiceEntry = oppGuestId
+              ? mpRoom?.voiceParticipants.find((vp) => vp.guestId === oppGuestId)
+              : undefined;
             return (
               <div
                 key={seatIdx}
@@ -2498,6 +2906,19 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
                     </span>
                   )}
                 </div>
+                {oppVideoStream && oppGuestId && (
+                  <div className="pk-seat-badge__cam">
+                    <Suspense fallback={null}>
+                      <AvatarVideoBubble
+                        stream={oppVideoStream}
+                        name={p.name}
+                        isSpeaking={voiceBridge.speakingGuestIds.has(oppGuestId)}
+                        isMuted={Boolean(oppVoiceEntry?.muted)}
+                        position={posClass}
+                      />
+                    </Suspense>
+                  </div>
+                )}
                 {showCards && (
                   <div className="pk-seat-badge__reveal">
                     <div className="pk-seat-badge__cards">
@@ -2635,7 +3056,7 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
                     {me.chips < table.bigBlind ? <RefreshCw size={15} /> : <RotateCw size={15} />}
                     <span>
                       {me.chips < table.bigBlind
-                        ? `Rebuy $${(highRoller ? 10000 : 2000).toLocaleString()} & Deal Next`
+                        ? `Rebuy $${(activeHighRoller ? 10000 : 2000).toLocaleString()} & Deal Next`
                         : 'Deal Next Hand (Space)'}
                     </span>
                   </button>
@@ -2753,7 +3174,7 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
                       ? `${table.players[table.actionSeat].name} is thinking…`
                       : 'Dealing board…'}
                   </span>
-                  {me.folded && (
+                  {!isMultiplayer && me.folded && (
                     <button
                       type="button"
                       className="pk-act-btn pk-act-btn--fast"
@@ -2769,7 +3190,53 @@ export function PokerVRTable({ playerName, onGoHome }: PokerVRTableProps) {
             </div>
           </div>
         </div>
+
+        {/* Multiplayer Self Camera Bubble (Solo mode mounts its own inside PokerParlorMediaDock) */}
+        {isMultiplayer &&
+          mpRoom?.viewerGuestId &&
+          voiceBridge.videoStreamsByGuestId[mpRoom.viewerGuestId] && (
+            <div className="pk-self-cam-bubble">
+              <Suspense fallback={null}>
+                <AvatarVideoBubble
+                  stream={voiceBridge.videoStreamsByGuestId[mpRoom.viewerGuestId]!}
+                  name={playerName || 'You'}
+                  isSelf
+                  isSpeaking={voiceBridge.speakingGuestIds.has(mpRoom.viewerGuestId)}
+                  position="bottom"
+                />
+              </Suspense>
+            </div>
+          )}
+
+        {/* Toast for Invite Link Copied / Multiplayer Errors */}
+        {(toastMsg || mp.error) && (
+          <div
+            className={`pk-invite-toast ${toastMsg?.isError || (!toastMsg && mp.error) ? 'is-error' : ''}`}
+            role="status"
+          >
+            {toastMsg ? toastMsg.text : mp.error}
+          </div>
+        )}
       </div>
+
+      {/* Interactive Parlor Whiteboard & Table Settings Modals */}
+      <Suspense fallback={null}>
+        {whiteboardOpen && (
+          <WhiteboardOverlay
+            open={whiteboardOpen}
+            strokes={activeWbStrokes}
+            localGuestId={mpRoom?.viewerGuestId ?? 'poker-local-player'}
+            localName={playerName || 'You'}
+            onStroke={handleWhiteboardStroke}
+            onLiveStrokePreview={setLiveWbStroke}
+            onClear={handleWhiteboardClear}
+            onClose={() => setWhiteboardOpen(false)}
+          />
+        )}
+        {settingsOpen && (
+          <TableSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+        )}
+      </Suspense>
     </div>
   );
 }

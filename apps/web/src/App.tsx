@@ -69,8 +69,15 @@ function parseRoomCodeFromPath(pathname: string): string | null {
   return match ? match[1]!.toUpperCase() : null;
 }
 
-function isPokerPath(pathname: string): boolean {
-  return /^\/poker\/?$/i.test(pathname);
+function parsePokerRoute(pathname: string): { active: boolean; roomCode: string | null } {
+  const withCode = /^\/poker\/([A-Za-z0-9]{4,8})\/?$/i.exec(pathname);
+  if (withCode) {
+    return { active: true, roomCode: withCode[1]!.toUpperCase() };
+  }
+  if (/^\/poker\/?$/i.test(pathname)) {
+    return { active: true, roomCode: null };
+  }
+  return { active: false, roomCode: null };
 }
 
 function parseInitialSeedParams(): { seed: string | null; ruleset: RulesetId | null } {
@@ -116,7 +123,12 @@ function MahjongNowApp({
   const [roomCode, setRoomCode] = useState<string | null>(() =>
     parseRoomCodeFromPath(window.location.pathname),
   );
-  const [pokerMode, setPokerMode] = useState<boolean>(() => isPokerPath(window.location.pathname));
+  const [pokerMode, setPokerMode] = useState<boolean>(
+    () => parsePokerRoute(window.location.pathname).active,
+  );
+  const [pokerRoomCode, setPokerRoomCode] = useState<string | null>(
+    () => parsePokerRoute(window.location.pathname).roomCode,
+  );
   const [hydratedRoom, setHydratedRoom] = useState<ClientRoomState | null>(null);
   const [activeRoomRuleset, setActiveRoomRuleset] = useState<RulesetId | null>(null);
   const [initialSeed, setInitialSeed] = useState<string | null>(() => parseInitialSeedParams().seed);
@@ -248,7 +260,9 @@ function MahjongNowApp({
       setHydratedRoom(null);
       setActiveRoomRuleset(null);
       setRoomCode(parseRoomCodeFromPath(window.location.pathname));
-      setPokerMode(isPokerPath(window.location.pathname));
+      const pokerRoute = parsePokerRoute(window.location.pathname);
+      setPokerMode(pokerRoute.active);
+      setPokerRoomCode(pokerRoute.roomCode);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -350,9 +364,33 @@ function MahjongNowApp({
     setActiveRoomRuleset(null);
     setLandingError(null);
     window.history.pushState({}, '', '/poker');
+    setPokerRoomCode(null);
     setPokerMode(true);
     void loadPokerVRTable().catch(() => {});
   }, [setPractice]);
+
+  const navigateToPokerRoom = useCallback(
+    (code: string) => {
+      const upper = code.trim().toUpperCase();
+      if (!upper) return;
+      setPractice(false);
+      if (pendingSolo.current) {
+        pendingSolo.current.abort();
+        pendingSolo.current = null;
+        setBusyMode(null);
+      }
+      setShowPractice(false);
+      setRoomCode(null);
+      setHydratedRoom(null);
+      setActiveRoomRuleset(null);
+      setLandingError(null);
+      window.history.pushState({}, '', `/poker/${upper}`);
+      setPokerRoomCode(upper);
+      setPokerMode(true);
+      void loadPokerVRTable().catch(() => {});
+    },
+    [setPractice],
+  );
 
   const handlePrefetchPoker = useCallback(() => {
     if (!shouldPrefetchOnNetwork()) return;
@@ -363,6 +401,7 @@ function MahjongNowApp({
     window.history.pushState({}, '', '/');
     setRoomCode(null);
     setPokerMode(false);
+    setPokerRoomCode(null);
     setHydratedRoom(null);
     setActiveRoomRuleset(null);
     setLandingError(null);
@@ -615,7 +654,12 @@ function MahjongNowApp({
             </div>
           }
         >
-          <PokerVRTable playerName={guestName} onGoHome={navigateHome} />
+          <PokerVRTable
+            playerName={guestName}
+            roomCode={pokerRoomCode}
+            onEnterPokerRoom={navigateToPokerRoom}
+            onGoHome={navigateHome}
+          />
         </Suspense>
       ) : practice && !roomCode ? (
         <Suspense fallback={<div className="mj-loading-screen">Dealing…</div>}>

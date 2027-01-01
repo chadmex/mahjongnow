@@ -26,6 +26,10 @@
     "./coach": {
       "types": "./dist/coach.d.ts",
       "import": "./dist/coach.js"
+    },
+    "./poker": {
+      "types": "./dist/poker.d.ts",
+      "import": "./dist/poker.js"
     }
   },
   "scripts": {

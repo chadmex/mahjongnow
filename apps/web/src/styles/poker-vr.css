@@ -33,8 +33,24 @@
 .pk-topbar__right {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
+}
+
+.pk-topbar__right {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding-bottom: 1px;
+}
+
+.pk-topbar__right::-webkit-scrollbar {
+  display: none;
+}
+
+.pk-topbar__right > * {
+  flex-shrink: 0;
 }
 
 .pk-brand {
@@ -148,6 +164,74 @@
   background: rgba(212, 166, 83, 0.22);
   border-color: #f2cb72;
   color: #fff6e0;
+}
+
+.pk-btn--invite {
+  background: linear-gradient(180deg, #d89b38 0%, #9f6a1a 100%);
+  border-color: rgba(254, 240, 138, 0.65);
+  color: #191005;
+  box-shadow: 0 2px 10px rgba(216, 155, 56, 0.25);
+}
+
+.pk-btn--invite:hover:not(:disabled) {
+  background: linear-gradient(180deg, #e5ab48 0%, #b27821 100%);
+  border-color: #fef08a;
+  color: #120b03;
+}
+
+.pk-btn--room-code {
+  background: rgba(22, 101, 52, 0.36);
+  border-color: rgba(110, 231, 183, 0.55);
+  color: #d1fae5;
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.pk-btn--room-code:hover:not(:disabled) {
+  background: rgba(22, 128, 66, 0.52);
+  border-color: #6ee7b7;
+}
+
+.pk-pill--humans {
+  background: rgba(22, 163, 74, 0.16);
+  border-color: rgba(110, 231, 183, 0.4);
+  color: #bbf7d0;
+}
+
+.pk-self-cam-bubble {
+  position: absolute;
+  bottom: 138px;
+  left: 16px;
+  z-index: 26;
+  pointer-events: auto;
+}
+
+.pk-seat-badge__cam {
+  margin-top: 4px;
+  display: flex;
+  justify-content: center;
+}
+
+.pk-invite-toast {
+  position: absolute;
+  top: 56px;
+  right: 14px;
+  z-index: 35;
+  padding: 8px 14px;
+  border-radius: 9px;
+  background: rgba(16, 62, 40, 0.95);
+  border: 1px solid rgba(110, 231, 183, 0.65);
+  color: #ecfdf5;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.pk-invite-toast.is-error {
+  background: rgba(110, 22, 22, 0.95);
+  border-color: rgba(252, 165, 165, 0.65);
+  color: #fee2e2;
 }
 
 .pk-stage {
@@ -1097,6 +1181,10 @@
   }
   .pk-topbar .pk-pill--hide-sm {
     display: none;
+  }
+  .pk-self-cam-bubble {
+    bottom: 166px;
+    left: 10px;
   }
 }
 
