@@ -55,6 +55,8 @@ interface LandingViewProps {
   onPractice?: () => void;
   onPlaySolo: () => Promise<void>;
   onCreatePrivate: () => Promise<void>;
+  onPlayPokerVR?: () => void;
+  onPrefetchPoker?: () => void;
   onStartCageMatch?: () => Promise<void>;
   onReplaySeed?: (seed: string, rulesetId?: RulesetId) => Promise<void>;
   onPrefetchGame?: () => void;
@@ -105,6 +107,8 @@ export function LandingView({
   onPractice,
   onPlaySolo,
   onCreatePrivate,
+  onPlayPokerVR,
+  onPrefetchPoker,
   onStartCageMatch,
   onReplaySeed,
   onPrefetchGame,
@@ -398,6 +402,35 @@ export function LandingView({
                 </span>
               </span>
             </button>
+
+            {onPlayPokerVR && (
+              <button
+                type="button"
+                className="mj-tile-cta mj-tile-cta--poker"
+                disabled={busyMode !== null}
+                onPointerEnter={onPrefetchPoker}
+                onTouchStart={onPrefetchPoker}
+                onClick={() => {
+                  soundEngine.playDiscard();
+                  onPlayPokerVR();
+                }}
+              >
+                <span className="mj-tile-cta__glyph" aria-hidden="true">
+                  <span className="mj-tile-cta__corner">A</span>
+                  <strong>♠</strong>
+                </span>
+                <span className="mj-tile-cta__copy">
+                  <strong>{t('VR Poker', 'VR Poker', 'VR 德州撲克')}</strong>
+                  <span>
+                    {t(
+                      'Texas Hold’em · 3D Parlor',
+                      'Texas Hold’em · Parlor 3D',
+                      '3D 雀館德州撲克即時開局',
+                    )}
+                  </span>
+                </span>
+              </button>
+            )}
           </div>
 
           {onPractice && (busyMode === 'solo' || !busyMode) && (

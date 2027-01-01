@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ResolvedGraphicsTier } from '../../lib/graphicsTier';
 
 const SCRATCH_UP_AXIS = new THREE.Vector3(0, 1, 0);
 const SCRATCH_BOUNCE_DIR = new THREE.Vector3();
@@ -239,10 +240,28 @@ function tagSide(obj: THREE.Object3D, side: ChaosSide) {
   });
 }
 
-function makeVrMitten(color = 0xfff8ee): THREE.Group {
+function makeVrMitten(color = 0xfff8ee, isRich = true): THREE.Group {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.04 });
-  const cuffMat = new THREE.MeshStandardMaterial({ color: 0x222226, roughness: 0.6 });
+  const mat = isRich
+    ? new THREE.MeshPhysicalMaterial({
+        color,
+        roughness: 0.52,
+        metalness: 0.0,
+        sheen: 0.55,
+        sheenRoughness: 0.65,
+        sheenColor: new THREE.Color(0xfff8ee),
+        clearcoat: 0.12,
+        clearcoatRoughness: 0.38,
+      })
+    : new THREE.MeshStandardMaterial({ color, roughness: 0.48, metalness: 0.02 });
+  const cuffMat = isRich
+    ? new THREE.MeshPhysicalMaterial({
+        color: 0x26262c,
+        roughness: 0.82,
+        sheen: 0.5,
+        sheenRoughness: 0.72,
+      })
+    : new THREE.MeshStandardMaterial({ color: 0x26262c, roughness: 0.64 });
 
   const palm = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), mat);
   palm.scale.set(1.0, 0.72, 1.15);
@@ -1291,11 +1310,16 @@ function applyStyleToRig(rig: VrAvatarRig, style: VrAvatarStyle): void {
   disposeGroupChildren(rig.faceAccGroup);
   rig.propeller = null;
 
-  // 1. Hat drip!
+  // 1. Hat drip (glossy Pixar figurine PBR + woven straw sheen + polished brass/steel)!
   if (style.hat === 'propeller') {
     const cap = new THREE.Mesh(
-      new THREE.SphereGeometry(1.0, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
-      new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.52 }),
+      new THREE.SphereGeometry(1.0, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      new THREE.MeshPhysicalMaterial({
+        color: 0x2563eb,
+        roughness: 0.38,
+        clearcoat: 0.65,
+        clearcoatRoughness: 0.22,
+      }),
     );
     cap.position.y = -0.7;
     rig.hatGroup.add(cap);
@@ -1304,34 +1328,55 @@ function applyStyleToRig(rig: VrAvatarRig, style: VrAvatarStyle): void {
     propPivot.position.set(0, 0.36, 0);
     const blade1 = new THREE.Mesh(
       new THREE.BoxGeometry(0.96, 0.05, 0.15),
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.32 }),
+      new THREE.MeshPhysicalMaterial({ color: 0xfacc15, roughness: 0.26, clearcoat: 0.7 }),
     );
     const blade2 = new THREE.Mesh(
       new THREE.BoxGeometry(0.15, 0.05, 0.96),
-      new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.32 }),
+      new THREE.MeshPhysicalMaterial({ color: 0xef4444, roughness: 0.26, clearcoat: 0.7 }),
     );
     propPivot.add(blade1, blade2);
     rig.hatGroup.add(propPivot);
     rig.propeller = propPivot;
   } else if (style.hat === 'straw') {
-    const hatMat = new THREE.MeshStandardMaterial({ color: 0xf7be2a, roughness: 0.55 });
-    const ribbonMat = new THREE.MeshStandardMaterial({ color: 0xc0392b, roughness: 0.5 });
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.54, 0.15, 18), hatMat);
+    const hatMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf7c336,
+      roughness: 0.78,
+      sheen: 0.48,
+      sheenRoughness: 0.72,
+      sheenColor: new THREE.Color(0xfff0be),
+    });
+    const ribbonMat = new THREE.MeshPhysicalMaterial({
+      color: 0xc0392b,
+      roughness: 0.58,
+      sheen: 0.65,
+      sheenColor: new THREE.Color(0xff9b8f),
+    });
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.54, 0.15, 20), hatMat);
     brim.position.y = -0.02;
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 1.02, 0.68, 16), hatMat);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 1.02, 0.68, 18), hatMat);
     crown.position.y = 0.34;
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(1.01, 1.03, 0.16, 16), ribbonMat);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(1.01, 1.03, 0.16, 18), ribbonMat);
     band.position.y = 0.09;
     rig.hatGroup.add(brim, crown, band);
   } else if (style.hat === 'cone') {
     const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(0.96, 1.65, 16),
-      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.48 }),
+      new THREE.ConeGeometry(0.96, 1.65, 18),
+      new THREE.MeshPhysicalMaterial({
+        color: 0x0ea5e9,
+        roughness: 0.36,
+        clearcoat: 0.65,
+        clearcoatRoughness: 0.22,
+      }),
     );
     cone.position.y = 0.66;
     const pom = new THREE.Mesh(
-      new THREE.SphereGeometry(0.26, 12, 10),
-      new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.38 }),
+      new THREE.SphereGeometry(0.26, 14, 12),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xf43f5e,
+        roughness: 0.62,
+        sheen: 0.7,
+        sheenColor: new THREE.Color(0xffb4c2),
+      }),
     );
     pom.position.y = 1.52;
     rig.hatGroup.add(cone, pom);
@@ -1345,16 +1390,21 @@ function applyStyleToRig(rig: VrAvatarRig, style: VrAvatarStyle): void {
   } else if (style.hat === 'crown') {
     const goldMat = new THREE.MeshStandardMaterial({
       color: 0xffcf33,
-      roughness: 0.22,
-      metalness: 0.85,
+      roughness: 0.18,
+      metalness: 0.92,
+      envMapIntensity: 1.45,
     });
-    const gemMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.18 });
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.78, 0.46, 12), goldMat);
+    const gemMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe11d48,
+      roughness: 0.12,
+      clearcoat: 1.0,
+    });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.78, 0.46, 14), goldMat);
     base.position.y = 0.18;
     rig.hatGroup.add(base);
     for (let i = 0; i < 6; i += 1) {
       const a = (i / 6) * Math.PI * 2;
-      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.46, 6), goldMat);
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.46, 8), goldMat);
       spike.position.set(Math.cos(a) * 0.74, 0.58, Math.sin(a) * 0.74);
       rig.hatGroup.add(spike);
     }
@@ -1364,11 +1414,12 @@ function applyStyleToRig(rig: VrAvatarRig, style: VrAvatarStyle): void {
   } else if (style.hat === 'pot') {
     // Loan Shark Shiny Metal Cooking Pot of Shame!
     const steel = new THREE.MeshStandardMaterial({
-      color: 0xd1d5db,
-      roughness: 0.22,
-      metalness: 0.88,
+      color: 0xd8dde4,
+      roughness: 0.18,
+      metalness: 0.92,
+      envMapIntensity: 1.45,
     });
-    const darkHandle = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.55 });
+    const darkHandle = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.48 });
     const potBody = new THREE.Mesh(new THREE.CylinderGeometry(1.04, 0.96, 1.05, 18), steel);
     potBody.position.y = 0.28;
     const potRim = new THREE.Mesh(new THREE.TorusGeometry(1.04, 0.07, 8, 18), steel);
@@ -1383,32 +1434,45 @@ function applyStyleToRig(rig: VrAvatarRig, style: VrAvatarStyle): void {
     rig.hatGroup.add(potBody, potRim, handleL, handleR, knob);
   } else {
     // Cute derpy Frog Hat with twin bulging green eyes!
-    const green = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.48 });
-    const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.22 });
-    const black = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.15 });
+    const green = new THREE.MeshPhysicalMaterial({
+      color: 0x22c55e,
+      roughness: 0.38,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.22,
+    });
+    const white = new THREE.MeshPhysicalMaterial({ color: 0xfffdf9, roughness: 0.12, clearcoat: 0.9 });
+    const black = new THREE.MeshPhysicalMaterial({ color: 0x0d0d12, roughness: 0.06, clearcoat: 1.0 });
     const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(1.02, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
+      new THREE.SphereGeometry(1.02, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.54),
       green,
     );
     dome.position.y = -0.68;
     rig.hatGroup.add(dome);
     for (const sx of [-0.52, 0.52]) {
-      const bump = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), green);
+      const bump = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 12), green);
       bump.position.set(sx, 0.34, 0.12);
-      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 10), white);
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), white);
       sclera.position.set(sx, 0.36, 0.36);
-      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), black);
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), black);
       pupil.position.set(sx, 0.36, 0.52);
       rig.hatGroup.add(bump, sclera, pupil);
     }
   }
 
+  // Sync plush shirt fabric sheen tint with live shirt color!
+  if (rig.shirtMat instanceof THREE.MeshPhysicalMaterial) {
+    rig.shirtMat.sheenColor.set(style.shirtHex).lerp(new THREE.Color(0xfff5e6), 0.45);
+  }
+
   // 2. Face accessory drip!
   if (style.face === 'shades') {
-    const shadesMat = new THREE.MeshStandardMaterial({
-      color: 0x111114,
-      roughness: 0.16,
-      metalness: 0.45,
+    const shadesMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0d0e14,
+      roughness: 0.08,
+      metalness: 0.35,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.65,
     });
     const frame = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.28, 0.16), shadesMat);
     frame.position.set(0, 0.96, 1.03);
@@ -1420,7 +1484,12 @@ function applyStyleToRig(rig: VrAvatarRig, style: VrAvatarStyle): void {
     stache.position.set(0, 0.56, 0.99);
     const chain = new THREE.Mesh(
       new THREE.TorusGeometry(0.56, 0.08, 8, 20, Math.PI),
-      new THREE.MeshStandardMaterial({ color: 0xf6c930, roughness: 0.2, metalness: 0.88 }),
+      new THREE.MeshStandardMaterial({
+        color: 0xf6c930,
+        roughness: 0.18,
+        metalness: 0.92,
+        envMapIntensity: 1.45,
+      }),
     );
     chain.position.set(0, -0.38, 0.56);
     chain.rotation.x = 0.55;
@@ -1429,8 +1498,13 @@ function applyStyleToRig(rig: VrAvatarRig, style: VrAvatarStyle): void {
     rig.baseDerp = 0;
   } else if (style.face === 'clown') {
     const redNose = new THREE.Mesh(
-      new THREE.SphereGeometry(0.26, 14, 12),
-      new THREE.MeshStandardMaterial({ color: 0xef1d2a, roughness: 0.2 }),
+      new THREE.SphereGeometry(0.26, 16, 14),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xef1d2a,
+        roughness: 0.14,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.12,
+      }),
     );
     redNose.position.set(0, 0.72, 1.07);
     const blushMat = new THREE.MeshStandardMaterial({ color: 0xff7aa2, roughness: 0.5 });
@@ -1453,6 +1527,7 @@ function applyStyleToRig(rig: VrAvatarRig, style: VrAvatarStyle): void {
 interface SharedAvatarAssets {
   whiteMat: THREE.MeshStandardMaterial;
   pupilMat: THREE.MeshStandardMaterial;
+  catchlightMat: THREE.MeshBasicMaterial;
   browMat: THREE.MeshStandardMaterial;
   mouthMat: THREE.MeshStandardMaterial;
   slapMarkMat: THREE.MeshStandardMaterial;
@@ -1464,6 +1539,7 @@ interface SharedAvatarAssets {
   earGeo: THREE.SphereGeometry;
   scleraGeo: THREE.SphereGeometry;
   pupilGeo: THREE.SphereGeometry;
+  catchlightGeo: THREE.SphereGeometry;
   browGeo: THREE.BoxGeometry;
   noseGeo: THREE.SphereGeometry;
   normalMouthGeo: THREE.BoxGeometry;
@@ -1472,11 +1548,31 @@ interface SharedAvatarAssets {
   starGeo: THREE.OctahedronGeometry;
 }
 
-function createSharedAvatarAssets(lightweight: boolean): SharedAvatarAssets {
-  const seg = lightweight ? 10 : 18;
+function createSharedAvatarAssets(quality: ResolvedGraphicsTier): SharedAvatarAssets {
+  const isHigh = quality === 'high';
+  const isRich = quality !== 'potato';
+  const headSegW = isHigh ? 24 : isRich ? 18 : 12;
+  const headSegH = isHigh ? 18 : isRich ? 14 : 10;
   return {
-    whiteMat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 }),
-    pupilMat: new THREE.MeshStandardMaterial({ color: 0x101014, roughness: 0.14 }),
+    whiteMat: isRich
+      ? new THREE.MeshPhysicalMaterial({
+          color: 0xfffdf9,
+          roughness: 0.12,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.08,
+          envMapIntensity: 1.15,
+        })
+      : new THREE.MeshStandardMaterial({ color: 0xfffdf9, roughness: 0.16 }),
+    pupilMat: isRich
+      ? new THREE.MeshPhysicalMaterial({
+          color: 0x0d0d12,
+          roughness: 0.06,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.04,
+          envMapIntensity: 1.4,
+        })
+      : new THREE.MeshStandardMaterial({ color: 0x101014, roughness: 0.12 }),
+    catchlightMat: new THREE.MeshBasicMaterial({ color: 0xffffff }),
     browMat: new THREE.MeshStandardMaterial({ color: 0x1f1713, roughness: 0.65 }),
     mouthMat: new THREE.MeshStandardMaterial({ color: 0x3b1212, roughness: 0.6 }),
     slapMarkMat: new THREE.MeshStandardMaterial({ color: 0xe62929, roughness: 0.45 }),
@@ -1487,14 +1583,15 @@ function createSharedAvatarAssets(lightweight: boolean): SharedAvatarAssets {
       roughness: 0.22,
     }),
     hitMat: new THREE.MeshBasicMaterial({ visible: false }),
-    torsoGeo: new THREE.CapsuleGeometry(0.84, 0.74, lightweight ? 4 : 8, lightweight ? 10 : 16),
-    headGeo: new THREE.SphereGeometry(1.0, seg, Math.max(8, seg - 2)),
+    torsoGeo: new THREE.CapsuleGeometry(0.84, 0.74, isRich ? 8 : 4, isRich ? 18 : 10),
+    headGeo: new THREE.SphereGeometry(1.0, headSegW, headSegH),
     hitSphereGeo: new THREE.SphereGeometry(1.12, 8, 6),
-    earGeo: new THREE.SphereGeometry(0.24, 8, 6),
-    scleraGeo: new THREE.SphereGeometry(0.25, lightweight ? 8 : 12, lightweight ? 6 : 10),
-    pupilGeo: new THREE.SphereGeometry(0.12, 8, 6),
+    earGeo: new THREE.SphereGeometry(0.24, isRich ? 12 : 8, isRich ? 10 : 6),
+    scleraGeo: new THREE.SphereGeometry(0.25, isRich ? 14 : 8, isRich ? 12 : 6),
+    pupilGeo: new THREE.SphereGeometry(0.12, isRich ? 10 : 8, isRich ? 8 : 6),
+    catchlightGeo: new THREE.SphereGeometry(0.036, 6, 6),
     browGeo: new THREE.BoxGeometry(0.44, 0.11, 0.1),
-    noseGeo: new THREE.SphereGeometry(0.15, 8, 6),
+    noseGeo: new THREE.SphereGeometry(0.15, isRich ? 12 : 8, isRich ? 10 : 6),
     normalMouthGeo: new THREE.BoxGeometry(0.5, 0.11, 0.08),
     shockMouthGeo: new THREE.TorusGeometry(0.18, 0.07, 6, 12),
     slapMarkGeo: new THREE.SphereGeometry(0.24, 8, 6),
@@ -1502,7 +1599,8 @@ function createSharedAvatarAssets(lightweight: boolean): SharedAvatarAssets {
   };
 }
 
-function buildAvatar(side: ChaosSide, shared: SharedAvatarAssets, lightweight: boolean): VrAvatarRig {
+function buildAvatar(side: ChaosSide, shared: SharedAvatarAssets, quality: ResolvedGraphicsTier): VrAvatarRig {
+  const isRich = quality !== 'potato';
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
@@ -1520,21 +1618,21 @@ function buildAvatar(side: ChaosSide, shared: SharedAvatarAssets, lightweight: b
     top: {
       pos: new THREE.Vector3(0, 0.22, -6.9),
       rotY: 0,
-      skin: 0xffcfa8,
+      skin: 0xffcaa0,
       defaultStyle: { hat: 'propeller', face: 'shades', shirtHex: '#e04538' },
       phase: 0.2,
     },
     left: {
       pos: new THREE.Vector3(-6.85, 0.22, -0.35),
       rotY: Math.PI / 2 - 0.14,
-      skin: 0xf0ba8d,
+      skin: 0xf0b688,
       defaultStyle: { hat: 'straw', face: 'stache', shirtHex: '#1a996e' },
       phase: 2.1,
     },
     right: {
       pos: new THREE.Vector3(6.85, 0.22, -0.35),
       rotY: -Math.PI / 2 + 0.14,
-      skin: 0xffe0c4,
+      skin: 0xffdbb8,
       defaultStyle: { hat: 'cone', face: 'googly', shirtHex: '#7a4be0' },
       phase: 4.3,
     },
@@ -1546,13 +1644,36 @@ function buildAvatar(side: ChaosSide, shared: SharedAvatarAssets, lightweight: b
   root.scale.setScalar(1.12);
 
   const baseSkinColor = new THREE.Color(cfg.skin);
-  const skinMat = new THREE.MeshStandardMaterial({ color: cfg.skin, roughness: 0.52 });
-  const shirtMat = new THREE.MeshStandardMaterial({ color: cfg.defaultStyle.shirtHex, roughness: 0.62 });
+  // Warm subsurface-like figurine skin + plush woven fabric shirt PBR on High & Balanced!
+  const skinMat: THREE.MeshStandardMaterial = isRich
+    ? new THREE.MeshPhysicalMaterial({
+        color: cfg.skin,
+        roughness: 0.46,
+        metalness: 0.0,
+        sheen: 0.42,
+        sheenRoughness: 0.68,
+        sheenColor: new THREE.Color(0xff9e78),
+        clearcoat: 0.12,
+        clearcoatRoughness: 0.42,
+        envMapIntensity: 0.78,
+      })
+    : new THREE.MeshStandardMaterial({ color: cfg.skin, roughness: 0.5 });
+  const shirtMat: THREE.MeshStandardMaterial = isRich
+    ? new THREE.MeshPhysicalMaterial({
+        color: cfg.defaultStyle.shirtHex,
+        roughness: 0.78,
+        metalness: 0.0,
+        sheen: 0.85,
+        sheenRoughness: 0.72,
+        sheenColor: new THREE.Color(cfg.defaultStyle.shirtHex).lerp(new THREE.Color(0xfff5e6), 0.45),
+        envMapIntensity: 0.55,
+      })
+    : new THREE.MeshStandardMaterial({ color: cfg.defaultStyle.shirtHex, roughness: 0.66 });
 
   const torso = new THREE.Mesh(shared.torsoGeo, shirtMat);
   torso.position.y = 0.72;
   torso.scale.set(1.2, 1.0, 0.8);
-  torso.castShadow = !lightweight;
+  torso.castShadow = isRich;
   bodyGroup.add(torso);
 
   // Oversized Springy Bobble-Head Pivot
@@ -1563,7 +1684,7 @@ function buildAvatar(side: ChaosSide, shared: SharedAvatarAssets, lightweight: b
   const head = new THREE.Mesh(shared.headGeo, skinMat);
   head.position.y = 0.82;
   head.scale.set(1.06, 1.02, 0.98);
-  head.castShadow = !lightweight;
+  head.castShadow = isRich;
   headPivot.add(head);
 
   // Snug hit-sphere aligned strictly to avatar head (fast 3-sphere raycasting instead of ~250 child meshes!)
@@ -1578,13 +1699,16 @@ function buildAvatar(side: ChaosSide, shared: SharedAvatarAssets, lightweight: b
   earR.position.set(1.02, 0.78, -0.02);
   headPivot.add(earL, earR);
 
-  // Giant Bulging Googly Eyes (with tracked pupils!)
+  // Glossy Expressive Pixar Googly Eyes with specular catchlight glint!
   const makeEye = (x: number, pupilOffsetX: number) => {
     const eg = new THREE.Group();
     eg.position.set(x, 0.96, 0.86);
     const sclera = new THREE.Mesh(shared.scleraGeo, shared.whiteMat);
     const pupil = new THREE.Mesh(shared.pupilGeo, shared.pupilMat);
     pupil.position.set(pupilOffsetX, 0, 0.2);
+    const glint = new THREE.Mesh(shared.catchlightGeo, shared.catchlightMat);
+    glint.position.set(0.045, 0.045, 0.095);
+    pupil.add(glint);
     eg.add(sclera, pupil);
     return { eg, pupil };
   };
@@ -1635,10 +1759,10 @@ function buildAvatar(side: ChaosSide, shared: SharedAvatarAssets, lightweight: b
   }
   headPivot.add(starsGroup);
 
-  const leftHand = makeVrMitten();
+  const leftHand = makeVrMitten(0xfff8ee, isRich);
   leftHand.position.set(-1.38, 1.32, 0.96);
 
-  const rightHand = makeVrMitten();
+  const rightHand = makeVrMitten(0xfff8ee, isRich);
   rightHand.position.set(1.38, 1.32, 0.96);
   const heldPropGroup = new THREE.Group();
   heldPropGroup.position.set(0, 0.34, 0.28);
@@ -1752,14 +1876,20 @@ function getTargetFacePos(side: ChaosSide | 'bottom', avatars?: Record<ChaosSide
   return new THREE.Vector3(5.4, 2.75, -0.35);
 }
 
-export function createVrChaosSystem(options?: { lightweight?: boolean }): VrChaosSystem {
-  const lightweight = Boolean(options?.lightweight);
+export function createVrChaosSystem(options?: {
+  lightweight?: boolean;
+  quality?: ResolvedGraphicsTier;
+}): VrChaosSystem {
+  const quality: ResolvedGraphicsTier =
+    options?.quality ?? (options?.lightweight ? 'balanced' : 'high');
+  const lightweight = quality === 'potato';
+  const isRich = !lightweight;
   const group = new THREE.Group();
-  const sharedAvatarAssets = createSharedAvatarAssets(lightweight);
+  const sharedAvatarAssets = createSharedAvatarAssets(quality);
   const avatars: Record<ChaosSide, VrAvatarRig> = {
-    top: buildAvatar('top', sharedAvatarAssets, lightweight),
-    left: buildAvatar('left', sharedAvatarAssets, lightweight),
-    right: buildAvatar('right', sharedAvatarAssets, lightweight),
+    top: buildAvatar('top', sharedAvatarAssets, quality),
+    left: buildAvatar('left', sharedAvatarAssets, quality),
+    right: buildAvatar('right', sharedAvatarAssets, quality),
   };
   const avatarRoots: THREE.Object3D[] = [avatars.top.root, avatars.left.root, avatars.right.root];
   const avatarHitProxies: THREE.Object3D[] = [
@@ -1771,12 +1901,12 @@ export function createVrChaosSystem(options?: { lightweight?: boolean }): VrChao
 
   // PokerStars-VR style floating POV Player Mittens resting near bottom corners of the table!
   const povHandsGroup = new THREE.Group();
-  const povLeft = makeVrMitten(0xfff5e4);
+  const povLeft = makeVrMitten(0xfff5e4, isRich);
   povLeft.position.set(-4.35, 1.05, 5.45);
   povLeft.rotation.set(-0.25, 0.35, 0.12);
   povLeft.scale.setScalar(1.25);
 
-  const povRight = makeVrMitten(0xfff5e4);
+  const povRight = makeVrMitten(0xfff5e4, isRich);
   povRight.position.set(4.35, 1.05, 5.45);
   povRight.rotation.set(-0.25, -0.35, -0.12);
   povRight.scale.set(-1.25, 1.25, 1.25);

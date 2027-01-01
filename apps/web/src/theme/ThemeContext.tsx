@@ -38,12 +38,12 @@ function readInitialTheme(): ThemeId {
   } catch {
     // ignore storage errors
   }
-  // Instant zero-WebGL default on compact touch mobile devices AND potato-tier PCs
-  // (0 KB Three.js, 0ms WebGL compile, instant 60fps 2D Parlor)
+  // Instant zero-WebGL default on compact touch mobile phones (0 KB Three.js, 60fps 2D Parlor)
+  // Desktop browsers always land in full-glory 3D VR Parlor!
   if (
     typeof window !== 'undefined' &&
-    ((Boolean(window.matchMedia?.('(pointer: coarse)').matches) && window.innerWidth <= 820) ||
-      estimateGraphicsTier('auto') === 'potato')
+    Boolean(window.matchMedia?.('(pointer: coarse)').matches) &&
+    window.innerWidth <= 820
   ) {
     return 'club';
   }

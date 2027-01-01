@@ -1,0 +1,698 @@
+/* ==========================================================================
+   MahjongNOW — Kowloon 3D VR Poker Parlor (Lazy-loaded with PokerVRTable)
+   Charred lacquer · Emerald casino baize · Oxblood leather · Brushed brass
+   ========================================================================== */
+
+.pk-shell {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #140e0c;
+  color: #f4ebd8;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pk-topbar {
+  position: relative;
+  z-index: 30;
+  height: 48px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: rgba(15, 11, 9, 0.92);
+  border-bottom: 1px solid rgba(212, 166, 83, 0.26);
+  backdrop-filter: blur(10px);
+}
+
+.pk-topbar__left,
+.pk-topbar__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pk-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #f7ebd2;
+  white-space: nowrap;
+}
+
+.pk-brand__suit {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #c9261d 0%, #8f1610 100%);
+  border: 1px solid rgba(244, 206, 126, 0.55);
+  color: #fff6e0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+}
+
+.pk-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(212, 166, 83, 0.25);
+  color: #e6dac3;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.pk-pill--pot {
+  background: rgba(212, 166, 83, 0.16);
+  border-color: rgba(240, 200, 112, 0.55);
+  color: #fde3a4;
+}
+
+.pk-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 31px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(212, 166, 83, 0.3);
+  background: rgba(28, 21, 17, 0.92);
+  color: #f3ead8;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 110ms ease, background-color 130ms ease, border-color 130ms ease;
+  white-space: nowrap;
+}
+
+.pk-btn:hover:not(:disabled) {
+  border-color: #e8be6c;
+  background: rgba(44, 33, 25, 0.96);
+  transform: translateY(-1px);
+}
+
+.pk-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.pk-btn.is-active {
+  background: rgba(212, 166, 83, 0.22);
+  border-color: #f2cb72;
+  color: #fff6e0;
+}
+
+.pk-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.pk-canvas-mount {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.pk-canvas-mount canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pk-stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  background: radial-gradient(ellipse at 50% 48%, transparent 65%, rgba(12, 8, 10, 0.22) 100%);
+}
+
+/* Opponent Floating Badges (Clickable for VR Slap / Prop Chaos!) */
+.pk-seat-badge {
+  position: absolute;
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 148px;
+  max-width: 196px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(16, 12, 10, 0.88);
+  border: 1px solid rgba(212, 166, 83, 0.26);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease, opacity 180ms ease;
+}
+
+.pk-seat-badge:hover {
+  border-color: #f0b860;
+}
+
+.pk-seat-badge.is-acting {
+  border-color: #f7c95c;
+  box-shadow: 0 0 0 2px rgba(247, 201, 92, 0.3), 0 8px 22px rgba(0, 0, 0, 0.45);
+}
+
+.pk-seat-badge.is-winner {
+  border-color: #4ade80;
+  box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.4), 0 0 26px rgba(34, 197, 94, 0.4);
+}
+
+.pk-seat-badge.is-folded {
+  opacity: 0.56;
+}
+
+.pk-seat-badge--top {
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.pk-seat-badge--left {
+  top: 50%;
+  left: 12px;
+  transform: translateY(-60%);
+}
+
+.pk-seat-badge--right {
+  top: 50%;
+  right: 12px;
+  transform: translateY(-60%);
+}
+
+.pk-seat-badge__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pk-seat-badge__name {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #f7efe0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pk-seat-badge__chips {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: #f2c96e;
+}
+
+.pk-seat-badge__tags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.pk-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pk-tag--dealer {
+  background: #f5f0e2;
+  color: #161311;
+}
+
+.pk-tag--blind {
+  background: rgba(212, 166, 83, 0.2);
+  color: #f7d588;
+}
+
+.pk-tag--action {
+  background: rgba(56, 189, 248, 0.2);
+  color: #bae6fd;
+}
+
+.pk-tag--allin {
+  background: linear-gradient(135deg, #dc2626 0%, #f59e0b 100%);
+  color: #fffaf0;
+}
+
+.pk-seat-badge__banter {
+  margin-top: 2px;
+  font-size: 11px;
+  font-style: italic;
+  color: #e4d6be;
+  line-height: 1.25;
+}
+
+/* Floating Left VR Fun Mini-Dock */
+.pk-vr-fun-dock {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px;
+  border-radius: 11px;
+  background: rgba(16, 12, 10, 0.86);
+  border: 1px solid rgba(244, 152, 86, 0.36);
+  backdrop-filter: blur(10px);
+}
+
+.pk-vr-fun-dock__eyebrow {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  color: #f3bd68;
+  text-align: center;
+}
+
+.pk-vr-fun-dock__row {
+  display: flex;
+  gap: 5px;
+}
+
+.pk-fun-btn {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 224, 180, 0.24);
+  background: rgba(34, 24, 19, 0.92);
+  color: #fff6e8;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: transform 110ms ease, border-color 120ms ease;
+}
+
+.pk-fun-btn:hover {
+  border-color: #f5c969;
+  transform: translateY(-1px);
+}
+
+.pk-fun-btn--slap {
+  background: linear-gradient(180deg, #dc4e28 0%, #a8281c 100%);
+  border-color: rgba(255, 220, 175, 0.42);
+}
+
+/* Floating Center-Top Table Status / Showdown Banner */
+.pk-status-toast {
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  max-width: min(560px, calc(100% - 28px));
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(14, 11, 9, 0.9);
+  border: 1px solid rgba(212, 166, 83, 0.45);
+  color: #f7ebd2;
+  font-size: 13px;
+  font-weight: 800;
+  text-align: center;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+.pk-status-toast.is-win {
+  background: linear-gradient(135deg, rgba(19, 88, 56, 0.95) 0%, rgba(16, 52, 36, 0.96) 100%);
+  border-color: #6ee7b7;
+  color: #ecfdf5;
+}
+
+/* Crisp 2D Playing Card Mini-Widget in Bottom HUD & Community Strip */
+.pk-card-2d {
+  width: 48px;
+  height: 68px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #fffdf8 0%, #efe6d4 100%);
+  border: 1.5px solid #d7c9ae;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.48), inset 0 1px 0 #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  flex-shrink: 0;
+  color: #17191f;
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.pk-card-2d.is-red {
+  color: #c9211a;
+}
+
+.pk-card-2d.is-highlight {
+  transform: translateY(-6px);
+  border-color: #f7c95c;
+  box-shadow: 0 10px 24px rgba(247, 201, 92, 0.35), 0 0 0 2px rgba(247, 201, 92, 0.65);
+}
+
+.pk-card-2d__corner {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.pk-card-2d__suit {
+  font-size: 23px;
+  line-height: 1;
+  margin-top: 8px;
+}
+
+.pk-card-2d--sm {
+  width: 34px;
+  height: 48px;
+  border-radius: 5px;
+}
+
+.pk-card-2d--sm .pk-card-2d__corner {
+  font-size: 9.5px;
+  top: 2px;
+  left: 3px;
+}
+
+.pk-card-2d--sm .pk-card-2d__suit {
+  font-size: 16px;
+  margin-top: 7px;
+}
+
+/* Bottom Poker Control Dock */
+.pk-bottom-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 26;
+  padding: 10px 14px max(12px, env(safe-area-inset-bottom));
+  background: linear-gradient(
+    180deg,
+    rgba(12, 9, 8, 0) 0%,
+    rgba(12, 9, 8, 0.52) 32%,
+    rgba(12, 9, 8, 0.92) 100%
+  );
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.pk-dock-card {
+  pointer-events: auto;
+  width: min(920px, 100%);
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(18, 13, 10, 0.93);
+  border: 1px solid rgba(212, 166, 83, 0.34);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 232, 190, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.pk-player-hand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pk-hole-pair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pk-hand-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 145px;
+}
+
+.pk-hand-meta__top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #fff6e6;
+}
+
+.pk-hand-meta__chips {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 800;
+  color: #f3ca70;
+}
+
+.pk-hand-meta__rank {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #7ee3b4;
+}
+
+.pk-strength-bar {
+  width: 138px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.pk-strength-bar__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59e0b 0%, #22c55e 100%);
+  transition: width 240ms ease;
+}
+
+.pk-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  flex: 1;
+  min-width: 260px;
+}
+
+.pk-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.pk-act-btn {
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: transform 110ms ease, filter 130ms ease, box-shadow 130ms ease;
+}
+
+.pk-act-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.pk-act-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.pk-act-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.pk-act-btn--fold {
+  background: rgba(58, 32, 30, 0.92);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+.pk-act-btn--check {
+  background: linear-gradient(180deg, #1d6f52 0%, #14503b 100%);
+  border-color: rgba(110, 231, 183, 0.45);
+  color: #f0fdf4;
+  box-shadow: 0 3px 0 #0a2d20;
+}
+
+.pk-act-btn--raise {
+  background: linear-gradient(180deg, #d99b38 0%, #a86f1c 100%);
+  border-color: rgba(254, 240, 138, 0.55);
+  color: #1a1106;
+  box-shadow: 0 3px 0 #66420d;
+}
+
+.pk-act-btn--allin {
+  background: linear-gradient(180deg, #dc2626 0%, #991b1b 100%);
+  border-color: rgba(253, 224, 71, 0.65);
+  color: #fffaf0;
+  box-shadow: 0 3px 0 #5c0f0f;
+}
+
+.pk-raise-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.pk-raise-slider {
+  width: 140px;
+  accent-color: #e6b355;
+  cursor: pointer;
+}
+
+.pk-preset-chip {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 166, 83, 0.34);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ebd9b4;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pk-preset-chip:hover {
+  border-color: #f5cd74;
+  background: rgba(212, 166, 83, 0.2);
+}
+
+.pk-community-strip {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: rgba(15, 11, 9, 0.84);
+  border: 1px solid rgba(212, 166, 83, 0.3);
+}
+
+.pk-community-strip__label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #d4a653;
+  text-transform: uppercase;
+  margin-right: 4px;
+}
+
+@media (max-width: 780px) {
+  .pk-topbar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .pk-topbar__left,
+  .pk-topbar__right {
+    gap: 5px;
+  }
+  .pk-brand > span:last-child {
+    display: none;
+  }
+  .pk-btn {
+    height: 28px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+  .pk-pill {
+    padding: 3px 7px;
+    font-size: 10.5px;
+  }
+  .pk-vr-fun-dock {
+    display: none;
+  }
+  .pk-seat-badge {
+    min-width: 112px;
+    padding: 5px 7px;
+  }
+  .pk-seat-badge--left {
+    top: 62px;
+    left: 6px;
+    transform: none;
+  }
+  .pk-seat-badge--right {
+    top: 62px;
+    right: 6px;
+    transform: none;
+  }
+  .pk-status-toast {
+    top: 122px;
+    font-size: 11.5px;
+    padding: 5px 12px;
+  }
+  .pk-dock-card {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .pk-actions {
+    width: 100%;
+    align-items: stretch;
+  }
+  .pk-action-row {
+    justify-content: center;
+  }
+  .pk-raise-bar {
+    justify-content: center;
+  }
+  .pk-topbar .pk-pill--hide-sm {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .pk-topbar__right .pk-btn > span {
+    display: none;
+  }
+}

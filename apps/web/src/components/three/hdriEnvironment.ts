@@ -17,12 +17,17 @@ void main() {
 }
 `;
 
-function buildSkyFragmentShader(octaves: number, applyOutputColorSpace: boolean): string {
+function buildSkyFragmentShader(
+  octaves: number,
+  includeSkyline: boolean,
+  applyOutputColorSpace: boolean,
+): string {
   return /* glsl */ `
 #define CLOUD_OCTAVES ${octaves}
 uniform float uTime;
 uniform float uBlackout;
 uniform float uHdrBoost;
+uniform float uHorizonShift;
 varying vec3 vDir;
 
 float hash21(vec2 p) {
@@ -56,18 +61,20 @@ float fbm(vec2 p) {
 
 void main() {
   vec3 dir = normalize(vDir);
-  float y = dir.y;
+  // Shift horizon slightly upward on the visible parlor dome so seated players looking out
+  // the 6th-floor Kowloon veranda windows see the luminous golden sunset & harbour skyline!
+  float y = clamp(dir.y + uHorizonShift, -1.0, 1.0);
 
-  // Golden-hour Kowloon twilight palette (linear HDR)
-  vec3 nadirCol = vec3(0.09, 0.045, 0.032);
-  vec3 horizonCol = vec3(0.95, 0.36, 0.16);
-  vec3 midSkyCol = vec3(0.11, 0.21, 0.31);
-  vec3 zenithCol = vec3(0.032, 0.055, 0.125);
+  // Luminous golden-hour Kowloon twilight palette (linear HDR)
+  vec3 nadirCol = vec3(0.18, 0.095, 0.065);
+  vec3 horizonCol = vec3(1.45, 0.58, 0.26);
+  vec3 midSkyCol = vec3(0.22, 0.36, 0.52);
+  vec3 zenithCol = vec3(0.075, 0.13, 0.26);
 
   vec3 skyCol;
   if (y < 0.0) {
     float t = clamp(-y * 2.6, 0.0, 1.0);
-    skyCol = mix(horizonCol * 0.48, nadirCol, smoothstep(0.0, 1.0, t));
+    skyCol = mix(horizonCol * 0.56, nadirCol, smoothstep(0.0, 1.0, t));
   } else {
     float hBand = smoothstep(0.0, 0.28, y);
     float zBand = smoothstep(0.18, 0.82, y);
@@ -75,12 +82,12 @@ void main() {
     skyCol = mix(skyCol, zenithCol, zBand);
   }
 
-  // Sunset solar lobe & warm atmospheric scatter
-  vec3 sunDir = normalize(vec3(-0.58, 0.16, -0.80));
+  // Sunset solar lobe shining directly through the back-left panoramic veranda window
+  vec3 sunDir = normalize(vec3(-0.52, 0.11 - uHorizonShift * 0.5, -0.85));
   float sunDot = max(dot(dir, sunDir), 0.0);
-  float sunHalo = pow(sunDot, 7.0) * 0.72 + pow(sunDot, 42.0) * 1.45;
-  float sunCore = smoothstep(0.9965, 0.9994, sunDot) * 2.6;
-  skyCol += vec3(1.0, 0.58, 0.24) * sunHalo + vec3(1.0, 0.88, 0.68) * sunCore;
+  float sunHalo = pow(sunDot, 5.0) * 0.85 + pow(sunDot, 32.0) * 1.65;
+  float sunCore = smoothstep(0.994, 0.999, sunDot) * 3.0;
+  skyCol += vec3(1.0, 0.62, 0.28) * sunHalo + vec3(1.0, 0.90, 0.72) * sunCore;
 
   // Drifting warm-rimmed Kowloon twilight clouds across upper sky
   if (y > 0.015) {
@@ -88,22 +95,36 @@ void main() {
     vec2 drift = vec2(uTime * 0.012, uTime * 0.0045);
     float n = fbm(uv * 1.25 + drift);
     float cloudMask =
-      smoothstep(0.46, 0.80, n) *
+      smoothstep(0.44, 0.78, n) *
       smoothstep(0.015, 0.16, y) *
-      (1.0 - smoothstep(0.42, 0.96, y));
-    float rimLight = pow(sunDot, 3.0) * 0.85 + 0.18;
-    vec3 cloudDark = vec3(0.13, 0.14, 0.21);
-    vec3 cloudWarm = vec3(1.12, 0.56, 0.28);
+      (1.0 - smoothstep(0.44, 0.96, y));
+    float rimLight = pow(sunDot, 3.0) * 0.85 + 0.22;
+    vec3 cloudDark = vec3(0.20, 0.22, 0.32);
+    vec3 cloudWarm = vec3(1.28, 0.66, 0.34);
     vec3 cloudCol = mix(cloudDark, cloudWarm, clamp(rimLight * (0.45 + 0.55 * n), 0.0, 1.0));
-    skyCol = mix(skyCol, cloudCol, cloudMask * 0.68);
+    skyCol = mix(skyCol, cloudCol, cloudMask * 0.66);
   }
 
-  // Subtle Kowloon dusk city-glow & bokeh horizon band
-  float horizonGlow = exp(-abs(y - 0.015) * 16.0);
   float azimuth = (abs(dir.x) + abs(dir.z) > 1e-4) ? atan(dir.x, dir.z) : 0.0;
+
+  ${
+    includeSkyline
+      ? `// Distant Victoria Harbour skyline silhouette & warm lit tower windows (pure ALU, 0 fetches)
+  float bCol = floor((azimuth + 3.14159) * 14.0);
+  float bH = 0.015 + hash21(vec2(bCol, 3.7)) * 0.075;
+  float bMask = (1.0 - smoothstep(bH - 0.004, bH + 0.004, y)) * smoothstep(-0.18, -0.02, y);
+  vec2 winGrid = floor(vec2((azimuth + 3.14159) * 112.0, (y + 0.18) * 130.0));
+  float winLit = step(0.76, hash21(winGrid)) * smoothstep(0.0, 0.012, bH - y);
+  vec3 towerCol = mix(vec3(0.14, 0.09, 0.15), vec3(1.25, 0.72, 0.34), winLit * 0.65);
+  skyCol = mix(skyCol, towerCol, bMask * 0.62);`
+      : ''
+  }
+
+  // Subtle Kowloon dusk city-glow & harbour bokeh band
+  float horizonGlow = exp(-abs(y - 0.015) * 15.0);
   float bokehA = pow(0.5 + 0.5 * sin(azimuth * 19.0 + 0.7), 6.0);
   float bokehB = pow(0.5 + 0.5 * sin(azimuth * 31.0 - 1.3), 8.0);
-  vec3 cityBokeh = vec3(1.0, 0.44, 0.18) * bokehA * 0.28 + vec3(0.18, 0.88, 0.62) * bokehB * 0.16;
+  vec3 cityBokeh = vec3(1.0, 0.48, 0.20) * bokehA * 0.34 + vec3(0.22, 0.90, 0.68) * bokehB * 0.20;
   skyCol += cityBokeh * horizonGlow;
 
   // Smooth blackout dimming + HDR PMREM radiance boost
@@ -122,38 +143,30 @@ function makeLinearEmissiveMat(r: number, g: number, b: number): THREE.MeshBasic
 }
 
 /**
- * Builds the Kowloon golden-hour HDRI Sky Dome + single-pass pre-Frame-1 PMREM environment.
- * - `high`: 3-octave sky dome + 256px PMREM bake (sigma = 0.04) + atmospheric FogExp2
- * - `balanced`: 2-octave sky dome + 256px PMREM bake (sigma = 0.0, zero spiral blur stall) + FogExp2
- * - `potato`: zero PMREM, zero sky shader, zero fog (instant startup)
+ * Builds the luminous Kowloon golden-hour HDRI Sky Dome + single-pass pre-Frame-1 PMREM environment.
+ * - `high`: 3-octave sky + skyline dome + 256px PMREM bake (sigma = 0.04) + warm twilight FogExp2
+ * - `balanced`: 2-octave sky + skyline dome + 128px PMREM bake (sigma = 0.0, <4ms) + FogExp2
+ * - `potato`: 1-octave golden-hour sky dome (zero PMREM stall, never an empty black/brown void!)
  */
 export function createParlorHdriEnvironment(
   renderer: THREE.WebGLRenderer,
   quality: ResolvedGraphicsTier,
 ): ParlorHdriRig {
-  if (quality === 'potato') {
-    return {
-      envTarget: null,
-      skyDome: null,
-      fog: null,
-      update: () => {},
-      dispose: () => {},
-    };
-  }
-
   const isHigh = quality === 'high';
-  const octaves = isHigh ? 3 : 2;
+  const isPotato = quality === 'potato';
+  const octaves = isHigh ? 3 : isPotato ? 1 : 2;
 
   // 1. Visible HDRI Sky Dome mounted in scene (tone-mapped with AgX on main pass)
   const skyUniforms = {
     uTime: { value: 0 },
     uBlackout: { value: 0 },
     uHdrBoost: { value: 1.0 },
+    uHorizonShift: { value: 0.24 },
   };
-  const skyGeo = new THREE.SphereGeometry(56, 32, 20);
+  const skyGeo = new THREE.SphereGeometry(56, isPotato ? 18 : 32, isPotato ? 12 : 20);
   const skyMat = new THREE.ShaderMaterial({
     vertexShader: SKY_VERTEX_SHADER,
-    fragmentShader: buildSkyFragmentShader(octaves, true),
+    fragmentShader: buildSkyFragmentShader(octaves, !isPotato, true),
     uniforms: skyUniforms,
     side: THREE.BackSide,
     depthWrite: false,
@@ -162,6 +175,22 @@ export function createParlorHdriEnvironment(
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
   skyDome.frustumCulled = false;
   skyDome.renderOrder = -10;
+
+  if (isPotato) {
+    return {
+      envTarget: null,
+      skyDome,
+      fog: null,
+      update(timeSec: number, blackoutFactor: number) {
+        skyUniforms.uTime.value = timeSec;
+        skyUniforms.uBlackout.value = blackoutFactor;
+      },
+      dispose() {
+        skyGeo.dispose();
+        skyMat.dispose();
+      },
+    };
+  }
 
   // 2. Single-pass synchronous pre-Frame-1 PMREM bake (temp envScene disposed immediately)
   let envTarget: THREE.WebGLRenderTarget | null = null;
@@ -172,15 +201,16 @@ export function createParlorHdriEnvironment(
   try {
     const envScene = new THREE.Scene();
 
-    // Cloned raw-linear HDRI dome for cubemap capture (uHdrBoost = 1.65)
+    // Cloned raw-linear HDRI dome for cubemap capture (uHdrBoost = 1.75, accurate horizontal IBL)
     const bakeDomeGeo = new THREE.SphereGeometry(40, 24, 16);
     const bakeDomeMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX_SHADER,
-      fragmentShader: buildSkyFragmentShader(octaves, false),
+      fragmentShader: buildSkyFragmentShader(octaves, false, false),
       uniforms: {
         uTime: { value: 0 },
         uBlackout: { value: 0 },
-        uHdrBoost: { value: 1.65 },
+        uHdrBoost: { value: 1.75 },
+        uHorizonShift: { value: 0.06 },
       },
       side: THREE.BackSide,
       depthWrite: false,
@@ -192,8 +222,8 @@ export function createParlorHdriEnvironment(
     envScene.add(new THREE.Mesh(bakeDomeGeo, bakeDomeMat));
 
     // Softbox #1: Overhead Warm Pendant Softbox facing -Y
-    const pendantGeo = new THREE.PlaneGeometry(7.5, 7.5);
-    const pendantMat = makeLinearEmissiveMat(4.0, 2.9, 1.65);
+    const pendantGeo = new THREE.PlaneGeometry(7.8, 7.8);
+    const pendantMat = makeLinearEmissiveMat(5.2, 3.8, 2.2);
     tempGeos.push(pendantGeo);
     tempMats.push(pendantMat);
     const pendant = new THREE.Mesh(pendantGeo, pendantMat);
@@ -201,30 +231,30 @@ export function createParlorHdriEnvironment(
     pendant.rotation.x = Math.PI / 2;
     envScene.add(pendant);
 
-    // Softbox #2: Left & Right Warm Silk Lantern Orbs
-    const lanternGeo = new THREE.SphereGeometry(1.8, 12, 8);
-    const lanternMat = makeLinearEmissiveMat(2.8, 1.05, 0.45);
+    // Softbox #2: Left & Right Warm Silk Lantern Orbs (synced to lowered lantern coordinates)
+    const lanternGeo = new THREE.SphereGeometry(1.9, 12, 8);
+    const lanternMat = makeLinearEmissiveMat(3.6, 1.35, 0.55);
     tempGeos.push(lanternGeo);
     tempMats.push(lanternMat);
     const lanternL = new THREE.Mesh(lanternGeo, lanternMat);
-    lanternL.position.set(-10, 6.0, -9.5);
+    lanternL.position.set(-8.4, 3.2, -11.6);
     const lanternR = new THREE.Mesh(lanternGeo, lanternMat);
-    lanternR.position.set(10, 6.0, -9.5);
+    lanternR.position.set(8.4, 3.2, -11.6);
     envScene.add(lanternL, lanternR);
 
-    // Softbox #3: Cool Kowloon Clerestory Window Panel facing +X/+Z
-    const windowGeo = new THREE.PlaneGeometry(10, 4.5);
-    const windowMat = makeLinearEmissiveMat(0.95, 1.85, 2.35);
+    // Softbox #3: Cool Kowloon Veranda Window Panel facing +X/+Z
+    const windowGeo = new THREE.PlaneGeometry(11, 5.2);
+    const windowMat = makeLinearEmissiveMat(1.25, 2.35, 3.0);
     tempGeos.push(windowGeo);
     tempMats.push(windowMat);
     const windowPanel = new THREE.Mesh(windowGeo, windowMat);
-    windowPanel.position.set(-15, 7.5, -8);
+    windowPanel.position.set(-15, 6.2, -8);
     windowPanel.lookAt(0, 2, 0);
     envScene.add(windowPanel);
 
     // Softbox #4: Warm Mahogany Floor Bounce facing +Y
     const floorGeo = new THREE.PlaneGeometry(24, 24);
-    const floorMat = makeLinearEmissiveMat(0.34, 0.17, 0.09);
+    const floorMat = makeLinearEmissiveMat(0.55, 0.30, 0.17);
     tempGeos.push(floorGeo);
     tempMats.push(floorMat);
     const floorBounce = new THREE.Mesh(floorGeo, floorMat);
@@ -233,7 +263,9 @@ export function createParlorHdriEnvironment(
     envScene.add(floorBounce);
 
     pmrem = new THREE.PMREMGenerator(renderer);
-    envTarget = pmrem.fromScene(envScene, isHigh ? 0.04 : 0.0, 0.1, 100, { size: 256 });
+    envTarget = pmrem.fromScene(envScene, isHigh ? 0.04 : 0.0, 0.1, 100, {
+      size: isHigh ? 256 : 128,
+    });
   } catch {
     envTarget = null;
   } finally {
@@ -242,7 +274,7 @@ export function createParlorHdriEnvironment(
     pmrem?.dispose();
   }
 
-  const fog = new THREE.FogExp2(0x241a22, 0.0085);
+  const fog = new THREE.FogExp2(0x3a2830, 0.0052);
 
   return {
     envTarget,

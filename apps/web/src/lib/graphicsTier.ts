@@ -1,7 +1,13 @@
 /**
- * 3-tier hardware & WebGL GPU capability classifier so MahjongNOW opens fast
- * and runs smoothly from high-end desktops down to old integrated-GPU laptops,
- * Chromebooks, phones, and software rasterizers (SwiftShader / WARP).
+ * 3-tier hardware & WebGL GPU capability classifier calibrated for UTMOST visual quality
+ * on all real desktops/laptops while still keeping older hardware & phones snappy.
+ *
+ * - `high`: discrete GPUs, desktop Apple Silicon, modern AMD 680M/780M/890M, Intel Arc
+ * - `balanced`: integrated desktop GPUs (Intel UHD/Iris, Radeon Vega), privacy-masked
+ *   desktop browsers, and modern phones/tablets — keeps FULL Kowloon parlor room,
+ *   visible HDRI sky + PMREM, soft event-driven shadows, shaders, roughness/AO & particles!
+ * - `potato`: strictly software rasterizers (SwiftShader/WARP/llvmpipe) & pre-2015 legacy GPUs
+ *   — STILL renders the full Kowloon parlor room & warm golden sky (never an empty void!).
  */
 
 export type GraphicsQualityPref = 'auto' | 'high' | 'balanced' | 'potato';
@@ -16,39 +22,43 @@ export interface GraphicsProbeResult {
 const SOFTWARE_RENDERER_RE =
   /swiftshader|llvmpipe|softpipe|basic render driver|microsoft basic|software|warp|mesa offscreen|angle.*d3d11.*warp/i;
 
+// Strictly ancient pre-2015 GPUs & legacy low-end mobile silicon ONLY
 const POTATO_GPU_RE =
-  /intel(?:\(r\))?\s*(?:hd\s*graphics\s*(?:[2-6]\d{2,3}|400|405|500|505|510|515|520|530|610|615|620|630|5500|4600|4400|4000|3000|2500|2000)?\b|uhd\s*graphics\s*(?:600|605|610|615|617|620|630)\b|gma|bay\s*trail|cherry|apollo|gemini|jasper|celeron|pentium)|mali-(?:4\d\d|t\d+|g3\d|g5[127])|adreno(?:\(tm\))?\s*[345]\d\d|adreno(?:\(tm\))?\s*61\d|powervr|radeon(?:\(tm\))?\s*(?:r[2-7]\b|vega\s*[23]\b)|angle.*d3d9|vivante|tegra\s*[234]/i;
+  /intel(?:\(r\))?\s*(?:hd\s*graphics\s*(?:2000|2500|3000|4000|4200|4400|4600|5000|5300|5500)\b|gma|bay\s*trail|cherry\s*trail)|mali-(?:4\d\d|t[678]\d\d|g31)|adreno(?:\(tm\))?\s*[34]\d\d|powervr\s*sgx|radeon(?:\(tm\))?\s*hd\s*[2-6]\d{3}|angle.*d3d9|vivante|tegra\s*[234]/i;
+
+const HIGH_GPU_RE =
+  /nvidia|geforce|rtx|gtx|quadro|titan|radeon\s*(?:rx|pro|vii|680m|780m|880m|890m)|intel.*arc|apple\s*m[1-9]|apple\s*gpu/i;
 
 const INTEGRATED_OR_MOBILE_GPU_RE =
-  /intel(?:\(r\))?\s*(?:uhd|iris|hd|graphics)|mesa\s*intel|radeon(?:\(tm\))?\s*(?:vega\s*[3678]|graphics\b)|amd\s*radeon\s*graphics|mali-g|adreno|apple\s*gpu/i;
-
-const DISCRETE_GPU_RE =
-  /nvidia|geforce|rtx\s*\d|gtx\s*\d|quadro|radeon\s*rx|radeon\s*pro|intel.*arc\s*a\d/i;
+  /intel(?:\(r\))?\s*(?:iris|uhd|hd|graphics)|mesa\s*intel|radeon(?:\(tm\))?\s*(?:vega|graphics|r[5-9])|amd\s*radeon|mali-g|adreno/i;
 
 let cachedGlProbe: GraphicsProbeResult | null = null;
 
-/** Fast pre-WebGL heuristic used on Landing and before the 3D canvas mounts. */
+/** Independent reduced-motion check so accessibility never strips the parlor visuals. */
+export function isReducedMotionPreferred(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return Boolean(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+/** Fast pre-WebGL heuristic used before the live WebGL context probes the real GPU. */
 export function estimateGraphicsTier(pref: GraphicsQualityPref = 'auto'): ResolvedGraphicsTier {
   if (pref !== 'auto') return pref;
   if (cachedGlProbe) return cachedGlProbe.tier;
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return 'balanced';
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return 'high';
 
-  const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   const coarse = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   const cores = navigator.hardwareConcurrency || 0;
+  const tinyMobileHardware =
+    coarse && ((memory !== undefined && memory <= 3) || (cores > 0 && cores <= 2));
 
-  if (reducedMotion) return 'potato';
-  if ((memory !== undefined && memory <= 4) || (cores > 0 && cores <= 4)) {
-    return 'potato';
-  }
-  if (coarse) return 'balanced';
-  // Conservative default until the WebGL context reveals the real GPU string:
-  // avoids blinding 6-blur / clearcoat stalls on 8GB integrated-GPU laptops.
-  return 'balanced';
+  if (coarse) return tinyMobileHardware ? 'potato' : 'balanced';
+  // Desktop browsers default optimistically to 'high' before the live WebGL probe refines it,
+  // ensuring antialias + high-performance context creation on Frame 1.
+  return 'high';
 }
 
-/** Authoritative GPU probe run once on the live WebGL context inside MahjongTable3D. */
+/** Authoritative GPU probe run once on the live WebGL context inside 3D tables. */
 export function probeWebGLGraphicsTier(
   gl: WebGLRenderingContext | WebGL2RenderingContext,
 ): GraphicsProbeResult {
@@ -78,23 +88,23 @@ export function probeWebGLGraphicsTier(
     typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   const cores = navigator.hardwareConcurrency || 0;
-  const lowHardware = (memory !== undefined && memory <= 4) || (cores > 0 && cores <= 4);
+  const tinyMobileHardware =
+    coarse && ((memory !== undefined && memory <= 3) || (cores > 0 && cores <= 2));
 
   const isSoftwareRenderer = SOFTWARE_RENDERER_RE.test(rendererLabel) || maxTexSize <= 2048;
 
   let tier: ResolvedGraphicsTier;
   if (isSoftwareRenderer || POTATO_GPU_RE.test(rendererLabel)) {
     tier = 'potato';
-  } else if (DISCRETE_GPU_RE.test(rendererLabel) && !coarse) {
-    tier = lowHardware ? 'balanced' : 'high';
-  } else if (/apple\s*m[1-9]|apple\s*gpu/i.test(rendererLabel) && !coarse) {
-    // Desktop Apple Silicon (macOS) handles high easily; iOS Safari reports coarse=true -> balanced.
+  } else if (HIGH_GPU_RE.test(rendererLabel) && !coarse) {
     tier = 'high';
-  } else if (INTEGRATED_OR_MOBILE_GPU_RE.test(rendererLabel) || coarse) {
-    tier = lowHardware ? 'potato' : 'balanced';
+  } else if (coarse) {
+    tier = tinyMobileHardware ? 'potato' : 'balanced';
+  } else if (INTEGRATED_OR_MOBILE_GPU_RE.test(rendererLabel)) {
+    tier = 'balanced';
   } else {
-    // Privacy-masked renderer (Firefox/Safari without debug info): err on snappy side.
-    tier = lowHardware ? 'potato' : 'balanced';
+    // Privacy-masked desktop browser (Firefox/Safari/Brave): keep full cinema Balanced tier!
+    tier = 'balanced';
   }
 
   cachedGlProbe = { tier, isSoftwareRenderer, rendererLabel };

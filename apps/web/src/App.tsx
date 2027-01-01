@@ -28,11 +28,15 @@ import type { ParlorLedgerTab } from './components/ParlorLedgerModal';
 
 const loadRoomSessionView = () => import('./components/RoomSessionView');
 const loadPracticeTable = () => import('./components/PracticeTable');
+const loadPokerVRTable = () => import('./components/three/PokerVRTable');
 const RoomSessionView = lazy(() =>
   loadRoomSessionView().then((m) => ({ default: m.RoomSessionView })),
 );
 const PracticeTable = lazy(() =>
   loadPracticeTable().then((m) => ({ default: m.PracticeTable })),
+);
+const PokerVRTable = lazy(() =>
+  loadPokerVRTable().then((m) => ({ default: m.PokerVRTable })),
 );
 const LearnModal = lazy(() =>
   import('./components/LearnModal').then((m) => ({ default: m.LearnModal })),
@@ -63,6 +67,10 @@ function shouldPrefetchOnNetwork(): boolean {
 function parseRoomCodeFromPath(pathname: string): string | null {
   const match = /^\/room\/([A-Za-z0-9_-]{3,16})\/?$/.exec(pathname);
   return match ? match[1]!.toUpperCase() : null;
+}
+
+function isPokerPath(pathname: string): boolean {
+  return /^\/poker\/?$/i.test(pathname);
 }
 
 function parseInitialSeedParams(): { seed: string | null; ruleset: RulesetId | null } {
@@ -108,6 +116,7 @@ function MahjongNowApp({
   const [roomCode, setRoomCode] = useState<string | null>(() =>
     parseRoomCodeFromPath(window.location.pathname),
   );
+  const [pokerMode, setPokerMode] = useState<boolean>(() => isPokerPath(window.location.pathname));
   const [hydratedRoom, setHydratedRoom] = useState<ClientRoomState | null>(null);
   const [activeRoomRuleset, setActiveRoomRuleset] = useState<RulesetId | null>(null);
   const [initialSeed, setInitialSeed] = useState<string | null>(() => parseInitialSeedParams().seed);
@@ -167,7 +176,7 @@ function MahjongNowApp({
       preloadRoomAndTable(theme.perspective === 'webgl-3d');
       return;
     }
-    if (!shouldPrefetchOnNetwork() || estimateGraphicsTier('auto') === 'potato') return;
+    if (pokerMode || !shouldPrefetchOnNetwork() || estimateGraphicsTier('auto') === 'potato') return;
     const win = window as unknown as {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
@@ -182,7 +191,7 @@ function MahjongNowApp({
     }
     const timer = window.setTimeout(run, 1800);
     return () => window.clearTimeout(timer);
-  }, [roomCode, preloadRoomAndTable, theme.perspective]);
+  }, [roomCode, pokerMode, preloadRoomAndTable, theme.perspective]);
 
   const beginPractice = () => {
     if (pendingSolo.current) {
@@ -239,6 +248,7 @@ function MahjongNowApp({
       setHydratedRoom(null);
       setActiveRoomRuleset(null);
       setRoomCode(parseRoomCodeFromPath(window.location.pathname));
+      setPokerMode(isPokerPath(window.location.pathname));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -246,7 +256,7 @@ function MahjongNowApp({
 
   // Keep Live Tables count fresh while on Landing (initial count comes inside /api/session, saving a full RTT!)
   useEffect(() => {
-    if (roomCode || practice) return;
+    if (roomCode || practice || pokerMode) return;
     let active = true;
     const poll = () => {
       if (document.hidden) return;
@@ -268,7 +278,7 @@ function MahjongNowApp({
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [roomCode, practice]);
+  }, [roomCode, practice, pokerMode]);
 
   // Hydrate guest session (request already kicked off in main.tsx before React mount!)
   useEffect(() => {
@@ -327,9 +337,32 @@ function MahjongNowApp({
     [setPractice, preloadRoomAndTable],
   );
 
+  const navigateToPoker = useCallback(() => {
+    setPractice(false);
+    if (pendingSolo.current) {
+      pendingSolo.current.abort();
+      pendingSolo.current = null;
+      setBusyMode(null);
+    }
+    setShowPractice(false);
+    setRoomCode(null);
+    setHydratedRoom(null);
+    setActiveRoomRuleset(null);
+    setLandingError(null);
+    window.history.pushState({}, '', '/poker');
+    setPokerMode(true);
+    void loadPokerVRTable().catch(() => {});
+  }, [setPractice]);
+
+  const handlePrefetchPoker = useCallback(() => {
+    if (!shouldPrefetchOnNetwork()) return;
+    void loadPokerVRTable().catch(() => {});
+  }, []);
+
   const navigateHome = useCallback(() => {
     window.history.pushState({}, '', '/');
     setRoomCode(null);
+    setPokerMode(false);
     setHydratedRoom(null);
     setActiveRoomRuleset(null);
     setLandingError(null);
@@ -573,7 +606,18 @@ function MahjongNowApp({
 
   return (
     <div className="mj-app-root">
-      {practice && !roomCode ? (
+      {pokerMode && !roomCode ? (
+        <Suspense
+          fallback={
+            <div className="mj-loading-screen">
+              <div className="mj-loader-tile">♠</div>
+              <p>Opening Kowloon VR Poker…</p>
+            </div>
+          }
+        >
+          <PokerVRTable playerName={guestName} onGoHome={navigateHome} />
+        </Suspense>
+      ) : practice && !roomCode ? (
         <Suspense fallback={<div className="mj-loading-screen">Dealing…</div>}>
           <PracticeTable
             rulesetId={selectedRuleset}
@@ -604,6 +648,8 @@ function MahjongNowApp({
           onPractice={showPractice ? beginPractice : undefined}
           onPlaySolo={handlePlaySolo}
           onCreatePrivate={handleCreatePrivate}
+          onPlayPokerVR={navigateToPoker}
+          onPrefetchPoker={handlePrefetchPoker}
           onStartCageMatch={handleStartCageMatch}
           onReplaySeed={handleReplaySeed}
           onPrefetchGame={handlePrefetchIntent}

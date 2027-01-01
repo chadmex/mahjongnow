@@ -154,8 +154,8 @@ function drawTileFaceCanvas(
   showIndex: boolean,
   quality: ResolvedGraphicsTier = 'balanced',
 ): HTMLCanvasElement {
-  // High = 1.35x (346x454), Balanced = 0.85x (218x286), Potato = 0.6x (154x202 -> ~5x less VRAM & upload cost!)
-  const scale = quality === 'potato' ? 0.6 : quality === 'high' ? 1.35 : 0.85;
+  // High = 1.5x (384x504), Balanced = 1.1x (282x370), Potato = 0.75x (192x252)
+  const scale = quality === 'potato' ? 0.75 : quality === 'high' ? 1.5 : 1.1;
   const w = 256;
   const h = 336;
   const canvas = document.createElement('canvas');
@@ -1202,32 +1202,32 @@ function drawFeltAoCanvas(size: number): HTMLCanvasElement {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, size, size);
 
-  // 4 inner wooden rail contact crevices (8.5% inward soft AO gradient)
+  // 4 inner wooden rail contact crevices (soft warm AO gradient calibrated for AgX!)
   const edgeW = size * 0.085;
   const gTop = ctx.createLinearGradient(0, 0, 0, edgeW);
-  gTop.addColorStop(0, 'rgba(38, 24, 18, 0.82)');
-  gTop.addColorStop(0.45, 'rgba(48, 34, 26, 0.34)');
+  gTop.addColorStop(0, 'rgba(62, 46, 38, 0.58)');
+  gTop.addColorStop(0.45, 'rgba(82, 66, 56, 0.22)');
   gTop.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = gTop;
   ctx.fillRect(0, 0, size, edgeW);
 
   const gBot = ctx.createLinearGradient(0, size, 0, size - edgeW);
-  gBot.addColorStop(0, 'rgba(38, 24, 18, 0.82)');
-  gBot.addColorStop(0.45, 'rgba(48, 34, 26, 0.34)');
+  gBot.addColorStop(0, 'rgba(62, 46, 38, 0.58)');
+  gBot.addColorStop(0.45, 'rgba(82, 66, 56, 0.22)');
   gBot.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = gBot;
   ctx.fillRect(0, size - edgeW, size, edgeW);
 
   const gLeft = ctx.createLinearGradient(0, 0, edgeW, 0);
-  gLeft.addColorStop(0, 'rgba(38, 24, 18, 0.82)');
-  gLeft.addColorStop(0.45, 'rgba(48, 34, 26, 0.34)');
+  gLeft.addColorStop(0, 'rgba(62, 46, 38, 0.58)');
+  gLeft.addColorStop(0.45, 'rgba(82, 66, 56, 0.22)');
   gLeft.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = gLeft;
   ctx.fillRect(0, 0, edgeW, size);
 
   const gRight = ctx.createLinearGradient(size, 0, size - edgeW, 0);
-  gRight.addColorStop(0, 'rgba(38, 24, 18, 0.82)');
-  gRight.addColorStop(0.45, 'rgba(48, 34, 26, 0.34)');
+  gRight.addColorStop(0, 'rgba(62, 46, 38, 0.58)');
+  gRight.addColorStop(0.45, 'rgba(82, 66, 56, 0.22)');
   gRight.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = gRight;
   ctx.fillRect(size - edgeW, 0, edgeW, size);
@@ -1241,7 +1241,7 @@ function drawFeltAoCanvas(size: number): HTMLCanvasElement {
     [size, size],
   ] as const) {
     const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, cornerR);
-    cg.addColorStop(0, 'rgba(26, 16, 12, 0.65)');
+    cg.addColorStop(0, 'rgba(48, 34, 28, 0.46)');
     cg.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = cg;
     ctx.fillRect(cx - cornerR, cy - cornerR, cornerR * 2, cornerR * 2);
@@ -1262,8 +1262,8 @@ function drawFeltAoCanvas(size: number): HTMLCanvasElement {
     size / 2,
     cHalf + skirtPad * 1.45,
   );
-  compGrad.addColorStop(0, 'rgba(24, 18, 14, 0.72)');
-  compGrad.addColorStop(0.65, 'rgba(42, 32, 26, 0.34)');
+  compGrad.addColorStop(0, 'rgba(40, 30, 24, 0.54)');
+  compGrad.addColorStop(0.65, 'rgba(64, 50, 42, 0.24)');
   compGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = compGrad;
   ctx.fillRect(cx0, cy0, cSpan, cSpan);
@@ -1364,7 +1364,7 @@ export function createFeltTexture(
   quality: ResolvedGraphicsTier = 'balanced',
 ): THREE.CanvasTexture {
   const size = quality === 'high' ? 512 : 256;
-  const cacheKey = `${baseHex}:${vignetteHex}:${size}:${quality === 'high' ? 'h' : 'b'}`;
+  const cacheKey = `${baseHex}:${vignetteHex}:${size}:${quality}`;
   const existing = feltTextureCache.get(cacheKey);
   if (existing) return existing;
 
@@ -1379,7 +1379,7 @@ export function createFeltTexture(
   ctx.fillStyle = rad;
   ctx.fillRect(0, 0, size, size);
 
-  if (quality === 'high') {
+  if (quality !== 'potato') {
     const pattern = ctx.createPattern(getFeltWeavePatternCanvas(), 'repeat');
     if (pattern) {
       ctx.fillStyle = pattern;
@@ -1390,20 +1390,20 @@ export function createFeltTexture(
   // Subtle inlaid double hairline on the felt (classic Hong Kong parlor table detail)
   const inset1 = Math.round(size * 0.09);
   const inset2 = Math.round(size * 0.105);
-  ctx.strokeStyle = 'rgba(235, 206, 152, 0.16)';
+  ctx.strokeStyle = 'rgba(240, 212, 158, 0.22)';
   ctx.lineWidth = Math.max(1, size / 256);
   ctx.strokeRect(inset1, inset1, size - inset1 * 2, size - inset1 * 2);
 
-  ctx.strokeStyle = 'rgba(235, 206, 152, 0.08)';
+  ctx.strokeStyle = 'rgba(240, 212, 158, 0.11)';
   ctx.lineWidth = 1;
   ctx.strokeRect(inset2, inset2, size - inset2 * 2, size - inset2 * 2);
 
-  // On Balanced & Potato tiers, bake contact AO directly into the felt albedo for 0 extra texture lookups!
-  if (quality !== 'high') {
+  // On Potato tier only, bake gentle contact AO directly into the felt albedo (High & Balanced use real aoMap!)
+  if (quality === 'potato') {
     const aoCanvas = drawFeltAoCanvas(size);
     ctx.save();
     ctx.globalCompositeOperation = 'multiply';
-    ctx.globalAlpha = 0.55;
+    ctx.globalAlpha = 0.34;
     ctx.drawImage(aoCanvas, 0, 0);
     ctx.restore();
   }
