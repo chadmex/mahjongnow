@@ -14,6 +14,7 @@ import {
   choosePokerBotAction,
   createInitialPokerTable,
   sanitizePokerTableForViewer,
+  startBombPotHand,
   startNextPokerHand,
 } from '@mahjongnow/engine/poker';
 import type {
@@ -37,7 +38,7 @@ export interface ClientPokerRoomState {
   viewerGuestId: string;
   viewerSeat: PokerSeatIndex | null;
   highRoller: boolean;
-  seats: [PokerRoomSeat, PokerRoomSeat, PokerRoomSeat, PokerRoomSeat];
+  seats: PokerRoomSeat[];
   table: PokerTableState;
   music: RoomMusicState;
   watch: RoomWatchState;
@@ -215,7 +216,7 @@ interface PokerRoomRecord {
   code: string;
   hostGuestId: string;
   highRoller: boolean;
-  seats: [PokerRoomSeat, PokerRoomSeat, PokerRoomSeat, PokerRoomSeat];
+  seats: PokerRoomSeat[];
   table: PokerTableState;
   music: RoomMusicState;
   watch: RoomWatchState;
@@ -401,43 +402,22 @@ export class PokerRoomStore {
     const hostName = this.cleanName(input.hostName, 'Host');
     const now = Date.now();
 
+    const seatCount = 8;
     const table = createInitialPokerTable({
       playerName: hostName,
       startingChips: highRoller ? 10000 : 2000,
       smallBlind: highRoller ? 100 : 25,
       bigBlind: highRoller ? 200 : 50,
+      seatCount,
     });
 
-    const seats: [PokerRoomSeat, PokerRoomSeat, PokerRoomSeat, PokerRoomSeat] = [
-      {
-        seat: 0,
-        guestId: input.hostGuestId,
-        name: hostName,
-        isBot: false,
-        connected: true,
-      },
-      {
-        seat: 1,
-        guestId: null,
-        name: 'Auntie Mei',
-        isBot: true,
-        connected: false,
-      },
-      {
-        seat: 2,
-        guestId: null,
-        name: 'Uncle Ah Seng',
-        isBot: true,
-        connected: false,
-      },
-      {
-        seat: 3,
-        guestId: null,
-        name: 'Kenji Mak',
-        isBot: true,
-        connected: false,
-      },
-    ];
+    const seats: PokerRoomSeat[] = table.players.map((tp) => ({
+      seat: tp.seat,
+      guestId: tp.seat === 0 ? input.hostGuestId : null,
+      name: tp.seat === 0 ? hostName : tp.name,
+      isBot: tp.seat !== 0,
+      connected: tp.seat === 0,
+    }));
 
     const room: PokerRoomRecord = {
       code,
@@ -480,15 +460,15 @@ export class PokerRoomStore {
     const cleanName = this.cleanName(name, 'Guest');
     const existingSeat = this.findSeatIndex(room, guestId);
     if (existingSeat !== null) {
-      room.seats[existingSeat].connected = true;
-      room.seats[existingSeat].name = cleanName;
-      room.table.players[existingSeat].name = cleanName;
+      room.seats[existingSeat]!.connected = true;
+      room.seats[existingSeat]!.name = cleanName;
+      room.table.players[existingSeat]!.name = cleanName;
       room.updatedAt = Date.now();
       this.broadcastRoom(room);
       return { ok: true, room: this.projectRoom(room, guestId) };
     }
 
-    // Take the first AI bot seat (1, 2, or 3)
+    // Take the first AI bot seat
     const openBotSeat = room.seats.find((s) => s.seat !== 0 && s.isBot);
     if (openBotSeat) {
       openBotSeat.guestId = guestId;
@@ -496,7 +476,7 @@ export class PokerRoomStore {
       openBotSeat.isBot = false;
       openBotSeat.connected = true;
 
-      const tablePlayer = room.table.players[openBotSeat.seat];
+      const tablePlayer = room.table.players[openBotSeat.seat]!;
       tablePlayer.name = cleanName;
       tablePlayer.isBot = false;
 
@@ -587,7 +567,7 @@ export class PokerRoomStore {
     if (room.table.street !== 'showdown') {
       return { ok: false, error: 'Wait until showdown to rebuy chips.' };
     }
-    const player = room.table.players[seat];
+    const player = room.table.players[seat]!;
     if (player.chips >= room.table.bigBlind) {
       return { ok: false, error: 'You still have enough chips to play.' };
     }
@@ -614,28 +594,91 @@ export class PokerRoomStore {
     }
 
     const hostSeat = this.findSeatIndex(room, room.hostGuestId);
-    const hostPresent = hostSeat !== null && room.seats[hostSeat].connected;
+    const hostPresent = hostSeat !== null && Boolean(room.seats[hostSeat]?.connected);
     if (hostPresent && guestId !== room.hostGuestId) {
       return { ok: false, error: 'Only the table host can change stakes.' };
     }
 
     room.highRoller = !room.highRoller;
     const nextTable = createInitialPokerTable({
-      playerName: room.seats[0].name,
+      playerName: room.seats[0]!.name,
       startingChips: room.highRoller ? 10000 : 2000,
       smallBlind: room.highRoller ? 100 : 25,
       bigBlind: room.highRoller ? 200 : 50,
+      seatCount: room.seats.length,
     });
 
     // Preserve all seated humans in their exact seats
-    for (let i = 0; i < 4; i += 1) {
-      const seatInfo = room.seats[i as PokerSeatIndex];
-      const tp = nextTable.players[i as PokerSeatIndex];
+    for (let i = 0; i < room.seats.length; i += 1) {
+      const seatInfo = room.seats[i]!;
+      const tp = nextTable.players[i]!;
       tp.name = seatInfo.name;
       tp.isBot = seatInfo.isBot;
     }
 
     room.table = nextTable;
+    room.updatedAt = Date.now();
+    this.clearStepTimer(room);
+    this.broadcastRoom(room);
+    this.scheduleStep(room);
+    return { ok: true, room: this.projectRoom(room, guestId) };
+  }
+
+  /** PokerNow-style Host Custom Rules Sync (Starting Stack, Blinds, 4-8 Seats) */
+  updateConfig(
+    code: string,
+    guestId: string,
+    input: { startingChips?: number; smallBlind?: number; bigBlind?: number; seatCount?: number },
+  ): { ok: true; room: ClientPokerRoomState } | { ok: false; error: string } {
+    const room = this.rooms.get(code.trim().toUpperCase());
+    if (!room) return { ok: false, error: 'Poker room not found.' };
+    const hostSeat = this.findSeatIndex(room, room.hostGuestId);
+    const hostPresent = hostSeat !== null && Boolean(room.seats[hostSeat]?.connected);
+    if (hostPresent && guestId !== room.hostGuestId) {
+      return { ok: false, error: 'Only the table host can update custom poker rules.' };
+    }
+    const seatCount = Math.max(2, Math.min(8, Math.round(input.seatCount ?? room.seats.length)));
+    const startingChips = Math.max(100, Math.min(1000000, Math.round(input.startingChips ?? room.table.startingChips)));
+    const smallBlind = Math.max(5, Math.min(50000, Math.round(input.smallBlind ?? room.table.smallBlind)));
+    const bigBlind = Math.max(smallBlind * 2, Math.min(100000, Math.round(input.bigBlind ?? room.table.bigBlind)));
+    room.highRoller = bigBlind >= 100;
+
+    const nextTable = createInitialPokerTable({
+      playerName: room.seats[0]?.name || 'Host',
+      startingChips,
+      smallBlind,
+      bigBlind,
+      seatCount,
+    });
+    const nextSeats: PokerRoomSeat[] = nextTable.players.map((tp, i) => {
+      const prev = room.seats[i];
+      if (prev && !prev.isBot) {
+        tp.name = prev.name;
+        tp.isBot = false;
+        return { ...prev, seat: tp.seat };
+      }
+      return { seat: tp.seat, guestId: null, name: tp.name, isBot: true, connected: false };
+    });
+    room.seats = nextSeats;
+    room.table = nextTable;
+    room.updatedAt = Date.now();
+    this.clearStepTimer(room);
+    this.broadcastRoom(room);
+    this.scheduleStep(room);
+    return { ok: true, room: this.projectRoom(room, guestId) };
+  }
+
+  /** PokerNow-style Bomb Pot: everyone antes 5×BB straight to the Flop! */
+  startBombPot(
+    code: string,
+    guestId: string,
+  ): { ok: true; room: ClientPokerRoomState } | { ok: false; error: string } {
+    const room = this.rooms.get(code.trim().toUpperCase());
+    if (!room) return { ok: false, error: 'Poker room not found.' };
+    if (this.findSeatIndex(room, guestId) === null) {
+      return { ok: false, error: 'Only seated players can trigger a Bomb Pot.' };
+    }
+    room.table = startBombPotHand(room.table, 5);
     room.updatedAt = Date.now();
     this.clearStepTimer(room);
     this.broadcastRoom(room);
@@ -650,7 +693,7 @@ export class PokerRoomStore {
     room.sockets.set(socket, guest.guestId);
     const seatIdx = this.findSeatIndex(room, guest.guestId);
     if (seatIdx !== null) {
-      room.seats[seatIdx].connected = true;
+      room.seats[seatIdx]!.connected = true;
     } else {
       room.spectators.add(guest.guestId);
     }
@@ -694,8 +737,8 @@ export class PokerRoomStore {
     if (!stillConnected) {
       let changed = false;
       const seatIdx = this.findSeatIndex(room, guestId);
-      if (seatIdx !== null && room.seats[seatIdx].connected) {
-        room.seats[seatIdx].connected = false;
+      if (seatIdx !== null && room.seats[seatIdx]?.connected) {
+        room.seats[seatIdx]!.connected = false;
         changed = true;
       }
       if (room.voicePeers.delete(guestId)) {
@@ -1064,10 +1107,11 @@ export class PokerRoomStore {
   joinVoice(code: string, guest: GuestSession, muted = false): boolean {
     const room = this.rooms.get(code.trim().toUpperCase());
     if (!room || !this.isMemberOrSpectator(room, guest.guestId)) return false;
+    const rawSeat = this.findSeatIndex(room, guest.guestId);
     room.voicePeers.set(guest.guestId, {
       guestId: guest.guestId,
       name: guest.name,
-      seat: this.findSeatIndex(room, guest.guestId),
+      seat: rawSeat !== null ? ((rawSeat % 4) as 0 | 1 | 2 | 3) : null,
       muted,
     });
     room.updatedAt = Date.now();

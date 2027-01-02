@@ -65,66 +65,121 @@ void main() {
   // the 6th-floor Kowloon veranda windows see the luminous golden sunset & harbour skyline!
   float y = clamp(dir.y + uHorizonShift, -1.0, 1.0);
 
-  // Rich Wong Kar-wai golden-hour Kowloon twilight palette (linear HDR, calibrated for ACESFilmic 0.92)
-  vec3 nadirCol = vec3(0.08, 0.045, 0.032);
-  vec3 horizonCol = vec3(1.05, 0.42, 0.16);
-  vec3 midSkyCol = vec3(0.14, 0.25, 0.42);
-  vec3 zenithCol = vec3(0.035, 0.068, 0.16);
+  // Realistic Deep Midnight Skyscraper Penthouse Sky (ZERO purple horizon band!)
+  vec3 nadirCol = vec3(0.005, 0.009, 0.018);
+  vec3 horizonCol = vec3(0.024, 0.042, 0.082);
+  vec3 midSkyCol = vec3(0.016, 0.032, 0.072);
+  vec3 zenithCol = vec3(0.004, 0.008, 0.022);
 
   vec3 skyCol;
   if (y < 0.0) {
-    float t = clamp(-y * 2.6, 0.0, 1.0);
-    skyCol = mix(horizonCol * 0.56, nadirCol, smoothstep(0.0, 1.0, t));
+    float t = clamp(-y * 2.8, 0.0, 1.0);
+    skyCol = mix(horizonCol * 0.55, nadirCol, smoothstep(0.0, 1.0, t));
   } else {
-    float hBand = smoothstep(0.0, 0.28, y);
-    float zBand = smoothstep(0.18, 0.82, y);
+    float hBand = smoothstep(0.0, 0.24, y);
+    float zBand = smoothstep(0.16, 0.78, y);
     skyCol = mix(horizonCol, midSkyCol, hBand);
     skyCol = mix(skyCol, zenithCol, zBand);
   }
 
-  // Sunset solar lobe shining directly through the back-left panoramic veranda window
-  vec3 sunDir = normalize(vec3(-0.52, 0.11 - uHorizonShift * 0.5, -0.85));
-  float sunDot = max(dot(dir, sunDir), 0.0);
-  float sunHalo = pow(sunDot, 5.0) * 0.55 + pow(sunDot, 32.0) * 1.15;
-  float sunCore = smoothstep(0.994, 0.999, sunDot) * 2.2;
-  skyCol += vec3(1.0, 0.62, 0.28) * sunHalo + vec3(1.0, 0.90, 0.72) * sunCore;
+  // Luminous Midnight Harvest Moon shining through the panoramic veranda window
+  vec3 moonDir = normalize(vec3(-0.46, 0.24 - uHorizonShift * 0.35, -0.85));
+  float moonDot = max(dot(dir, moonDir), 0.0);
+  float moonHalo = pow(moonDot, 8.0) * 0.22 + pow(moonDot, 48.0) * 0.65;
+  float moonCore = smoothstep(0.9965, 0.9988, moonDot) * 2.1;
+  skyCol += vec3(0.62, 0.78, 1.0) * moonHalo + vec3(1.0, 0.96, 0.86) * moonCore;
 
-  // Drifting warm-rimmed Kowloon twilight clouds across upper sky
-  if (y > 0.015) {
-    vec2 uv = dir.xz / (y + 0.24);
-    vec2 drift = vec2(uTime * 0.012, uTime * 0.0045);
-    float n = fbm(uv * 1.25 + drift);
+  // Crisp twinkling night stars across upper midnight sky
+  if (y > 0.14) {
+    vec2 starCell = floor(dir.xz / (y + 0.18) * 34.0);
+    float starRnd = hash21(starCell);
+    if (starRnd > 0.965) {
+      vec2 starLocal = fract(dir.xz / (y + 0.18) * 34.0) - 0.5;
+      float d = length(starLocal);
+      float twinkle = 0.6 + 0.4 * sin(uTime * (2.2 + starRnd * 5.0) + starRnd * 40.0);
+      float starMask = smoothstep(0.16, 0.02, d) * smoothstep(0.14, 0.35, y) * twinkle;
+      skyCol += vec3(0.85, 0.92, 1.0) * starMask * 1.15;
+    }
+  }
+
+  // Drifting moonlit night clouds across upper sky
+  if (y > 0.04) {
+    vec2 uv = dir.xz / (y + 0.26);
+    vec2 drift = vec2(uTime * 0.008, uTime * 0.003);
+    float n = fbm(uv * 1.2 + drift);
     float cloudMask =
-      smoothstep(0.44, 0.78, n) *
-      smoothstep(0.015, 0.16, y) *
-      (1.0 - smoothstep(0.44, 0.96, y));
-    float rimLight = pow(sunDot, 3.0) * 0.85 + 0.22;
-    vec3 cloudDark = vec3(0.11, 0.12, 0.20);
-    vec3 cloudWarm = vec3(0.92, 0.44, 0.20);
-    vec3 cloudCol = mix(cloudDark, cloudWarm, clamp(rimLight * (0.45 + 0.55 * n), 0.0, 1.0));
-    skyCol = mix(skyCol, cloudCol, cloudMask * 0.66);
+      smoothstep(0.48, 0.80, n) *
+      smoothstep(0.04, 0.20, y) *
+      (1.0 - smoothstep(0.50, 0.95, y));
+    float rimLight = pow(moonDot, 3.0) * 0.75 + 0.15;
+    vec3 cloudDark = vec3(0.03, 0.045, 0.09);
+    vec3 cloudLit = vec3(0.28, 0.34, 0.54);
+    vec3 cloudCol = mix(cloudDark, cloudLit, clamp(rimLight * (0.4 + 0.6 * n), 0.0, 1.0));
+    skyCol = mix(skyCol, cloudCol, cloudMask * 0.52);
   }
 
   float azimuth = (abs(dir.x) + abs(dir.z) > 1e-4) ? atan(dir.x, dir.z) : 0.0;
 
   ${
     includeSkyline
-      ? `// Distant Victoria Harbour skyline silhouette & warm lit tower windows (pure ALU, 0 fetches)
-  float bCol = floor((azimuth + 3.14159) * 14.0);
-  float bH = 0.015 + hash21(vec2(bCol, 3.7)) * 0.075;
-  float bMask = (1.0 - smoothstep(bH - 0.004, bH + 0.004, y)) * smoothstep(-0.18, -0.02, y);
-  vec2 winGrid = floor(vec2((azimuth + 3.14159) * 112.0, (y + 0.18) * 130.0));
-  float winLit = step(0.76, hash21(winGrid)) * smoothstep(0.0, 0.012, bH - y);
-  vec3 towerCol = mix(vec3(0.06, 0.04, 0.08), vec3(0.95, 0.54, 0.22), winLit * 0.65);
-  skyCol = mix(skyCol, towerCol, bMask * 0.62);`
+      ? `// 3-Layer Panoramic Illuminated Night Skyscraper Skyline (Hong Kong / Marina Bay Penthouse View!)
+  // Layer 1 (Far Megatowers + Glowing Spires)
+  float farCol = floor((azimuth + 3.14159) * 10.5);
+  float farSeed = hash21(vec2(farCol, 1.3));
+  float farH = 0.08 + farSeed * 0.22;
+  float farMask = (1.0 - smoothstep(farH - 0.003, farH + 0.003, y)) * smoothstep(-0.24, -0.04, y);
+  vec2 farWin = floor(vec2((azimuth + 3.14159) * 126.0, (y + 0.24) * 175.0));
+  float farLit = step(0.66, hash21(farWin + farCol * 7.1)) * smoothstep(0.003, 0.015, farH - y);
+  float farTint = hash21(farWin + 19.3);
+  vec3 farWinCol = mix(vec3(1.0, 0.72, 0.32), vec3(0.35, 0.85, 1.0), step(0.62, farTint));
+  vec3 farTowerCol = mix(vec3(0.025, 0.036, 0.075), farWinCol, farLit * 0.75);
+  // Subtle rooftop neon crown band
+  float roofBand = smoothstep(0.012, 0.0, abs(y - (farH - 0.008))) * step(0.55, farSeed);
+  farTowerCol += mix(vec3(0.18, 0.92, 0.82), vec3(1.0, 0.32, 0.45), step(0.75, farSeed)) * roofBand * 0.85;
+  skyCol = mix(skyCol, farTowerCol, farMask * 0.88);
+
+  // Blinking red aviation beacons atop the tallest megatowers
+  float colCenter = (farCol + 0.5) / 10.5 - 3.14159;
+  float spireDist = length(vec2((azimuth - colCenter) * 4.8, (y - (farH + 0.018)) * 5.2));
+  float blink = 0.35 + 0.65 * smoothstep(0.2, 0.8, sin(uTime * 2.6 + farCol * 1.9));
+  float beacon = smoothstep(0.06, 0.01, spireDist) * step(0.62, farSeed) * blink;
+  skyCol += vec3(1.0, 0.16, 0.12) * beacon * 1.6;
+
+  // Layer 2 (Closer Iconic Glass Skyscrapers with Warm Gold, Jade & Cyan Penthouse Windows)
+  float midCol = floor((azimuth + 3.14159) * 15.0);
+  float midSeed = hash21(vec2(midCol, 8.9));
+  float midH = 0.03 + midSeed * 0.155;
+  float midMask = (1.0 - smoothstep(midH - 0.0025, midH + 0.0025, y)) * smoothstep(-0.26, -0.05, y);
+  vec2 midWin = floor(vec2((azimuth + 3.14159) * 180.0, (y + 0.26) * 210.0));
+  float midLit = step(0.62, hash21(midWin + midCol * 3.7)) * smoothstep(0.002, 0.012, midH - y);
+  float midTint = hash21(midWin + 41.2);
+  vec3 midWinCol = midTint > 0.72
+    ? vec3(0.25, 0.90, 0.95)
+    : midTint > 0.38
+      ? vec3(1.0, 0.78, 0.40)
+      : vec3(1.0, 0.52, 0.24);
+  vec3 midTowerCol = mix(vec3(0.016, 0.022, 0.048), midWinCol, midLit * 0.92);
+  // Crisp vertical glass skyscraper edge highlight
+  float edgeX = fract((azimuth + 3.14159) * 15.0);
+  float edgeGlow = smoothstep(0.06, 0.0, min(edgeX, 1.0 - edgeX)) * step(0.4, midSeed);
+  midTowerCol += vec3(0.18, 0.42, 0.65) * edgeGlow * 0.35;
+  skyCol = mix(skyCol, midTowerCol, midMask * 0.94);
+
+  // Shimmering Harbour City Reflections below the skyline horizon
+  if (y < -0.02) {
+    float ripple = sin(azimuth * 65.0 + uTime * 1.4) * sin(y * 140.0 - uTime * 2.1);
+    float reflMask = smoothstep(-0.22, -0.02, y) * (0.55 + 0.45 * ripple);
+    vec3 reflCol = mix(vec3(0.95, 0.52, 0.18), vec3(0.22, 0.78, 0.88), 0.5 + 0.5 * sin(azimuth * 17.0));
+    skyCol += reflCol * reflMask * 0.22;
+  }`
       : ''
   }
 
-  // Subtle Kowloon dusk city-glow & harbour bokeh band
-  float horizonGlow = exp(-abs(y - 0.015) * 15.0);
+  // Luminous Kowloon / Marina Bay neon city-glow & bokeh horizon band
+  float horizonGlow = exp(-abs(y - 0.02) * 11.0);
   float bokehA = pow(0.5 + 0.5 * sin(azimuth * 19.0 + 0.7), 6.0);
   float bokehB = pow(0.5 + 0.5 * sin(azimuth * 31.0 - 1.3), 8.0);
-  vec3 cityBokeh = vec3(0.95, 0.44, 0.16) * bokehA * 0.26 + vec3(0.18, 0.78, 0.58) * bokehB * 0.16;
+  vec3 cityBokeh = vec3(1.0, 0.56, 0.22) * bokehA * 0.34 + vec3(0.20, 0.86, 0.82) * bokehB * 0.26;
   skyCol += cityBokeh * horizonGlow;
 
   // Smooth blackout dimming + HDR PMREM radiance boost

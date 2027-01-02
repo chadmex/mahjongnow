@@ -601,6 +601,37 @@ export function usePokerRoom({ roomCode, playerName, onChaosEvent }: UsePokerRoo
     }
   }, [roomCode, sendRaw, mergeIncomingRoom]);
 
+  const sendUpdateConfig = useCallback(
+    async (cfg: { startingChips: number; smallBlind: number; bigBlind: number; seatCount: number }) => {
+      if (!roomCode) return;
+      setError(null);
+      try {
+        const raw = await pokerRequestJson<Record<string, unknown>>(
+          `/api/poker/rooms/${encodeURIComponent(roomCode.toUpperCase())}/config`,
+          { method: 'POST', body: JSON.stringify(cfg) },
+        );
+        setRoom(mergeIncomingRoom(normalizePokerRoomResponse(raw, roomCode).room));
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Failed to update room rules.');
+      }
+    },
+    [roomCode, mergeIncomingRoom],
+  );
+
+  const sendBombPot = useCallback(async () => {
+    if (!roomCode) return;
+    setError(null);
+    try {
+      const raw = await pokerRequestJson<Record<string, unknown>>(
+        `/api/poker/rooms/${encodeURIComponent(roomCode.toUpperCase())}/bomb-pot`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      setRoom(mergeIncomingRoom(normalizePokerRoomResponse(raw, roomCode).room));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to start Bomb Pot.');
+    }
+  }, [roomCode, mergeIncomingRoom]);
+
   const sendWhiteboardStroke = useCallback(
     (stroke: Omit<WhiteboardStroke, 'guestId' | 'name'>) => {
       const fullStroke: WhiteboardStroke = {
@@ -728,6 +759,8 @@ export function usePokerRoom({ roomCode, playerName, onChaosEvent }: UsePokerRoo
     sendNextHand,
     sendRebuy,
     sendToggleStakes,
+    sendUpdateConfig,
+    sendBombPot,
     sendWhiteboardStroke,
     sendWhiteboardClear,
     sendChaosEvent,

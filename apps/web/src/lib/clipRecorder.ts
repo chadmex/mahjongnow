@@ -14,6 +14,8 @@ export function startVerticalClipRecording(
   options: {
     roomCode: string;
     rulesetName: string;
+    brandTitle?: string;
+    getCaption?: () => string | null;
     maxSeconds?: number;
     onTick?: (elapsedSec: number) => void;
     onComplete?: (status: 'downloaded' | 'unsupported' | 'error', message?: string) => void;
@@ -61,18 +63,41 @@ export function startVerticalClipRecording(
     ctx.fillStyle = topGrad;
     ctx.fillRect(0, 0, outCanvas.width, 140);
 
-    ctx.fillStyle = 'rgba(20, 14, 10, 0.78)';
+    ctx.fillStyle = 'rgba(20, 14, 10, 0.8)';
     ctx.beginPath();
-    ctx.roundRect(24, 28, 310, 52, 26);
+    ctx.roundRect(24, 28, 380, 52, 26);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(244, 182, 106, 0.65)';
+    ctx.strokeStyle = 'rgba(244, 182, 106, 0.7)';
     ctx.lineWidth = 2;
     ctx.stroke();
 
     ctx.fillStyle = '#ffd166';
-    ctx.font = '800 22px system-ui, sans-serif';
+    ctx.font = '800 21px system-ui, sans-serif';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`🀄 MahjongNOW · ${options.rulesetName}`, 42, 54);
+    ctx.textAlign = 'left';
+    ctx.fillText(`${options.brandTitle ?? '🀄 MahjongNOW'} · ${options.rulesetName}`, 42, 54);
+
+    // Live TikTok Viral Meme Caption Banner baked into the 9:16 video!
+    const liveCap = options.getCaption?.();
+    if (liveCap) {
+      ctx.save();
+      ctx.font = '900 28px system-ui, sans-serif';
+      const padX = 28;
+      const textW = Math.min(outCanvas.width - 72, ctx.measureText(liveCap).width + padX * 2);
+      const boxX = (outCanvas.width - textW) / 2;
+      const boxY = outCanvas.height - 170;
+      ctx.fillStyle = 'rgba(18, 12, 9, 0.86)';
+      ctx.beginPath();
+      ctx.roundRect(boxX, boxY, textW, 64, 16);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 209, 102, 0.85)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = '#fff5d6';
+      ctx.textAlign = 'center';
+      ctx.fillText(liveCap, outCanvas.width / 2, boxY + 33, textW - 24);
+      ctx.restore();
+    }
   };
   drawFrame();
 

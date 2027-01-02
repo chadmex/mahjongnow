@@ -16,24 +16,25 @@ interface WhiteboardOverlayProps {
   onClose: () => void;
 }
 
-const BOARD_BG = '#f6f2e8';
+const BOARD_BG = '#fbf9f3';
 
 const COLORS = [
-  { hex: '#18181b', label: 'Ink Charcoal' },
-  { hex: '#c92a22', label: 'Vermilion Red' },
-  { hex: '#12704b', label: 'Jade Green' },
+  { hex: '#141418', label: 'Ink Charcoal' },
+  { hex: '#d1241c', label: 'Vermilion Red' },
+  { hex: '#0e744c', label: 'Jade Green' },
   { hex: '#1d4ed8', label: 'Porcelain Blue' },
-  { hex: '#b8730e', label: 'Brass Gold' },
+  { hex: '#c2780a', label: 'Brass Gold' },
   { hex: BOARD_BG, label: 'Eraser' },
 ] as const;
 
-const STAMPS = ['中', '發', '糊', '輸', '莊', '聽'] as const;
+const STAMPS = ['中', '發', '糊', '♠', '♥', '💀', '🧢', '🔥'] as const;
 
 function drawStrokeToCtx(ctx: CanvasRenderingContext2D, s: WhiteboardStroke, w: number, h: number) {
   if (s.stamp && s.points[0]) {
     const [nx, ny] = s.points[0];
     ctx.save();
-    ctx.font = `900 ${Math.round(36 + s.width * 2.5)}px "Noto Serif TC", "Apple Color Emoji", sans-serif`;
+    const scale = w / 920;
+    ctx.font = `900 ${Math.round((42 + s.width * 2.8) * scale)}px "Noto Serif TC", "Apple Color Emoji", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = s.color;
@@ -45,7 +46,7 @@ function drawStrokeToCtx(ctx: CanvasRenderingContext2D, s: WhiteboardStroke, w: 
   ctx.save();
   ctx.strokeStyle = s.color;
   ctx.fillStyle = s.color;
-  ctx.lineWidth = Math.max(2.5, s.width * (w / 700));
+  ctx.lineWidth = Math.max(3.2, s.width * (w / 620));
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   if (s.points.length === 1) {
@@ -56,9 +57,13 @@ function drawStrokeToCtx(ctx: CanvasRenderingContext2D, s: WhiteboardStroke, w: 
   } else {
     ctx.beginPath();
     ctx.moveTo(s.points[0]![0] * w, s.points[0]![1] * h);
-    for (let i = 1; i < s.points.length; i += 1) {
-      ctx.lineTo(s.points[i]![0] * w, s.points[i]![1] * h);
+    for (let i = 1; i < s.points.length - 1; i += 1) {
+      const xc = ((s.points[i]![0] + s.points[i + 1]![0]) * 0.5) * w;
+      const yc = ((s.points[i]![1] + s.points[i + 1]![1]) * 0.5) * h;
+      ctx.quadraticCurveTo(s.points[i]![0] * w, s.points[i]![1] * h, xc, yc);
     }
+    const last = s.points[s.points.length - 1]!;
+    ctx.lineTo(last[0] * w, last[1] * h);
     ctx.stroke();
   }
   ctx.restore();
@@ -91,18 +96,18 @@ export function WhiteboardOverlay({
     const H = canvas.height;
 
     const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, '#f8f4eb');
-    grad.addColorStop(1, '#ede5d5');
+    grad.addColorStop(0, '#fdfcf8');
+    grad.addColorStop(1, '#f3eee2');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
-    ctx.strokeStyle = 'rgba(138, 102, 48, 0.24)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(12, 12, W - 24, H - 24);
-    ctx.fillStyle = 'rgba(42, 30, 18, 0.08)';
-    for (let y = 32; y < H - 16; y += 32) {
-      for (let x = 32; x < W - 16; x += 32) {
-        ctx.fillRect(x, y, 1.5, 1.5);
+    ctx.strokeStyle = 'rgba(138, 102, 48, 0.34)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(18, 18, W - 36, H - 36);
+    ctx.fillStyle = 'rgba(42, 30, 18, 0.07)';
+    for (let y = 64; y < H - 32; y += 64) {
+      for (let x = 64; x < W - 32; x += 64) {
+        ctx.fillRect(x, y, 3, 3);
       }
     }
 
@@ -264,8 +269,8 @@ export function WhiteboardOverlay({
 
         <canvas
           ref={canvasRef}
-          width={920}
-          height={460}
+          width={1840}
+          height={920}
           className="mj-wb-canvas"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}

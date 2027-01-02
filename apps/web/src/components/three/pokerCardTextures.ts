@@ -10,13 +10,13 @@ export interface PokerCardTextureOptions {
 interface CachedFaceEntry {
   texture: THREE.CanvasTexture;
   card: PokerCard;
-  isLoRes: boolean;
+  quality: ResolvedGraphicsTier;
   fourColorDeck: boolean;
 }
 
 interface CachedBackEntry {
   texture: THREE.CanvasTexture;
-  isLoRes: boolean;
+  quality: ResolvedGraphicsTier;
 }
 
 const cardFaceTexCache = new Map<string, CachedFaceEntry>();
@@ -56,66 +56,81 @@ export function drawVectorSuitPip(
   ctx.save();
   ctx.translate(cx, cy);
   if (inverted) ctx.rotate(Math.PI);
+  // Subtle luxury letterpress gradient so pips have crisp tactile ink depth
+  const pipGrad = ctx.createLinearGradient(0, -r, 0, r);
+  pipGrad.addColorStop(0, color);
+  pipGrad.addColorStop(0.55, color);
+  pipGrad.addColorStop(1, 'rgba(0, 0, 0, 0.22)');
   ctx.fillStyle = color;
 
-  if (suit === 'H') {
-    ctx.beginPath();
-    ctx.moveTo(0, -0.34 * r);
-    ctx.bezierCurveTo(-0.08 * r, -0.96 * r, -0.98 * r, -0.94 * r, -0.94 * r, -0.18 * r);
-    ctx.bezierCurveTo(-0.9 * r, 0.34 * r, -0.34 * r, 0.64 * r, 0, 0.96 * r);
-    ctx.bezierCurveTo(0.34 * r, 0.64 * r, 0.9 * r, 0.34 * r, 0.94 * r, -0.18 * r);
-    ctx.bezierCurveTo(0.98 * r, -0.94 * r, 0.08 * r, -0.96 * r, 0, -0.34 * r);
-    ctx.closePath();
-    ctx.fill();
-  } else if (suit === 'D') {
-    ctx.beginPath();
-    ctx.moveTo(0, -0.96 * r);
-    ctx.quadraticCurveTo(0.3 * r, -0.32 * r, 0.78 * r, 0);
-    ctx.quadraticCurveTo(0.3 * r, 0.32 * r, 0, 0.96 * r);
-    ctx.quadraticCurveTo(-0.3 * r, 0.32 * r, -0.78 * r, 0);
-    ctx.quadraticCurveTo(-0.3 * r, -0.32 * r, 0, -0.96 * r);
-    ctx.closePath();
-    ctx.fill();
-  } else if (suit === 'S') {
-    // Upper spade blade
-    ctx.beginPath();
-    ctx.moveTo(0, -0.96 * r);
-    ctx.bezierCurveTo(-0.36 * r, -0.58 * r, -0.96 * r, -0.22 * r, -0.92 * r, 0.22 * r);
-    ctx.bezierCurveTo(-0.88 * r, 0.6 * r, -0.34 * r, 0.68 * r, -0.05 * r, 0.32 * r);
-    ctx.lineTo(0, 0.24 * r);
-    ctx.lineTo(0.05 * r, 0.32 * r);
-    ctx.bezierCurveTo(0.34 * r, 0.68 * r, 0.88 * r, 0.6 * r, 0.92 * r, 0.22 * r);
-    ctx.bezierCurveTo(0.96 * r, -0.22 * r, 0.36 * r, -0.58 * r, 0, -0.96 * r);
-    ctx.closePath();
-    ctx.fill();
+  const drawPath = () => {
+    if (suit === 'H') {
+      ctx.beginPath();
+      ctx.moveTo(0, -0.34 * r);
+      ctx.bezierCurveTo(-0.08 * r, -0.96 * r, -0.98 * r, -0.94 * r, -0.94 * r, -0.18 * r);
+      ctx.bezierCurveTo(-0.9 * r, 0.34 * r, -0.34 * r, 0.64 * r, 0, 0.96 * r);
+      ctx.bezierCurveTo(0.34 * r, 0.64 * r, 0.9 * r, 0.34 * r, 0.94 * r, -0.18 * r);
+      ctx.bezierCurveTo(0.98 * r, -0.94 * r, 0.08 * r, -0.96 * r, 0, -0.34 * r);
+      ctx.closePath();
+    } else if (suit === 'D') {
+      ctx.beginPath();
+      ctx.moveTo(0, -0.96 * r);
+      ctx.quadraticCurveTo(0.3 * r, -0.32 * r, 0.78 * r, 0);
+      ctx.quadraticCurveTo(0.3 * r, 0.32 * r, 0, 0.96 * r);
+      ctx.quadraticCurveTo(-0.3 * r, 0.32 * r, -0.78 * r, 0);
+      ctx.quadraticCurveTo(-0.3 * r, -0.32 * r, 0, -0.96 * r);
+      ctx.closePath();
+    } else if (suit === 'S') {
+      ctx.beginPath();
+      ctx.moveTo(0, -0.96 * r);
+      ctx.bezierCurveTo(-0.36 * r, -0.58 * r, -0.96 * r, -0.22 * r, -0.92 * r, 0.22 * r);
+      ctx.bezierCurveTo(-0.88 * r, 0.6 * r, -0.34 * r, 0.68 * r, -0.05 * r, 0.32 * r);
+      ctx.lineTo(0, 0.24 * r);
+      ctx.lineTo(0.05 * r, 0.32 * r);
+      ctx.bezierCurveTo(0.34 * r, 0.68 * r, 0.88 * r, 0.6 * r, 0.92 * r, 0.22 * r);
+      ctx.bezierCurveTo(0.96 * r, -0.22 * r, 0.36 * r, -0.58 * r, 0, -0.96 * r);
+      ctx.closePath();
+    } else {
+      ctx.beginPath();
+      ctx.arc(0, -0.46 * r, 0.4 * r, 0, Math.PI * 2);
+      ctx.arc(-0.46 * r, 0.12 * r, 0.39 * r, 0, Math.PI * 2);
+      ctx.arc(0.46 * r, 0.12 * r, 0.39 * r, 0, Math.PI * 2);
+      ctx.arc(0, 0.02 * r, 0.24 * r, 0, Math.PI * 2);
+    }
+  };
 
-    // Flared classic casino stem
+  drawPath();
+  ctx.fill();
+
+  // Crisp subtle lower-edge shading & upper sheen for letterpress richness
+  if (size >= 52) {
+    ctx.save();
+    drawPath();
+    ctx.clip();
+    const sheen = ctx.createLinearGradient(-r * 0.4, -r, r * 0.5, r);
+    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+    sheen.addColorStop(0.38, 'rgba(255, 255, 255, 0)');
+    sheen.addColorStop(1, 'rgba(0, 0, 0, 0.24)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(-r, -r, r * 2, r * 2);
+    ctx.restore();
+  }
+
+  // Flared stem for Spades & Clubs
+  if (suit === 'S' || suit === 'C') {
+    ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.moveTo(-0.08 * r, 0.2 * r);
+    const stemTop = suit === 'S' ? 0.2 * r : 0.16 * r;
+    const stemW = suit === 'S' ? 0.08 * r : 0.09 * r;
+    ctx.moveTo(-stemW, stemTop);
     ctx.quadraticCurveTo(-0.1 * r, 0.68 * r, -0.38 * r, 0.94 * r);
     ctx.lineTo(0.38 * r, 0.94 * r);
-    ctx.quadraticCurveTo(0.1 * r, 0.68 * r, 0.08 * r, 0.2 * r);
-    ctx.closePath();
-    ctx.fill();
-  } else {
-    // Classic three-lobe trefoil club
-    ctx.beginPath();
-    ctx.arc(0, -0.46 * r, 0.4 * r, 0, Math.PI * 2);
-    ctx.arc(-0.46 * r, 0.12 * r, 0.39 * r, 0, Math.PI * 2);
-    ctx.arc(0.46 * r, 0.12 * r, 0.39 * r, 0, Math.PI * 2);
-    ctx.arc(0, 0.02 * r, 0.24 * r, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Flared stem
-    ctx.beginPath();
-    ctx.moveTo(-0.09 * r, 0.16 * r);
-    ctx.quadraticCurveTo(-0.1 * r, 0.68 * r, -0.38 * r, 0.94 * r);
-    ctx.lineTo(0.38 * r, 0.94 * r);
-    ctx.quadraticCurveTo(0.1 * r, 0.68 * r, 0.09 * r, 0.16 * r);
+    ctx.quadraticCurveTo(0.1 * r, 0.68 * r, stemW, stemTop);
     ctx.closePath();
     ctx.fill();
   }
 
+  void pipGrad;
   ctx.restore();
 }
 
@@ -126,69 +141,137 @@ function drawVectorCrown(
   scale: number,
   rank: number,
   color: string,
+  accentColor = '#8f1616',
 ): void {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(scale, scale);
-  ctx.fillStyle = color;
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2.4;
-  ctx.lineJoin = 'round';
 
-  // Crown base band
-  ctx.beginPath();
-  ctx.roundRect(-28, 8, 56, 9, 3);
-  ctx.fill();
+  // Rich metallic gold gradient across the crown
+  const goldGrad = ctx.createLinearGradient(-32, -24, 32, 18);
+  goldGrad.addColorStop(0, '#f3d88b');
+  goldGrad.addColorStop(0.45, color);
+  goldGrad.addColorStop(1, '#7d5416');
 
-  if (rank === 13) {
-    // King: bold 5-peak imperial crown with central finial cross
+  // Velvet cap peeking behind the gold peaks (King & Queen)
+  if (rank >= 12) {
+    ctx.fillStyle = accentColor;
     ctx.beginPath();
-    ctx.moveTo(-26, 8);
-    ctx.lineTo(-30, -10);
-    ctx.lineTo(-14, 0);
-    ctx.lineTo(0, -18);
-    ctx.lineTo(14, 0);
-    ctx.lineTo(30, -10);
-    ctx.lineTo(26, 8);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillRect(-2.5, -28, 5, 11);
-    ctx.fillRect(-7, -24, 14, 4);
-  } else if (rank === 12) {
-    // Queen: graceful coronet with pearl tips
-    ctx.beginPath();
-    ctx.moveTo(-25, 8);
-    ctx.lineTo(-28, -9);
-    ctx.lineTo(-13, 1);
-    ctx.lineTo(0, -16);
-    ctx.lineTo(13, 1);
-    ctx.lineTo(28, -9);
-    ctx.lineTo(25, 8);
-    ctx.closePath();
-    ctx.fill();
-    for (const [px, py] of [
-      [-28, -12],
-      [0, -20],
-      [28, -12],
-    ] as const) {
-      ctx.beginPath();
-      ctx.arc(px, py, 3.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else {
-    // Jack: heraldic 3-point coronet
-    ctx.beginPath();
-    ctx.moveTo(-24, 8);
-    ctx.lineTo(-22, -8);
-    ctx.lineTo(-8, 1);
-    ctx.lineTo(0, -14);
-    ctx.lineTo(8, 1);
-    ctx.lineTo(22, -8);
-    ctx.lineTo(24, 8);
-    ctx.closePath();
+    ctx.ellipse(0, 1, 22, 12, 0, Math.PI, 0);
     ctx.fill();
   }
 
+  ctx.fillStyle = goldGrad;
+  ctx.strokeStyle = '#5c3c0e';
+  ctx.lineWidth = 1.6;
+  ctx.lineJoin = 'round';
+
+  if (rank === 13) {
+    // King: 5-peak imperial crown with central orb & cross finial
+    ctx.beginPath();
+    ctx.moveTo(-28, 9);
+    ctx.lineTo(-33, -11);
+    ctx.lineTo(-16, -1);
+    ctx.lineTo(0, -20);
+    ctx.lineTo(16, -1);
+    ctx.lineTo(33, -11);
+    ctx.lineTo(28, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Imperial cross finial
+    ctx.fillRect(-2.5, -31, 5, 13);
+    ctx.fillRect(-7.5, -26.5, 15, 4);
+  } else if (rank === 12) {
+    // Queen: graceful jeweled coronet with pearl tips
+    ctx.beginPath();
+    ctx.moveTo(-27, 9);
+    ctx.lineTo(-31, -10);
+    ctx.lineTo(-14, 0);
+    ctx.lineTo(0, -18);
+    ctx.lineTo(14, 0);
+    ctx.lineTo(31, -10);
+    ctx.lineTo(27, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    for (const [px, py] of [
+      [-31, -13],
+      [0, -22],
+      [31, -13],
+    ] as const) {
+      ctx.beginPath();
+      ctx.arc(px, py, 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = '#fbf4e2';
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else {
+    // Jack: heraldic 3-point royal knight coronet
+    ctx.beginPath();
+    ctx.moveTo(-26, 9);
+    ctx.lineTo(-24, -9);
+    ctx.lineTo(-9, 1);
+    ctx.lineTo(0, -16);
+    ctx.lineTo(9, 1);
+    ctx.lineTo(24, -9);
+    ctx.lineTo(26, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Embossed base band with inlaid jewels
+  ctx.fillStyle = goldGrad;
+  ctx.beginPath();
+  ctx.roundRect(-29, 8, 58, 10, 3);
+  ctx.fill();
+  ctx.stroke();
+
+  const jewels: Array<[number, string]> = [
+    [-16, '#146b45'],
+    [0, '#b91c1c'],
+    [16, '#1d4ed8'],
+  ];
+  for (const [jx, jc] of jewels) {
+    ctx.beginPath();
+    ctx.arc(jx, 13, 2.7, 0, Math.PI * 2);
+    ctx.fillStyle = jc;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(jx - 0.8, 12.2, 0.9, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+/** Draws bespoke Baroque corner filigree clasp inside luxury court & Ace frames. */
+function drawCornerFiligree(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  sx: number,
+  sy: number,
+  gold: string,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(sx, sy);
+  ctx.strokeStyle = gold;
+  ctx.fillStyle = gold;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(0, 26);
+  ctx.quadraticCurveTo(0, 0, 26, 0);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(10, 10);
+  ctx.lineTo(18, 10);
+  ctx.lineTo(10, 18);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 }
 
@@ -367,13 +450,19 @@ function drawCornerIndex(
   ctx.restore();
 }
 
+function getCardCanvasDimensions(quality: ResolvedGraphicsTier): [number, number] {
+  if (quality === 'high') return [768, 1080];
+  if (quality === 'balanced') return [512, 720];
+  return [320, 450];
+}
+
 function drawPokerCardFaceCanvas(
   card: PokerCard,
-  isLoRes: boolean,
+  quality: ResolvedGraphicsTier,
   fourColorDeck: boolean,
 ): HTMLCanvasElement {
-  const w = isLoRes ? 256 : 512;
-  const h = isLoRes ? 360 : 720;
+  const [w, h] = getCardCanvasDimensions(quality);
+  const isLoRes = quality === 'potato';
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -384,41 +473,63 @@ function drawPokerCardFaceCanvas(
   ctx.scale(w / 512, h / 720);
 
   // Full-bleed bone-linen base fill — ZERO transparent/black corners on 3D mesh!
-  ctx.fillStyle = '#e6dcc6';
+  ctx.fillStyle = '#e7dec9';
   ctx.fillRect(0, 0, 512, 720);
 
-  // Warm bone-linen cardstock gradient (#f0eadc -> #ebe4d6 -> #e1d7c2)
+  // Luxury warm ivory-pearl cardstock gradient with soft bevel glow
   const grad = ctx.createLinearGradient(0, 0, 512, 720);
-  grad.addColorStop(0, '#f0eadc');
-  grad.addColorStop(0.52, '#ebe4d6');
-  grad.addColorStop(1, '#e1d7c2');
+  grad.addColorStop(0, '#f7f2e7');
+  grad.addColorStop(0.5, '#f0e9da');
+  grad.addColorStop(1, '#e4dac4');
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.roundRect(10, 10, 492, 700, 32);
   ctx.fill();
 
-  // Subtle air-cushion linen fiber texture
+  // Subtle warm edge vignette for tactile cardstock thickness
+  const cardVig = ctx.createRadialGradient(256, 360, 160, 256, 360, 440);
+  cardVig.addColorStop(0, 'rgba(255, 252, 244, 0)');
+  cardVig.addColorStop(1, 'rgba(116, 92, 56, 0.085)');
+  ctx.fillStyle = cardVig;
+  ctx.beginPath();
+  ctx.roundRect(10, 10, 492, 700, 32);
+  ctx.fill();
+
+  // Fine air-cushion cross-hatch linen weave (High / Balanced)
   if (!isLoRes) {
-    ctx.strokeStyle = 'rgba(118, 94, 62, 0.04)';
-    ctx.lineWidth = 1;
-    for (let y = 18; y < 704; y += 12) {
+    ctx.strokeStyle = 'rgba(120, 96, 60, 0.032)';
+    ctx.lineWidth = 0.9;
+    for (let y = 18; y < 704; y += 10) {
       ctx.beginPath();
       ctx.moveTo(16, y);
       ctx.lineTo(496, y);
       ctx.stroke();
     }
+    for (let x = 18; x < 496; x += 14) {
+      ctx.beginPath();
+      ctx.moveTo(x, 16);
+      ctx.lineTo(x, 704);
+      ctx.stroke();
+    }
   }
 
-  // Subtle hairline outer card border
-  ctx.strokeStyle = 'rgba(92, 70, 44, 0.28)';
+  // Crisp embossed outer hairline & subtle inner gold-cream catch-line
+  ctx.strokeStyle = 'rgba(98, 74, 42, 0.34)';
   ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.roundRect(12, 12, 488, 696, 30);
   ctx.stroke();
 
+  ctx.strokeStyle = 'rgba(255, 252, 244, 0.65)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(15, 15, 482, 690, 27);
+  ctx.stroke();
+
   const ink = getSuitInkColor(card.suit, fourColorDeck);
   const rankStr = formatRankShort(card.rank);
   const goldAccent = '#b88b36';
+  const redAccent = isRedAccentSuit(card.suit, fourColorDeck);
 
   // Top-left & inverted bottom-right jumbo corner indices
   drawCornerIndex(ctx, rankStr, card.suit, ink, 66, 34, false);
@@ -426,106 +537,231 @@ function drawPokerCardFaceCanvas(
 
   // Centerpiece artwork
   if (card.rank === 14) {
-    // Ornate casino Ace medallion + huge crisp vector pip
+    // Bespoke Theory11-style Luxury Ace Medallion + Baroque Frame + Crisp Vector Pip
     ctx.save();
-    ctx.strokeStyle = isRedAccentSuit(card.suit, fourColorDeck)
-      ? 'rgba(124, 20, 18, 0.24)'
-      : 'rgba(184, 139, 54, 0.44)';
-    ctx.lineWidth = 3.5;
+    const aceFrameGrad = ctx.createLinearGradient(120, 96, 392, 624);
+    aceFrameGrad.addColorStop(0, redAccent ? 'rgba(124, 20, 18, 0.05)' : 'rgba(18, 28, 42, 0.05)');
+    aceFrameGrad.addColorStop(0.5, 'rgba(196, 150, 62, 0.07)');
+    aceFrameGrad.addColorStop(1, redAccent ? 'rgba(124, 20, 18, 0.06)' : 'rgba(196, 150, 62, 0.09)');
+    ctx.fillStyle = aceFrameGrad;
     ctx.beginPath();
     ctx.roundRect(120, 96, 272, 528, 18);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(256, 360, 118, 0, Math.PI * 2);
-    ctx.fillStyle = isRedAccentSuit(card.suit, fourColorDeck)
-      ? 'rgba(124, 20, 18, 0.06)'
-      : 'rgba(184, 139, 54, 0.1)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(184, 139, 54, 0.62)';
-    ctx.lineWidth = 4;
+
+    ctx.strokeStyle = redAccent ? 'rgba(156, 36, 30, 0.42)' : 'rgba(184, 139, 54, 0.64)';
+    ctx.lineWidth = 3.5;
     ctx.stroke();
 
-    // Inner compass filigree ring on Ace of Spades
-    if (card.suit === 'S') {
-      ctx.setLineDash([7, 7]);
+    ctx.strokeStyle = 'rgba(184, 139, 54, 0.4)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(129, 105, 254, 510, 12);
+    ctx.stroke();
+
+    // 4 Baroque gold corner filigree clasps
+    drawCornerFiligree(ctx, 134, 110, 1, 1, goldAccent);
+    drawCornerFiligree(ctx, 378, 110, -1, 1, goldAccent);
+    drawCornerFiligree(ctx, 134, 610, 1, -1, goldAccent);
+    drawCornerFiligree(ctx, 378, 610, -1, -1, goldAccent);
+
+    // Sunburst gilded rays behind the central Ace medallion
+    ctx.save();
+    ctx.translate(256, 360);
+    const rayCount = card.suit === 'S' ? 24 : 16;
+    ctx.strokeStyle = 'rgba(184, 139, 54, 0.22)';
+    ctx.lineWidth = 1.5;
+    for (let r = 0; r < rayCount; r += 1) {
+      const ang = (r * Math.PI * 2) / rayCount;
+      const innerR = 96;
+      const outerR = r % 2 === 0 ? 152 : 136;
       ctx.beginPath();
-      ctx.arc(256, 360, 132, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(184, 139, 54, 0.55)';
-      ctx.lineWidth = 2.5;
+      ctx.moveTo(Math.cos(ang) * innerR, Math.sin(ang) * innerR);
+      ctx.lineTo(Math.cos(ang) * outerR, Math.sin(ang) * outerR);
       ctx.stroke();
-      ctx.setLineDash([]);
     }
     ctx.restore();
 
-    drawVectorSuitPip(ctx, card.suit, 256, 360, 198, ink, false);
-  } else if (card.rank >= 11) {
-    // Royal Court Card (J / Q / K) — crisp heirloom casino frame + mirrored crowns + bold serif
-    const courtGrad = ctx.createLinearGradient(124, 96, 388, 624);
-    courtGrad.addColorStop(
-      0,
-      isRedAccentSuit(card.suit, fourColorDeck)
-        ? 'rgba(124, 20, 18, 0.10)'
-        : 'rgba(20, 32, 48, 0.09)',
-    );
-    courtGrad.addColorStop(0.5, 'rgba(184, 139, 54, 0.08)');
-    courtGrad.addColorStop(1, 'rgba(184, 139, 54, 0.18)');
+    // Double engraved gold medallion
+    ctx.beginPath();
+    ctx.arc(256, 360, 122, 0, Math.PI * 2);
+    ctx.fillStyle = '#f5efe2';
+    ctx.fill();
+    ctx.strokeStyle = '#c4963e';
+    ctx.lineWidth = 4.2;
+    ctx.stroke();
 
+    ctx.beginPath();
+    ctx.arc(256, 360, 112, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(184, 139, 54, 0.52)';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Royal compass filigree ring on Ace of Spades
+    if (card.suit === 'S') {
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(256, 360, 134, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(184, 139, 54, 0.65)';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(156, 116, 42, 0.85)';
+      ctx.font = '800 15px "IBM Plex Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('KOWLOON · PARLOR', 256, 536);
+      ctx.fillText('NO-LIMIT EDITION', 256, 184);
+    }
+    ctx.restore();
+
+    // Crisp embossed center Ace pip
+    ctx.save();
+    ctx.shadowColor = 'rgba(20, 12, 4, 0.18)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 4;
+    drawVectorSuitPip(ctx, card.suit, 256, 360, 194, ink, false);
+    ctx.restore();
+  } else if (card.rank >= 11) {
+    // Royal Court Card (J / Q / K) — bespoke heirloom casino damask + Baroque filigree + jeweled crowns + heraldic medallion
+    ctx.save();
+    const courtGrad = ctx.createLinearGradient(122, 96, 390, 624);
+    courtGrad.addColorStop(0, redAccent ? 'rgba(138, 22, 20, 0.13)' : 'rgba(18, 30, 48, 0.13)');
+    courtGrad.addColorStop(0.5, 'rgba(196, 150, 62, 0.10)');
+    courtGrad.addColorStop(1, redAccent ? 'rgba(138, 22, 20, 0.15)' : 'rgba(18, 30, 48, 0.15)');
     ctx.fillStyle = courtGrad;
     ctx.beginPath();
     ctx.roundRect(122, 96, 268, 528, 16);
     ctx.fill();
 
-    // Double antique-gold court border
+    // Clip interior royal damask diamond-lattice pattern inside court frame
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(132, 106, 248, 508, 10);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(184, 139, 54, 0.16)';
+    ctx.lineWidth = 1.3;
+    for (let dy = 112; dy <= 616; dy += 28) {
+      for (let dx = 136; dx <= 380; dx += 28) {
+        ctx.beginPath();
+        ctx.moveTo(dx, dy - 11);
+        ctx.lineTo(dx + 11, dy);
+        ctx.lineTo(dx, dy + 11);
+        ctx.lineTo(dx - 11, dy);
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+    // Diagonal gilded royal sash band
+    ctx.strokeStyle = 'rgba(184, 139, 54, 0.32)';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.moveTo(118, 498);
+    ctx.lineTo(394, 222);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(246, 224, 166, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(118, 491);
+    ctx.lineTo(394, 215);
+    ctx.moveTo(118, 505);
+    ctx.lineTo(394, 229);
+    ctx.stroke();
+    ctx.restore();
+
+    // Double antique-gold Baroque court border + 4 corner clasps
     ctx.strokeStyle = goldAccent;
     ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.roundRect(122, 96, 268, 528, 16);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(184, 139, 54, 0.45)';
+
+    ctx.strokeStyle = 'rgba(184, 139, 54, 0.56)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(132, 106, 248, 508, 10);
     ctx.stroke();
 
-    // Diagonal satin sash divider
-    ctx.save();
-    ctx.strokeStyle = 'rgba(184, 139, 54, 0.34)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(136, 480);
-    ctx.lineTo(376, 240);
-    ctx.stroke();
-    ctx.restore();
+    drawCornerFiligree(ctx, 136, 110, 1, 1, goldAccent);
+    drawCornerFiligree(ctx, 376, 110, -1, 1, goldAccent);
+    drawCornerFiligree(ctx, 136, 610, 1, -1, goldAccent);
+    drawCornerFiligree(ctx, 376, 610, -1, -1, goldAccent);
 
-    // Top upright & bottom inverted procedural gold crowns
-    drawVectorCrown(ctx, 256, 174, 1.35, card.rank, '#b2812b');
+    // Top upright & bottom inverted jeweled procedural gold crowns
+    drawVectorCrown(ctx, 256, 174, 1.42, card.rank, '#b8852c');
     ctx.save();
     ctx.translate(256, 546);
     ctx.rotate(Math.PI);
-    drawVectorCrown(ctx, 0, 0, 1.35, card.rank, '#b2812b');
+    drawVectorCrown(ctx, 0, 0, 1.42, card.rank, '#b8852c');
     ctx.restore();
 
     // Opposite corner court suit pips inside frame
-    drawVectorSuitPip(ctx, card.suit, 344, 152, 44, ink, false);
-    drawVectorSuitPip(ctx, card.suit, 168, 568, 44, ink, true);
+    drawVectorSuitPip(ctx, card.suit, 344, 152, 46, ink, false);
+    drawVectorSuitPip(ctx, card.suit, 168, 568, 46, ink, true);
 
-    // Bold royal serif center rank
-    ctx.fillStyle = ink;
+    // Heraldic crest wings behind center medallion
+    ctx.strokeStyle = 'rgba(184, 139, 54, 0.65)';
+    ctx.lineWidth = 2.4;
+    for (const dir of [-1, 1] as const) {
+      ctx.beginPath();
+      ctx.moveTo(256 + dir * 74, 360);
+      ctx.lineTo(256 + dir * 108, 340);
+      ctx.lineTo(256 + dir * 116, 360);
+      ctx.lineTo(256 + dir * 108, 380);
+      ctx.closePath();
+      ctx.fillStyle = redAccent ? 'rgba(148, 28, 24, 0.16)' : 'rgba(184, 139, 54, 0.18)';
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Recessed double-ring royal medallion framing the bold serif rank
+    ctx.beginPath();
+    ctx.arc(256, 360, 88, 0, Math.PI * 2);
+    ctx.fillStyle = '#f6f0e2';
+    ctx.fill();
+    ctx.strokeStyle = '#c4963e';
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(256, 360, 79, 0, Math.PI * 2);
+    ctx.strokeStyle = redAccent ? 'rgba(148, 28, 24, 0.38)' : 'rgba(20, 32, 48, 0.32)';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Bold gold-shadowed royal serif center rank
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '900 176px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText(rankStr, 256, 366);
+    ctx.font = '900 132px "Cormorant Garamond", Georgia, serif';
+    ctx.fillStyle = 'rgba(184, 139, 54, 0.36)';
+    ctx.fillText(rankStr, 259, 367);
+    ctx.fillStyle = ink;
+    ctx.fillText(rankStr, 256, 364);
 
     // Subtle crown-band pips flanking center
-    drawVectorSuitPip(ctx, card.suit, 168, 256, 48, ink, false);
-    drawVectorSuitPip(ctx, card.suit, 344, 464, 48, ink, true);
+    drawVectorSuitPip(ctx, card.suit, 168, 252, 46, ink, false);
+    drawVectorSuitPip(ctx, card.suit, 344, 468, 46, ink, true);
+    ctx.restore();
   } else {
-    // Classic full-opacity casino pip layouts (2 through 10) — zero faint watermarks!
+    // Classic full-opacity luxury casino pip layouts (2 through 10)
     ctx.save();
-    ctx.strokeStyle = 'rgba(162, 132, 82, 0.22)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(176, 140, 76, 0.30)';
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.roundRect(126, 92, 260, 536, 14);
     ctx.stroke();
+
+    // Fine gold corner accent ticks
+    ctx.fillStyle = 'rgba(184, 139, 54, 0.45)';
+    for (const [tx, ty] of [
+      [136, 102],
+      [376, 102],
+      [136, 618],
+      [376, 618],
+    ] as const) {
+      ctx.beginPath();
+      ctx.arc(tx, ty, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
 
     const layout = PIP_LAYOUTS[card.rank];
@@ -540,9 +776,8 @@ function drawPokerCardFaceCanvas(
   return canvas;
 }
 
-function drawPokerCardBackCanvas(isLoRes: boolean): HTMLCanvasElement {
-  const w = isLoRes ? 256 : 512;
-  const h = isLoRes ? 360 : 720;
+function drawPokerCardBackCanvas(quality: ResolvedGraphicsTier): HTMLCanvasElement {
+  const [w, h] = getCardCanvasDimensions(quality);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -551,86 +786,94 @@ function drawPokerCardBackCanvas(isLoRes: boolean): HTMLCanvasElement {
   ctx.save();
   ctx.scale(w / 512, h / 720);
 
-  // Full-bleed warm bone border (#e8dfc9) — ZERO transparent/black corners!
-  ctx.fillStyle = '#e8dfc9';
+  // Full-bleed warm bone border (#eee5d2) — ZERO transparent/black corners!
+  ctx.fillStyle = '#eee5d2';
   ctx.fillRect(0, 0, 512, 720);
 
-  // Rich Kowloon crimson damask field (#6e1512 -> #4a0c0a -> #6b1411)
-  const grad = ctx.createLinearGradient(26, 26, 486, 694);
-  grad.addColorStop(0, '#6e1512');
-  grad.addColorStop(0.5, '#4a0c0a');
-  grad.addColorStop(1, '#6b1411');
+  // Rich Imperial Kowloon crimson-burgundy damask field with radial velvet sheen
+  const grad = ctx.createRadialGradient(256, 360, 40, 256, 360, 420);
+  grad.addColorStop(0, '#7d1916');
+  grad.addColorStop(0.55, '#540e0c');
+  grad.addColorStop(1, '#370706');
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.roundRect(26, 26, 460, 668, 22);
+  ctx.roundRect(24, 24, 464, 672, 22);
   ctx.fill();
 
-  // Antique gold (#d4a852) double Kowloon filigree border
-  ctx.strokeStyle = '#d4a852';
+  // Triple antique-gold (#dfba68) Kowloon filigree border
+  ctx.strokeStyle = '#dfba68';
   ctx.lineWidth = 5;
   ctx.beginPath();
-  ctx.roundRect(42, 42, 428, 636, 14);
+  ctx.roundRect(38, 38, 436, 644, 15);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(212, 168, 82, 0.52)';
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.roundRect(56, 56, 400, 608, 10);
-  ctx.stroke();
-
-  // Subtle gold diamond lattice filigree
-  ctx.strokeStyle = 'rgba(212, 168, 82, 0.24)';
+  ctx.strokeStyle = 'rgba(223, 186, 104, 0.56)';
   ctx.lineWidth = 2;
-  for (let y = 84; y <= 636; y += 44) {
-    for (let x = 84; x <= 428; x += 44) {
+  ctx.beginPath();
+  ctx.roundRect(50, 50, 412, 620, 10);
+  ctx.stroke();
+
+  // Fine guilloché diamond-rosette lattice with gold intersection pearls
+  ctx.strokeStyle = 'rgba(223, 186, 104, 0.28)';
+  ctx.lineWidth = 1.8;
+  ctx.fillStyle = 'rgba(235, 202, 126, 0.45)';
+  for (let y = 78; y <= 642; y += 36) {
+    for (let x = 76; x <= 436; x += 36) {
       ctx.beginPath();
-      ctx.moveTo(x, y - 16);
-      ctx.lineTo(x + 16, y);
-      ctx.lineTo(x, y + 16);
-      ctx.lineTo(x - 16, y);
+      ctx.moveTo(x, y - 14);
+      ctx.lineTo(x + 14, y);
+      ctx.lineTo(x, y + 14);
+      ctx.lineTo(x - 14, y);
       ctx.closePath();
       ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
-  // Four antique gold corner flourishes
-  for (const [cx, cy] of [
-    [82, 82],
-    [430, 82],
-    [82, 638],
-    [430, 638],
-  ] as const) {
+  // Four Baroque antique-gold corner clasps
+  drawCornerFiligree(ctx, 56, 56, 1.25, 1.25, '#e2be6e');
+  drawCornerFiligree(ctx, 456, 56, -1.25, 1.25, '#e2be6e');
+  drawCornerFiligree(ctx, 56, 664, 1.25, -1.25, '#e2be6e');
+  drawCornerFiligree(ctx, 456, 664, -1.25, -1.25, '#e2be6e');
+
+  // Sunburst halo around central Kowloon crest medallion
+  ctx.save();
+  ctx.translate(256, 360);
+  ctx.strokeStyle = 'rgba(226, 190, 110, 0.36)';
+  ctx.lineWidth = 1.8;
+  for (let i = 0; i < 24; i += 1) {
+    const a = (i * Math.PI * 2) / 24;
     ctx.beginPath();
-    ctx.arc(cx, cy, 10, 0, Math.PI * 2);
-    ctx.fillStyle = '#4a0c0a';
-    ctx.fill();
-    ctx.strokeStyle = '#d4a852';
-    ctx.lineWidth = 2.5;
+    ctx.moveTo(Math.cos(a) * 94, Math.sin(a) * 94);
+    ctx.lineTo(Math.cos(a) * (i % 2 === 0 ? 116 : 106), Math.sin(a) * (i % 2 === 0 ? 116 : 106));
     ctx.stroke();
   }
+  ctx.restore();
 
   // Central Kowloon crest medallion
   ctx.beginPath();
-  ctx.arc(256, 360, 92, 0, Math.PI * 2);
-  ctx.fillStyle = '#3b0908';
+  ctx.arc(256, 360, 94, 0, Math.PI * 2);
+  ctx.fillStyle = '#340706';
   ctx.fill();
-  ctx.strokeStyle = '#d4a852';
+  ctx.strokeStyle = '#e2be6e';
   ctx.lineWidth = 5.5;
   ctx.stroke();
 
   ctx.beginPath();
-  ctx.arc(256, 360, 80, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(212, 168, 82, 0.48)';
+  ctx.arc(256, 360, 82, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(226, 190, 110, 0.52)';
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  ctx.fillStyle = '#e7c676';
+  ctx.fillStyle = '#f2d58a';
   ctx.font = '900 66px "Noto Serif TC", Georgia, serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('九龍', 256, 348);
   ctx.font = '800 20px "IBM Plex Mono", monospace';
-  ctx.fillStyle = 'rgba(231, 198, 118, 0.88)';
+  ctx.fillStyle = 'rgba(242, 213, 138, 0.90)';
   ctx.fillText('PARLOR VR', 256, 404);
 
   ctx.restore();
@@ -650,7 +893,7 @@ function schedulePokerFontRefresh(): void {
         const entry = faceQueue[fIdx]!;
         entry.texture.image = drawPokerCardFaceCanvas(
           entry.card,
-          entry.isLoRes,
+          entry.quality,
           entry.fourColorDeck,
         );
         entry.texture.needsUpdate = true;
@@ -659,7 +902,7 @@ function schedulePokerFontRefresh(): void {
         window.requestAnimationFrame(step);
       } else if (backQueue.length > 0) {
         for (const b of backQueue) {
-          b.texture.image = drawPokerCardBackCanvas(b.isLoRes);
+          b.texture.image = drawPokerCardBackCanvas(b.quality);
           b.texture.needsUpdate = true;
         }
       }
@@ -670,40 +913,45 @@ function schedulePokerFontRefresh(): void {
   });
 }
 
-/** High-contrast luxury casino playing card face CanvasTexture (512×720 on High/Balanced, 256×360 on Potato). */
+/** High-contrast luxury casino playing card face CanvasTexture (768×1080 High, 512×720 Balanced, 320×450 Potato). */
 export function getPokerCardFaceTexture(
   card: PokerCard,
   options?: PokerCardTextureOptions,
 ): THREE.CanvasTexture {
-  const isLoRes = options?.quality === 'potato';
+  const quality: ResolvedGraphicsTier = options?.quality ?? 'high';
   const fourColorDeck = Boolean(options?.fourColorDeck);
-  const key = `${card.id}:${isLoRes ? 'lo' : 'hi'}:${fourColorDeck ? '4c' : '2c'}`;
+  const key = `${card.id}:${quality}:${fourColorDeck ? '4c' : '2c'}`;
   const existing = cardFaceTexCache.get(key);
   if (existing) return existing.texture;
 
   schedulePokerFontRefresh();
-  const canvas = drawPokerCardFaceCanvas(card, isLoRes, fourColorDeck);
+  const canvas = drawPokerCardFaceCanvas(card, quality, fourColorDeck);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = isLoRes ? 2 : 8;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = quality === 'high' ? 16 : quality === 'balanced' ? 8 : 4;
   tex.needsUpdate = true;
-  cardFaceTexCache.set(key, { texture: tex, card, isLoRes, fourColorDeck });
+  cardFaceTexCache.set(key, { texture: tex, card, quality, fourColorDeck });
   return tex;
 }
 
 /** Ornate Kowloon Crimson & Antique Gold Filigree Playing Card Back Texture (cached per tier). */
-export function getPokerCardBackTexture(quality?: ResolvedGraphicsTier): THREE.CanvasTexture {
-  const isLoRes = quality === 'potato';
-  const key = isLoRes ? 'lo' : 'hi';
+export function getPokerCardBackTexture(quality: ResolvedGraphicsTier = 'high'): THREE.CanvasTexture {
+  const key = quality;
   const existing = cardBackTexCache.get(key);
   if (existing) return existing.texture;
 
   schedulePokerFontRefresh();
-  const canvas = drawPokerCardBackCanvas(isLoRes);
+  const canvas = drawPokerCardBackCanvas(quality);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = isLoRes ? 2 : 8;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = quality === 'high' ? 16 : quality === 'balanced' ? 8 : 4;
   tex.needsUpdate = true;
-  cardBackTexCache.set(key, { texture: tex, isLoRes });
+  cardBackTexCache.set(key, { texture: tex, quality });
   return tex;
 }

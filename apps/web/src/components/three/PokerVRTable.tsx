@@ -3,13 +3,24 @@ import * as THREE from 'three';
 import type { ClientRoomState, WhiteboardStroke } from '@mahjongnow/engine';
 import {
   ArrowLeft,
+  Bomb,
+  BookOpen,
   Coins,
   Copy,
   Crosshair,
   FastForward,
+  Film,
+  GraduationCap,
   Hand,
+  Maximize2,
+  Megaphone,
+  Minimize2,
+  Minus,
+  MoreVertical,
   Palette,
   Pencil,
+  Plus,
+  Receipt,
   RefreshCw,
   RotateCw,
   ScrollText,
@@ -30,6 +41,7 @@ import {
   evaluateBestHand,
   formatRankShort,
   getLegalPokerActions,
+  startBombPotHand,
   startNextPokerHand,
   SUIT_SYMBOLS,
   type PokerCard,
@@ -50,7 +62,10 @@ import {
   type ResolvedGraphicsTier,
 } from '../../lib/graphicsTier';
 import { useTheme } from '../../theme/ThemeContext';
+import { useFullscreen } from '../../lib/useFullscreen';
 import { soundEngine } from '../../lib/sound';
+import { startVerticalClipRecording, type ActiveClipRecorder } from '../../lib/clipRecorder';
+import { createFullRingExtraAvatars, type FullRingExtraAvatars } from './fullRingAvatars';
 import { createParlorHdriEnvironment, type ParlorHdriRig } from './hdriEnvironment';
 import { createParlorWorld, type ParlorWorld } from './parlorWorld';
 import {
@@ -81,6 +96,9 @@ import {
   getPokerCardFaceTexture,
   getPokerCardRoughnessMap,
 } from './pokerCardTextures';
+import { POKER_FELT_THEMES, type CustomPokerGameConfig, type PokerFeltThemeId } from '../PokerSettingsModal';
+import type { PokerLedgerPlayerRow } from '../PokerLedgerModal';
+import { getPokerCoachAdvice } from '../../lib/pokerCoach';
 import '../../styles/poker-vr.css';
 
 const PokerParlorMediaDock = lazy(() =>
@@ -95,8 +113,11 @@ const AvatarVideoBubble = lazy(() =>
 const WhiteboardOverlay = lazy(() =>
   import('../WhiteboardOverlay').then((m) => ({ default: m.WhiteboardOverlay })),
 );
-const TableSettingsModal = lazy(() =>
-  import('../TableSettingsModal').then((m) => ({ default: m.TableSettingsModal })),
+const PokerSettingsModal = lazy(() =>
+  import('../PokerSettingsModal').then((m) => ({ default: m.PokerSettingsModal })),
+);
+const PokerLedgerModal = lazy(() =>
+  import('../PokerLedgerModal').then((m) => ({ default: m.PokerLedgerModal })),
 );
 
 interface PokerVRTableProps {
@@ -109,27 +130,32 @@ interface PokerVRTableProps {
 export function rotateSeatToRel(
   serverSeat: PokerSeatIndex,
   viewerSeat: PokerSeatIndex,
+  seatCount = 4,
 ): PokerSeatIndex {
-  return ((((serverSeat - viewerSeat) % 4) + 4) % 4) as PokerSeatIndex;
+  const n = Math.max(2, seatCount);
+  return ((((serverSeat - viewerSeat) % n) + n) % n) as PokerSeatIndex;
 }
 
 function relToServerSeat(
   relSeat: PokerSeatIndex,
   viewerSeat: PokerSeatIndex,
+  seatCount = 4,
 ): PokerSeatIndex {
-  return ((relSeat + viewerSeat) % 4) as PokerSeatIndex;
+  const n = Math.max(2, seatCount);
+  return ((relSeat + viewerSeat) % n) as PokerSeatIndex;
 }
 
 function rotatePokerTableForViewer(
   raw: PokerTableState,
   viewerSeat: PokerSeatIndex,
 ): PokerTableState {
-  if (viewerSeat === 0) return raw;
-  const r = (s: PokerSeatIndex) => rotateSeatToRel(s, viewerSeat);
-  const players = [0, 1, 2, 3].map((rel) => {
-    const src = raw.players[relToServerSeat(rel as PokerSeatIndex, viewerSeat)];
+  const n = raw.players.length;
+  if (viewerSeat === 0 || n <= 0) return raw;
+  const r = (s: PokerSeatIndex) => rotateSeatToRel(s, viewerSeat, n);
+  const players: PokerPlayerState[] = Array.from({ length: n }, (_, rel) => {
+    const src = raw.players[relToServerSeat(rel as PokerSeatIndex, viewerSeat, n)]!;
     return { ...src, seat: rel as PokerSeatIndex };
-  }) as [PokerPlayerState, PokerPlayerState, PokerPlayerState, PokerPlayerState];
+  });
 
   return {
     ...raw,
@@ -152,40 +178,57 @@ function rotatePokerTableForViewer(
 }
 
 const FOUR_COLOR_STORAGE_KEY = 'mahjongnow:poker:fourColorDeck';
+const FELT_THEME_STORAGE_KEY = 'mahjongnow:poker:feltTheme';
+const COACH_STORAGE_KEY = 'mahjongnow:poker:coachEnabled';
 
-const SEAT_TO_CHAOS_SIDE: Record<1 | 2 | 3, ChaosSide> = {
-  1: 'right',
-  2: 'top',
-  3: 'left',
-};
+interface SeatOvalPose {
+  betPos: [number, number];
+  stackPos: [number, number];
+  dealerPos: [number, number];
+  cardPositions: [[number, number], [number, number]];
+  cardRotY: number;
+  stereoPan: number;
+  chaosSide: ChaosSide;
+}
 
-const SEAT_STEREO_PAN: Record<PokerSeatIndex, number> = {
-  0: 0,
-  1: 0.58,
-  2: 0,
-  3: -0.58,
-};
-
-const DEALER_PUCK_POS: Record<PokerSeatIndex, [number, number]> = {
-  0: [1.95, 2.55],
-  1: [3.65, -0.95],
-  2: [-1.95, -2.55],
-  3: [-3.65, 0.95],
-};
-
-const SEAT_BET_POS: Record<PokerSeatIndex, [number, number]> = {
-  0: [0, 1.98],
-  1: [3.2, 0.05],
-  2: [0, -2.18],
-  3: [-3.2, 0.05],
-};
-
-const SEAT_STACK_POS: Record<PokerSeatIndex, [number, number]> = {
-  0: [-2.85, 2.95],
-  1: [4.35, 1.55],
-  2: [2.55, -2.95],
-  3: [-4.35, -1.55],
-};
+/** Computes exact 3D oval coordinates for ANY seat index (0..7) on 4-Max, 6-Max, or 8-Max full-ring tables. */
+function getSeatOvalPose(relSeat: PokerSeatIndex, seatCount: number): SeatOvalPose {
+  const n = Math.max(2, seatCount);
+  if (relSeat === 0) {
+    return {
+      betPos: [0, 1.98],
+      stackPos: [-2.85, 2.95],
+      dealerPos: [1.95, 2.55],
+      cardPositions: [[-0.58, 2.68], [0.58, 2.68]],
+      cardRotY: 0,
+      stereoPan: 0,
+      chaosSide: 'top',
+    };
+  }
+  // Angle goes counter-clockwise around the oval from Seat 0 (bottom, PI/2) -> right (0) -> top (-PI/2) -> left (-PI)
+  const angle = Math.PI * 0.5 - (relSeat / n) * Math.PI * 2;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  // Tangential vector for 2-card spread & dealer/stack offsets
+  const tx = -sin;
+  const tz = cos;
+  const cardSpread = n >= 7 ? 0.34 : 0.44;
+  const cardRx = 4.35;
+  const cardRz = 2.75;
+  const cx = cos * cardRx;
+  const cz = sin * cardRz;
+  const cardPositions: [[number, number], [number, number]] = [
+    [cx - tx * cardSpread, cz - tz * cardSpread],
+    [cx + tx * cardSpread, cz + tz * cardSpread],
+  ];
+  const betPos: [number, number] = [cos * 3.25, sin * 2.1];
+  const stackPos: [number, number] = [cos * 4.5 + tx * 0.85, sin * 2.85 + tz * 0.65];
+  const dealerPos: [number, number] = [cos * 3.6 - tx * 0.72, sin * 2.35 - tz * 0.55];
+  const cardRotY = Math.atan2(-cx, -cz);
+  const stereoPan = Math.max(-0.75, Math.min(0.75, cos * 0.68));
+  const chaosSide: ChaosSide = cos > 0.35 ? 'right' : cos < -0.35 ? 'left' : 'top';
+  return { betPos, stackPos, dealerPos, cardPositions, cardRotY, stereoPan, chaosSide };
+}
 
 const DEALER_DECK_POS: [number, number, number] = [0.22, 0.08, -1.52];
 const BURN_PILE_POS: [number, number, number] = [-0.88, 0.02, -1.52];
@@ -243,53 +286,60 @@ function decomposeCasinoChips(
   return cols;
 }
 
-/** Builds a crisp striped clay-composite casino chip side-rim texture (multiplied with instanceColor). */
+/** Builds a crisp high-res striped clay-composite casino chip side-rim texture (multiplied with instanceColor). */
 function createClayChipSideTexture(): THREE.CanvasTexture {
-  const w = 256;
-  const h = 32;
+  const w = 512;
+  const h = 64;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#cfcfcf';
+  ctx.fillStyle = '#d4d4d4';
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle top/bottom molded edge bevel shadows
-  ctx.fillStyle = '#9e9e9e';
-  ctx.fillRect(0, 0, w, 4);
-  ctx.fillRect(0, h - 4, w, 4);
+  // Molded top/bottom clay edge bevel shading
+  ctx.fillStyle = '#929292';
+  ctx.fillRect(0, 0, w, 7);
+  ctx.fillRect(0, h - 7, w, 7);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.fillRect(0, 7, w, 3);
 
-  // 6 crisp ivory casino edge-spots evenly spaced around rim
+  // 6 crisp ivory casino edge-spots with fine dark pinstripes
   const spots = 6;
   const stride = w / spots;
   for (let i = 0; i < spots; i += 1) {
-    const x = i * stride + stride * 0.25;
+    const x = i * stride + stride * 0.24;
+    const sw = stride * 0.28;
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(x, 3, stride * 0.26, h - 6);
-    ctx.fillStyle = '#7c7c7c';
-    ctx.fillRect(x - 2, 3, 2, h - 6);
-    ctx.fillRect(x + stride * 0.26, 3, 2, h - 6);
+    ctx.fillRect(x, 6, sw, h - 12);
+    ctx.fillStyle = '#6f6f6f';
+    ctx.fillRect(x - 3, 6, 3, h - 12);
+    ctx.fillRect(x + sw, 6, 3, h - 12);
+    ctx.fillStyle = '#c8c0ad';
+    ctx.fillRect(x + sw * 0.42, 6, sw * 0.16, h - 12);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.anisotropy = 16;
   tex.needsUpdate = true;
   return tex;
 }
 
-/** Builds a molded clay-composite casino chip top inlay texture (multiplied with instanceColor). */
+/** Builds a high-res molded clay-composite casino chip top inlay texture (multiplied with instanceColor). */
 function createClayChipTopTexture(): THREE.CanvasTexture {
-  const s = 128;
+  const s = 256;
   const canvas = document.createElement('canvas');
   canvas.width = s;
   canvas.height = s;
   const ctx = canvas.getContext('2d')!;
   const c = s / 2;
 
-  ctx.fillStyle = '#d2d2d2';
+  ctx.fillStyle = '#d4d4d4';
   ctx.fillRect(0, 0, s, s);
 
   // 6 radial edge stripes matching side spots
@@ -298,68 +348,90 @@ function createClayChipTopTexture(): THREE.CanvasTexture {
   for (let i = 0; i < 6; i += 1) {
     ctx.rotate((Math.PI * 2) / 6);
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-7, -c, 14, 18);
+    ctx.fillRect(-14, -c, 28, 36);
+    ctx.fillStyle = '#c8c0ad';
+    ctx.fillRect(-3, -c, 6, 36);
   }
   ctx.restore();
 
-  // Molded recessed groove ring
-  ctx.strokeStyle = '#858585';
-  ctx.lineWidth = 4;
+  // Molded recessed groove ring + subtle catch highlight
+  ctx.strokeStyle = '#7e7e7e';
+  ctx.lineWidth = 7;
   ctx.beginPath();
-  ctx.arc(c, c, c * 0.7, 0, Math.PI * 2);
+  ctx.arc(c, c, c * 0.71, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(c, c, c * 0.67, 0, Math.PI * 2);
   ctx.stroke();
 
   // Crisp inner ivory medallion inlay
-  ctx.fillStyle = '#f5f2ea';
+  ctx.fillStyle = '#f8f4ea';
   ctx.beginPath();
-  ctx.arc(c, c, c * 0.56, 0, Math.PI * 2);
+  ctx.arc(c, c, c * 0.57, 0, Math.PI * 2);
   ctx.fill();
 
-  // Subtle concentric accent ring inside inlay
-  ctx.strokeStyle = '#b4b0a4';
-  ctx.lineWidth = 2.5;
+  // Concentric scalloped accent ring inside inlay
+  ctx.strokeStyle = '#b4a88e';
+  ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.arc(c, c, c * 0.44, 0, Math.PI * 2);
+  ctx.arc(c, c, c * 0.46, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Inner emblem diamond
-  ctx.fillStyle = '#d8d2c4';
+  ctx.setLineDash([6, 6]);
+  ctx.strokeStyle = '#c9be9f';
+  ctx.lineWidth = 2.5;
   ctx.beginPath();
-  ctx.moveTo(c, c - 10);
-  ctx.lineTo(c + 8, c);
-  ctx.lineTo(c, c + 10);
-  ctx.lineTo(c - 8, c);
+  ctx.arc(c, c, c * 0.37, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Inner emblem diamond crest
+  ctx.fillStyle = '#cfc6b0';
+  ctx.beginPath();
+  ctx.moveTo(c, c - 20);
+  ctx.lineTo(c + 16, c);
+  ctx.lineTo(c, c + 20);
+  ctx.lineTo(c - 16, c);
   ctx.closePath();
   ctx.fill();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.anisotropy = 16;
   tex.needsUpdate = true;
   return tex;
 }
 
-/** Builds the deep emerald casino-baize oval felt texture with gold betting oval, 5 community card outlines & inner pot circle. */
-function createPokerEmeraldFeltTexture(quality: ResolvedGraphicsTier): THREE.CanvasTexture {
-  const w = quality === 'high' ? 1024 : 512;
-  const h = quality === 'high' ? 680 : 340;
+/** Builds the casino-baize oval felt texture for the selected poker felt theme with gold betting oval & 5 community outlines. */
+function createPokerEmeraldFeltTexture(
+  quality: ResolvedGraphicsTier,
+  themeId: PokerFeltThemeId = 'emerald',
+): THREE.CanvasTexture {
+  const theme = POKER_FELT_THEMES[themeId] ?? POKER_FELT_THEMES.emerald;
+  const w = quality === 'high' ? 2048 : quality === 'balanced' ? 1024 : 512;
+  const h = quality === 'high' ? 1360 : quality === 'balanced' ? 680 : 340;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  // Calibrated deep emerald casino baize (#1a5c42 -> #134833 -> #0b2d1f)
-  const grad = ctx.createRadialGradient(w * 0.5, h * 0.48, w * 0.05, w * 0.5, h * 0.5, w * 0.58);
-  grad.addColorStop(0, '#1a5c42');
-  grad.addColorStop(0.55, '#134833');
-  grad.addColorStop(1, '#0b2d1f');
+  const grad = ctx.createRadialGradient(w * 0.5, h * 0.48, w * 0.04, w * 0.5, h * 0.5, w * 0.58);
+  grad.addColorStop(0, theme.centerHex);
+  grad.addColorStop(0.54, theme.midHex);
+  grad.addColorStop(1, theme.edgeHex);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle woven baize diagonal texture
+  // Fine woven casino-baize twill texture
   if (quality !== 'potato') {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.022)';
-    ctx.lineWidth = 1;
-    for (let i = -h; i < w + h; i += 8) {
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.02)';
+    ctx.lineWidth = Math.max(1, w / 1024);
+    const step = quality === 'high' ? 12 : 8;
+    for (let i = -h; i < w + h; i += step) {
       ctx.beginPath();
       ctx.moveTo(i, 0);
       ctx.lineTo(i + h, h);
@@ -368,17 +440,17 @@ function createPokerEmeraldFeltTexture(quality: ResolvedGraphicsTier): THREE.Can
   }
 
   ctx.save();
-  // Brushed gold casino oval betting line
-  ctx.strokeStyle = 'rgba(222, 184, 106, 0.46)';
-  ctx.lineWidth = Math.max(2, w / 290);
+  // Brushed gold-foil double casino oval betting line
+  ctx.strokeStyle = 'rgba(232, 194, 114, 0.52)';
+  ctx.lineWidth = Math.max(2, w / 300);
   ctx.beginPath();
   ctx.ellipse(w * 0.5, h * 0.5, w * 0.37, h * 0.345, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(222, 184, 106, 0.18)';
-  ctx.lineWidth = Math.max(1, w / 512);
+  ctx.strokeStyle = 'rgba(232, 194, 114, 0.22)';
+  ctx.lineWidth = Math.max(1.2, w / 540);
   ctx.beginPath();
-  ctx.ellipse(w * 0.5, h * 0.5, w * 0.356, h * 0.326, 0, 0, Math.PI * 2);
+  ctx.ellipse(w * 0.5, h * 0.5, w * 0.357, h * 0.327, 0, 0, Math.PI * 2);
   ctx.stroke();
 
   // Exact world-aligned 5-card community slot outlines (felt spans x in [-5.7,5.7], z in [-3.85,3.85])
@@ -388,15 +460,15 @@ function createPokerEmeraldFeltTexture(quality: ResolvedGraphicsTier): THREE.Can
   const slotH = (1.36 / 7.7) * h;
   const slotCenterY = worldToCanvasY(-0.15);
 
-  ctx.strokeStyle = 'rgba(226, 190, 114, 0.34)';
-  ctx.fillStyle = 'rgba(8, 28, 19, 0.18)';
-  ctx.lineWidth = Math.max(1.5, w / 460);
+  ctx.strokeStyle = 'rgba(232, 196, 118, 0.40)';
+  ctx.fillStyle = 'rgba(7, 26, 18, 0.22)';
+  ctx.lineWidth = Math.max(1.6, w / 480);
   for (let i = 0; i < 5; i += 1) {
     const cx = worldToCanvasX((i - 2) * 1.06);
     const rx = cx - slotW * 0.5;
     const ry = slotCenterY - slotH * 0.5;
     ctx.beginPath();
-    ctx.roundRect(rx, ry, slotW, slotH, Math.max(4, w / 160));
+    ctx.roundRect(rx, ry, slotW, slotH, Math.max(5, w / 160));
     ctx.fill();
     ctx.stroke();
   }
@@ -406,25 +478,26 @@ function createPokerEmeraldFeltTexture(quality: ResolvedGraphicsTier): THREE.Can
   const potCy = worldToCanvasY(CENTER_POT_POS[1]);
   const potRx = (0.96 / 11.4) * w;
   const potRy = (0.46 / 7.7) * h;
-  ctx.strokeStyle = 'rgba(226, 190, 114, 0.32)';
-  ctx.lineWidth = Math.max(1.5, w / 460);
+  ctx.strokeStyle = 'rgba(232, 196, 118, 0.38)';
+  ctx.lineWidth = Math.max(1.6, w / 480);
   ctx.beginPath();
   ctx.ellipse(potCx, potCy, potRx, potRy, 0, 0, Math.PI * 2);
   ctx.stroke();
 
   // Subtle Kowloon parlor felt typography above & below active area
-  ctx.fillStyle = 'rgba(232, 200, 134, 0.24)';
+  ctx.fillStyle = 'rgba(238, 206, 138, 0.28)';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `800 ${Math.round(w * 0.025)}px "Cormorant Garamond", Georgia, serif`;
+  ctx.font = `800 ${Math.round(w * 0.024)}px "Cormorant Garamond", Georgia, serif`;
   ctx.fillText('KOWLOON PARLOR · NO-LIMIT HOLD’EM', w * 0.5, h * 0.24);
-  ctx.font = `700 ${Math.round(w * 0.02)}px "Noto Serif TC", Georgia, serif`;
+  ctx.font = `700 ${Math.round(w * 0.019)}px "Noto Serif TC", Georgia, serif`;
   ctx.fillText('九龍雀館 · 德州撲克', w * 0.5, h * 0.77);
   ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = quality === 'high' ? 8 : 4;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.anisotropy = quality === 'high' ? 16 : quality === 'balanced' ? 8 : 4;
   tex.needsUpdate = true;
   return tex;
 }
@@ -663,8 +736,76 @@ export function PokerVRTable({
   onGoHome,
 }: PokerVRTableProps) {
   const { prefs, updatePrefs } = useTheme();
+  const { isFullscreen, toggleFullscreen } = useFullscreen();
   const isMultiplayer = Boolean(roomCode);
   const [highRoller, setHighRoller] = useState(false);
+  const [feltTheme, setFeltTheme] = useState<PokerFeltThemeId>(() => {
+    try {
+      const raw = window.localStorage.getItem(FELT_THEME_STORAGE_KEY) as PokerFeltThemeId | null;
+      return raw && raw in POKER_FELT_THEMES ? raw : 'emerald';
+    } catch {
+      return 'emerald';
+    }
+  });
+  const [showPotOdds, setShowPotOdds] = useState(true);
+  const [coachEnabled, setCoachEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(COACH_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [cheatSheetOpen, setCheatSheetOpen] = useState(false);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [bluffBanner, setBluffBanner] = useState<string | null>(null);
+  const bluffBannerRef = useRef<string | null>(null);
+  bluffBannerRef.current = bluffBanner;
+  const [runItTwice, setRunItTwice] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('pk_run_it_twice') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const runItTwiceRef = useRef(runItTwice);
+  runItTwiceRef.current = runItTwice;
+  const [clippingSec, setClippingSec] = useState<number | null>(null);
+  const clipRecorderRef = useRef<ActiveClipRecorder | null>(null);
+  const canvasElRef = useRef<HTMLCanvasElement | null>(null);
+  const extraAvatarsRef = useRef<FullRingExtraAvatars | null>(null);
+  const [soundboardOpen, setSoundboardOpen] = useState(false);
+  const [vrDockCollapsed, setVrDockCollapsed] = useState(false);
+  const [turboPace, setTurboPace] = useState(true);
+  const turboPaceRef = useRef(true);
+  turboPaceRef.current = turboPace;
+  const [autoDealPaused, setAutoDealPaused] = useState(false);
+  const [autoDealSec, setAutoDealSec] = useState<number | null>(null);
+  const [winStreak, setWinStreak] = useState(0);
+  const [dopamineFlash, setDopamineFlash] = useState<'gold' | 'crimson' | null>(null);
+  const [winPopup, setWinPopup] = useState<{ id: number; text: string; sub: string } | null>(null);
+  const [isFreeWalking, setIsFreeWalking] = useState(false);
+  const isFreeWalkingRef = useRef(false);
+  isFreeWalkingRef.current = isFreeWalking;
+  const roamRef = useRef({
+    x: 0,
+    y: 0.22,
+    z: 10.6,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw: 0,
+    pitch: -0.14,
+    crouchBlend: 0,
+    lastStompAt: 0,
+    lastStepAt: 0,
+    lastPromptAt: 0,
+    onRoof: false,
+    freefalling: false,
+  });
+  const roamKeysRef = useRef<Set<string>>(new Set());
+  const [roamPrompt, setRoamPrompt] = useState<{ label: string; kind: 'whiteboard' | 'table' | 'window' | 'opponent' | 'ladder' | 'roof_down' } | null>(null);
+  const roamPromptRef = useRef<typeof roamPrompt>(null);
+  roamPromptRef.current = roamPrompt;
   const [fourColorDeck, setFourColorDeck] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(FOUR_COLOR_STORAGE_KEY) === '1';
@@ -675,16 +816,30 @@ export function PokerVRTable({
   const [soloTable, setSoloTable] = useState<PokerTableState>(() =>
     createInitialPokerTable({
       playerName: playerName || 'You',
-      startingChips: 2000,
-      smallBlind: 25,
-      bigBlind: 50,
+      startingChips: 1000,
+      smallBlind: 10,
+      bigBlind: 20,
+      seatCount: 8,
     }),
   );
   const [topDownFocus, setTopDownFocus] = useState(false);
-  const [raiseInput, setRaiseInput] = useState(100);
+  const [raiseInput, setRaiseInput] = useState(40);
   const [showActionFeed, setShowActionFeed] = useState(false);
   const [mobileFunOpen, setMobileFunOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(ev.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [mobileMenuOpen]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [soloWbStrokes, setSoloWbStrokes] = useState<WhiteboardStroke[]>([]);
   const [liveWbStroke, setLiveWbStroke] = useState<WhiteboardStroke | null>(null);
@@ -712,12 +867,13 @@ export function PokerVRTable({
 
   const handleIncomingChaos = useCallback((ev: PokerChaosEvent) => {
     const vSeat = viewerSeatRef.current;
-    const fromRel = ev.fromSeat !== null ? rotateSeatToRel(ev.fromSeat, vSeat) : null;
-    const targetRel = ev.targetSeat !== null ? rotateSeatToRel(ev.targetSeat, vSeat) : null;
+    const seatCount = tableRef.current.players.length;
+    const fromRel = ev.fromSeat !== null ? rotateSeatToRel(ev.fromSeat, vSeat, seatCount) : null;
+    const targetRel = ev.targetSeat !== null ? rotateSeatToRel(ev.targetSeat, vSeat, seatCount) : null;
     const fromSide: ChaosSide | 'bottom' =
-      fromRel === 0 || fromRel === null ? 'bottom' : SEAT_TO_CHAOS_SIDE[fromRel];
+      fromRel === 0 || fromRel === null ? 'bottom' : getSeatOvalPose(fromRel, seatCount).chaosSide;
     const targetSide: ChaosSide | 'bottom' =
-      targetRel === 0 || targetRel === null ? 'bottom' : SEAT_TO_CHAOS_SIDE[targetRel];
+      targetRel === 0 || targetRel === null ? 'bottom' : getSeatOvalPose(targetRel, seatCount).chaosSide;
 
     if (ev.kind === 'table_slam') {
       soundEngine.playTableSlam();
@@ -804,10 +960,10 @@ export function PokerVRTable({
     const handKey = `${table.handNumber}:${table.smallBlind}`;
     if (table.street === 'preflop' && table.lastEvent.kind === 'deal') {
       // Starting chips before blinds = current chips + already committed blinds
-      handStartChipsRef.current = table.players[0].chips + table.players[0].totalCommitted;
+      handStartChipsRef.current = table.players[0]!.chips + table.players[0]!.totalCommitted;
     } else if (table.street === 'showdown' && settledHandKeyRef.current !== handKey) {
       settledHandKeyRef.current = handKey;
-      const delta = table.players[0].chips - handStartChipsRef.current;
+      const delta = table.players[0]!.chips - handStartChipsRef.current;
       setSessionPnL((prev) => prev + delta);
       if (table.winners.some((w) => w.seat === 0)) {
         setHandsWon((prev) => prev + 1);
@@ -820,7 +976,7 @@ export function PokerVRTable({
     const clean = playerName.trim();
     if (!clean) return;
     setSoloTable((cur) => {
-      if (cur.players[0].name === clean) return cur;
+      if (cur.players[0]!.name === clean) return cur;
       const players = cur.players.map((p, i) => (i === 0 ? { ...p, name: clean } : p)) as typeof cur.players;
       return { ...cur, players };
     });
@@ -830,11 +986,92 @@ export function PokerVRTable({
   const burstSystemRef = useRef<GameplayBurstSystem | null>(null);
   const shadowDirtyUntilRef = useRef<number>(performance.now() + 900);
   const syncSceneCardsRef = useRef<((st: PokerTableState) => void) | null>(null);
+  const flickChipRef = useRef<((targetSeat: PokerSeatIndex) => void) | null>(null);
+  const bluffDanceUntilRef = useRef<number>(0);
+  const feltMatRef = useRef<THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial | null>(null);
+  const activeTierRef = useRef<ResolvedGraphicsTier>('balanced');
   const lastEventIdRef = useRef<number>(0);
 
-  const me = table.players[0];
+  // PokerNow-style Room Ledger tracking (persisted per roomCode or solo session)
+  const ledgerStorageKey = `mahjongnow:poker:ledger:${roomCode || 'solo'}`;
+  const [ledgerMap, setLedgerMap] = useState<Record<string, { buyIn: number; currentStack: number; handsWon: number; lastChips: number }>>(() => {
+    try {
+      const raw = window.localStorage.getItem(ledgerStorageKey);
+      if (raw) return JSON.parse(raw) as Record<string, { buyIn: number; currentStack: number; handsWon: number; lastChips: number }>;
+    } catch {
+      // ignore parse errors
+    }
+    return {};
+  });
+  const ledgerSettledHandRef = useRef<string>('');
+
+  useEffect(() => {
+    setLedgerMap((prev) => {
+      const next = { ...prev };
+      const handKey = `${table.handNumber}:${table.smallBlind}:${table.players.length}`;
+      const isShowdownNow = table.street === 'showdown' && ledgerSettledHandRef.current !== handKey;
+      if (isShowdownNow) ledgerSettledHandRef.current = handKey;
+      const winSeats = new Set(table.winners.map((w) => w.seat));
+
+      let changed = false;
+      for (const p of table.players) {
+        const liveTotal = p.chips + p.totalCommitted;
+        const existing = next[p.name];
+        if (!existing) {
+          next[p.name] = {
+            buyIn: table.startingChips,
+            currentStack: liveTotal,
+            handsWon: isShowdownNow && winSeats.has(p.seat) ? 1 : 0,
+            lastChips: liveTotal,
+          };
+          changed = true;
+        } else {
+          let buyIn = existing.buyIn;
+          // Detect clean rebuy between hands when a busted player reloads to startingChips
+          if (table.street === 'preflop' && table.lastEvent.kind === 'deal' && existing.lastChips < table.bigBlind && liveTotal >= table.startingChips) {
+            buyIn += table.startingChips;
+          }
+          const wonInc = isShowdownNow && winSeats.has(p.seat) ? 1 : 0;
+          if (buyIn !== existing.buyIn || liveTotal !== existing.currentStack || wonInc > 0) {
+            next[p.name] = {
+              buyIn,
+              currentStack: liveTotal,
+              handsWon: existing.handsWon + wonInc,
+              lastChips: liveTotal,
+            };
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        try {
+          window.localStorage.setItem(ledgerStorageKey, JSON.stringify(next));
+        } catch {
+          // ignore quota
+        }
+        return next;
+      }
+      return prev;
+    });
+  }, [table, ledgerStorageKey]);
+
+  const ledgerRows = useMemo<PokerLedgerPlayerRow[]>(() => {
+    return Object.entries(ledgerMap).map(([name, rec]) => ({
+      name,
+      buyIn: rec.buyIn,
+      currentStack: rec.currentStack,
+      net: rec.currentStack - rec.buyIn,
+      handsWon: rec.handsWon,
+    }));
+  }, [ledgerMap]);
+
+  const me = table.players[0]!;
   const legal = useMemo(() => getLegalPokerActions(table, 0), [table]);
   const readout = useMemo(() => describeLivePlayerReadout(table, 0), [table]);
+  const coachAdvice = useMemo(
+    () => (coachEnabled ? getPokerCoachAdvice(table, legal) : null),
+    [coachEnabled, table, legal],
+  );
   const livePots = useMemo(() => computeLivePots(table.players), [table.players]);
   const activeContenderCount = useMemo(
     () => table.players.filter((p) => !p.folded).length,
@@ -936,16 +1173,17 @@ export function PokerVRTable({
   const presetsRef = useRef(raisePresets);
   presetsRef.current = raisePresets;
 
-  // Dramatic 1050ms street-by-street All-In Runout cadence (Solo mode only; server drives Multiplayer!)
+  // Dramatic street-by-street All-In Runout cadence (Turbo: 580ms, Chill: 1050ms)
   useEffect(() => {
     if (isMultiplayer || !table.isAllInRunout || table.street === 'showdown') return undefined;
+    const runoutMs = turboPaceRef.current ? 580 : 1050;
     const timer = window.setTimeout(() => {
-      setSoloTable((cur) => advancePokerRunoutStreet(cur));
-    }, 1050);
+      setSoloTable((cur) => advancePokerRunoutStreet(cur, { runItTwice: runItTwiceRef.current }));
+    }, runoutMs);
     return () => window.clearTimeout(timer);
-  }, [isMultiplayer, table.isAllInRunout, table.street, table.handNumber]);
+  }, [isMultiplayer, table.isAllInRunout, table.street, table.handNumber, turboPace]);
 
-  // Bot turn scheduler (Solo mode only; auto-accelerates to 210ms when player folds!)
+  // Bot turn scheduler (Turbo: 240–420ms snappy Gen-Z pace; 130ms when folded!)
   useEffect(() => {
     if (
       isMultiplayer ||
@@ -957,8 +1195,13 @@ export function PokerVRTable({
       return undefined;
     }
     const actingSeat = table.actionSeat;
-    const playerFolded = table.players[0].folded;
-    const delay = playerFolded ? 210 : 620 + Math.floor(Math.random() * 440);
+    const playerFolded = table.players[0]!.folded;
+    const fast = turboPaceRef.current;
+    const delay = playerFolded
+      ? fast ? 130 : 210
+      : fast
+        ? 240 + Math.floor(Math.random() * 180)
+        : 620 + Math.floor(Math.random() * 440);
     const timer = window.setTimeout(() => {
       setSoloTable((cur) => {
         if (cur.street === 'showdown' || cur.isAllInRunout || cur.actionSeat !== actingSeat) {
@@ -969,7 +1212,7 @@ export function PokerVRTable({
       });
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [isMultiplayer, table.street, table.isAllInRunout, table.actionSeat, table.lastEvent.id, table.players]);
+  }, [isMultiplayer, table.street, table.isAllInRunout, table.actionSeat, table.lastEvent.id, table.players, turboPace]);
 
   // Re-sync 3D card face materials immediately when 4-Color Deck is toggled
   useEffect(() => {
@@ -993,12 +1236,13 @@ export function PokerVRTable({
     if (eventKey === lastEventIdRef.current) return;
     lastEventIdRef.current = eventKey;
     const ev = table.lastEvent;
-    const pan = ev.seat !== null ? SEAT_STEREO_PAN[ev.seat] : 0;
+    const seatCount = table.players.length;
+    const pan = ev.seat !== null ? getSeatOvalPose(ev.seat, seatCount).stereoPan : 0;
 
     if (ev.kind === 'deal') {
       const activeSeats = table.players.filter((p) => !p.folded).map((p) => p.seat);
-      activeSeats.slice(0, 4).forEach((s, idx) => {
-        window.setTimeout(() => soundEngine.playCardDeal(SEAT_STEREO_PAN[s]), idx * 75);
+      activeSeats.slice(0, 8).forEach((s, idx) => {
+        window.setTimeout(() => soundEngine.playCardDeal(getSeatOvalPose(s, seatCount).stereoPan), idx * 55);
       });
       burstSystemRef.current?.spawnBurst(new THREE.Vector3(0, 0.22, -0.35), 0xf0c975, 10, 'bonus');
     } else if (ev.kind === 'flop') {
@@ -1013,12 +1257,19 @@ export function PokerVRTable({
       soundEngine.playChipShove(pan);
       burstSystemRef.current?.spawnBurst(new THREE.Vector3(0, 0.35, 0.4), 0xffc845, 34, 'call');
       chaosSystemRef.current?.triggerTableSlam();
+      setDopamineFlash('crimson');
+      window.setTimeout(() => setDopamineFlash((cur) => (cur === 'crimson' ? null : cur)), 520);
+      if (ev.seat !== null && ev.seat > 0) {
+        const allInQuips = ['ALL-IN!! HUAT AH!!', 'PUSH EVERYTHING!!', 'SHOW ME THE MONEY!!', 'NO FEAR LAH!!'];
+        const q = allInQuips[Math.floor(Math.random() * allInQuips.length)]!;
+        chaosSystemRef.current?.triggerRant(getSeatOvalPose(ev.seat, seatCount).chaosSide, q);
+      }
     } else if (ev.kind === 'bet') {
       const amt = ev.amount ?? table.bigBlind;
       const chipCount = amt >= table.bigBlind * 4 ? 4 : amt >= table.bigBlind * 2 ? 3 : 2;
       soundEngine.playChipClink(chipCount, pan);
       if (ev.seat !== null) {
-        const [bx, bz] = SEAT_BET_POS[ev.seat];
+        const [bx, bz] = getSeatOvalPose(ev.seat, seatCount).betPos;
         burstSystemRef.current?.spawnBurst(new THREE.Vector3(bx, 0.22, bz), 0xe8be6a, 10, 'slam');
       }
     } else if (ev.kind === 'check') {
@@ -1026,23 +1277,49 @@ export function PokerVRTable({
     } else if (ev.kind === 'fold') {
       soundEngine.playCardFold(pan);
     } else if (ev.kind === 'showdown') {
-      const playerWon = table.winners.some((w) => w.seat === 0);
+      const myWin = table.winners.find((w) => w.seat === 0);
+      const playerWon = Boolean(myWin);
       const contenders = table.players.filter((p) => !p.folded).length;
       if (contenders > 1) {
         soundEngine.playCardFlip(0);
       }
       if (playerWon) {
+        setWinStreak((s) => {
+          const nextS = s + 1;
+          const hypeSubs = [
+            nextS >= 3 ? `👑 ${nextS}× UNSTOPPABLE!` : nextS === 2 ? '🔥 BACK-TO-BACK!' : '💰 COOKED EM!',
+            '🧧 HUAT AH!!',
+            '⚡ PURE DOPAMINE!',
+          ];
+          const popId = Date.now();
+          setWinPopup({
+            id: popId,
+            text: `+$${(myWin?.amount ?? 0).toLocaleString()}`,
+            sub: myWin?.handLabel ? `${myWin.handLabel} · ${hypeSubs[0]!}` : hypeSubs[0]!,
+          });
+          window.setTimeout(() => setWinPopup((cur) => (cur?.id === popId ? null : cur)), 2100);
+          return nextS;
+        });
+        setDopamineFlash('gold');
+        window.setTimeout(() => setDopamineFlash((cur) => (cur === 'gold' ? null : cur)), 620);
         window.setTimeout(() => soundEngine.playPotSweep(), contenders > 1 ? 140 : 20);
         burstSystemRef.current?.spawnBurst(new THREE.Vector3(0, 0.5, 0.6), 0xffd566, 52, 'call');
         chaosSystemRef.current?.triggerVictoryConfetti('bottom');
+        const loser = table.players.find(
+          (p) => p.seat > 0 && !p.folded && !table.winners.some((w) => w.seat === p.seat),
+        );
+        if (loser) {
+          chaosSystemRef.current?.triggerChairSpin(getSeatOvalPose(loser.seat, seatCount).chaosSide);
+        }
       } else {
-        const winSeat = table.winners[0]?.seat ?? 2;
+        setWinStreak(0);
+        const winSeat = table.winners[0]?.seat ?? 1;
         window.setTimeout(
-          () => soundEngine.playChipClink(4, SEAT_STEREO_PAN[winSeat]),
+          () => soundEngine.playChipClink(4, getSeatOvalPose(winSeat, seatCount).stereoPan),
           contenders > 1 ? 160 : 20,
         );
-        if (winSeat === 1 || winSeat === 2 || winSeat === 3) {
-          chaosSystemRef.current?.triggerVictoryConfetti(SEAT_TO_CHAOS_SIDE[winSeat]);
+        if (winSeat > 0) {
+          chaosSystemRef.current?.triggerVictoryConfetti(getSeatOvalPose(winSeat, seatCount).chaosSide);
         }
       }
     }
@@ -1061,21 +1338,42 @@ export function PokerVRTable({
 
   const handleDealNext = useCallback(() => {
     if (isMultiplayer) {
-      if (tableRef.current.players[0].chips < tableRef.current.bigBlind) {
+      if (tableRef.current.players[0]!.chips < tableRef.current.bigBlind) {
         void mp.sendRebuy();
       } else {
         void mp.sendNextHand();
       }
       return;
     }
-    const rebuyAmt = highRollerRef.current ? 10000 : 2000;
+    const rebuyAmt = tableRef.current.startingChips || (highRollerRef.current ? 10000 : 1000);
     setSoloTable((cur) =>
       startNextPokerHand(cur, Math.random, {
         autoRebuyBots: true,
-        rebuyPlayerTo: cur.players[0].chips < cur.bigBlind ? rebuyAmt : undefined,
+        rebuyPlayerTo: cur.players[0]!.chips < cur.bigBlind ? rebuyAmt : undefined,
       }),
     );
   }, [isMultiplayer, mp]);
+
+  // Zero-dead-air Gen-Z Auto-Deal 3s countdown after Showdown in Solo Poker (pausable anytime!)
+  useEffect(() => {
+    if (isMultiplayer || table.street !== 'showdown' || autoDealPaused || me.chips < table.bigBlind) {
+      setAutoDealSec(null);
+      return undefined;
+    }
+    let remaining = 3;
+    setAutoDealSec(remaining);
+    const interval = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        window.clearInterval(interval);
+        setAutoDealSec(null);
+        handleDealNext();
+      } else {
+        setAutoDealSec(remaining);
+      }
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [isMultiplayer, table.street, table.handNumber, autoDealPaused, me.chips, table.bigBlind, handleDealNext]);
 
   const handleFastForward = useCallback(() => {
     if (isMultiplayer) return;
@@ -1086,7 +1384,7 @@ export function PokerVRTable({
       while (next.street !== 'showdown' && guard < 80) {
         guard += 1;
         if (next.isAllInRunout) {
-          next = advancePokerRunoutStreet(next);
+          next = advancePokerRunoutStreet(next, { runItTwice: runItTwiceRef.current });
         } else if (next.actionSeat !== null && next.actionSeat !== 0) {
           const { action, banter } = choosePokerBotAction(next, next.actionSeat);
           next = applyPokerAction(next, next.actionSeat, action, banter);
@@ -1107,6 +1405,53 @@ export function PokerVRTable({
       const cur = tableRef.current;
       const curLegal = legalRef.current;
 
+      if (isFreeWalkingRef.current) {
+        if (e.key === 'Escape' || e.key === 'f' || e.key === 'F') {
+          e.preventDefault();
+          roamKeysRef.current.clear();
+          setIsFreeWalking(false);
+          setRoamPrompt(null);
+          soundEngine.playSelect();
+          return;
+        }
+        if (e.code === 'KeyE' && !e.repeat) {
+          e.preventDefault();
+          handleRoamInteractRef.current();
+          return;
+        }
+        if (
+          e.code === 'KeyW' ||
+          e.code === 'KeyA' ||
+          e.code === 'KeyS' ||
+          e.code === 'KeyD' ||
+          e.code === 'KeyC' ||
+          e.code === 'ShiftLeft' ||
+          e.code === 'ShiftRight' ||
+          e.code === 'ControlLeft' ||
+          e.code === 'ArrowUp' ||
+          e.code === 'ArrowDown' ||
+          e.code === 'ArrowLeft' ||
+          e.code === 'ArrowRight' ||
+          e.code === 'Space'
+        ) {
+          if (e.code === 'Space') e.preventDefault();
+          roamKeysRef.current.add(e.code);
+          return;
+        }
+      }
+
+      // [K] Key: Make a REAL seated opponent walk to the ladder, climb to the roof, and skydive past the window!
+      if ((e.key === 'k' || e.key === 'K') && !e.repeat) {
+        e.preventDefault();
+        const sides: ChaosSide[] = ['top', 'left', 'right'];
+        const pickSide = sides[Math.floor(Math.random() * sides.length)]!;
+        chaosSystemRef.current?.triggerAvatarRoofJump(pickSide);
+        chaosSystemRef.current?.triggerRant(pickSide, 'AIGHT IMMA CLIMB TO THE ROOF!! 🪜🪂');
+        soundEngine.playYeet();
+        showToast('🪜 Opponent climbing to the roof to skydive past the window!');
+        return;
+      }
+
       if (e.key === 'Escape') {
         if (showFeedRef.current || mobileFunRef.current || topDownRef.current) {
           e.preventDefault();
@@ -1115,6 +1460,21 @@ export function PokerVRTable({
           if (mobileFunRef.current) setMobileFunOpen(false);
           if (topDownRef.current) setTopDownFocus(false);
         }
+        return;
+      }
+
+      const sfxMap: Record<string, 'huat' | 'allin' | 'scammer' | 'vine_boom' | 'airhorn' | 'emotional_damage'> = {
+        F1: 'huat',
+        F2: 'allin',
+        F3: 'scammer',
+        F4: 'vine_boom',
+        F5: 'airhorn',
+        F6: 'emotional_damage',
+      };
+      const sfxId = sfxMap[e.key];
+      if (sfxId) {
+        e.preventDefault();
+        handleSoundboardRef.current?.(sfxId);
         return;
       }
 
@@ -1131,7 +1491,7 @@ export function PokerVRTable({
           handleDealNext();
           return;
         }
-        if (cur.players[0].folded) {
+        if (cur.players[0]!.folded) {
           e.preventDefault();
           handleFastForward();
           return;
@@ -1184,8 +1544,20 @@ export function PokerVRTable({
         setRaiseInput((prev) => Math.max(curLegal.minRaiseTo, prev - cur.bigBlind));
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      roamKeysRef.current.delete(e.code);
+    };
+    const onBlur = () => {
+      roamKeysRef.current.clear();
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
   }, [handleDealNext, handleFastForward, handlePlayerAction]);
 
   const handleToggleStakes = useCallback(() => {
@@ -1282,37 +1654,133 @@ export function PokerVRTable({
     });
   }, []);
 
+  const handleChangeFeltTheme = useCallback((theme: PokerFeltThemeId) => {
+    setFeltTheme(theme);
+    try {
+      window.localStorage.setItem(FELT_THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleToggleCoach = useCallback(() => {
+    setCoachEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(COACH_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const handleApplyCustomGame = useCallback(
+    (cfg: CustomPokerGameConfig) => {
+      if (isMultiplayer) {
+        void mp.sendUpdateConfig(cfg);
+        showToast(`Synced Room Rules: ${cfg.seatCount}-Max · $${cfg.startingChips.toLocaleString()} · $${cfg.smallBlind}/${cfg.bigBlind}`);
+        return;
+      }
+      const nextTable = createInitialPokerTable({
+        playerName: playerName || 'You',
+        startingChips: cfg.startingChips,
+        smallBlind: cfg.smallBlind,
+        bigBlind: cfg.bigBlind,
+        seatCount: cfg.seatCount,
+      });
+      setHighRoller(cfg.bigBlind >= 100);
+      setSoloTable(nextTable);
+      setSessionPnL(0);
+      setHandsWon(0);
+      // Reset ledger for fresh custom table
+      const freshLedger: Record<string, { buyIn: number; currentStack: number; handsWon: number; lastChips: number }> = {};
+      for (const p of nextTable.players) {
+        const tot = p.chips + p.totalCommitted;
+        freshLedger[p.name] = { buyIn: cfg.startingChips, currentStack: tot, handsWon: 0, lastChips: tot };
+      }
+      setLedgerMap(freshLedger);
+      try {
+        window.localStorage.setItem(ledgerStorageKey, JSON.stringify(freshLedger));
+      } catch {
+        // ignore
+      }
+      showToast(`Started ${cfg.seatCount}-Max Table · $${cfg.startingChips.toLocaleString()} Stack · $${cfg.smallBlind}/${cfg.bigBlind}`);
+    },
+    [isMultiplayer, mp, playerName, ledgerStorageKey, showToast],
+  );
+
+  const handleResetLedger = useCallback(() => {
+    const fresh: Record<string, { buyIn: number; currentStack: number; handsWon: number; lastChips: number }> = {};
+    for (const p of tableRef.current.players) {
+      const tot = p.chips + p.totalCommitted;
+      fresh[p.name] = { buyIn: tot, currentStack: tot, handsWon: 0, lastChips: tot };
+    }
+    setLedgerMap(fresh);
+    try {
+      window.localStorage.setItem(ledgerStorageKey, JSON.stringify(fresh));
+    } catch {
+      // ignore
+    }
+    showToast('Room ledger reset to current stacks!');
+  }, [ledgerStorageKey, showToast]);
+
+  const pickActiveOpponentSeat = useCallback((): PokerSeatIndex => {
+    const opps = tableRef.current.players.filter((p) => p.seat > 0 && !p.folded);
+    if (opps.length > 0) {
+      return opps[Math.floor(Math.random() * opps.length)]!.seat;
+    }
+    return (tableRef.current.players[1]?.seat ?? 1) as PokerSeatIndex;
+  }, []);
+
   const handleSlapOpponent = useCallback(
-    (seat: 1 | 2 | 3) => {
-      const side = SEAT_TO_CHAOS_SIDE[seat];
+    (seat: PokerSeatIndex) => {
+      const n = tableRef.current.players.length;
+      const side = getSeatOvalPose(seat, n).chaosSide;
       soundEngine.playSlap();
       chaosSystemRef.current?.launchSlap('bottom', side, () => {
         soundEngine.playBonk();
       });
       if (isMultiplayer) {
-        mp.sendChaosEvent({ kind: 'slap', targetSeat: relToServerSeat(seat, viewerSeatRef.current) });
+        mp.sendChaosEvent({ kind: 'slap', targetSeat: relToServerSeat(seat, viewerSeatRef.current, n) });
       }
     },
     [isMultiplayer, mp],
   );
 
+  const handlePunchOpponent = useCallback(
+    (seat?: PokerSeatIndex) => {
+      const n = tableRef.current.players.length;
+      const targetSeat = seat ?? pickActiveOpponentSeat();
+      const side = getSeatOvalPose(targetSeat, n).chaosSide;
+      soundEngine.playYeet();
+      chaosSystemRef.current?.launchBoxingPunch('bottom', side, () => {
+        soundEngine.playTableSlam();
+      });
+      if (isMultiplayer) {
+        mp.sendChaosEvent({ kind: 'slap', targetSeat: relToServerSeat(targetSeat, viewerSeatRef.current, n) });
+      }
+    },
+    [isMultiplayer, mp, pickActiveOpponentSeat],
+  );
+
   const handleThrowProp = useCallback(
-    (kind: 'cash' | 'slipper' | 'pie') => {
-      const activeOpps = ([2, 1, 3] as const).filter((s) => !tableRef.current.players[s].folded);
-      const targetSeat = activeOpps[Math.floor(Math.random() * activeOpps.length)] ?? 2;
-      const side = SEAT_TO_CHAOS_SIDE[targetSeat];
+    (kind: 'cash' | 'slipper' | 'pie' | 'chicken') => {
+      const n = tableRef.current.players.length;
+      const targetSeat = pickActiveOpponentSeat();
+      const side = getSeatOvalPose(targetSeat, n).chaosSide;
       soundEngine.playYeet();
       chaosSystemRef.current?.launchProp(kind, 'bottom', side, null, () => {
         soundEngine.playBonk();
       });
-      if (isMultiplayer) {
+      if (isMultiplayer && (kind === 'cash' || kind === 'slipper' || kind === 'pie')) {
         mp.sendChaosEvent({
           kind,
-          targetSeat: relToServerSeat(targetSeat, viewerSeatRef.current),
+          targetSeat: relToServerSeat(targetSeat, viewerSeatRef.current, n),
         });
       }
     },
-    [isMultiplayer, mp],
+    [isMultiplayer, mp, pickActiveOpponentSeat],
   );
 
   const handleTableSlam = useCallback(() => {
@@ -1323,6 +1791,235 @@ export function PokerVRTable({
       mp.sendChaosEvent({ kind: 'table_slam', targetSeat: null });
     }
   }, [isMultiplayer, mp]);
+
+  const handleTableFlip = useCallback(() => {
+    soundEngine.playTableSlam();
+    chaosSystemRef.current?.triggerTableFlip(false);
+    burstSystemRef.current?.spawnBurst(new THREE.Vector3(0, 0.45, 0), 0xff8c42, 36, 'call');
+    if (isMultiplayer) {
+      mp.sendChaosEvent({ kind: 'table_slam', targetSeat: null });
+    }
+  }, [isMultiplayer, mp]);
+
+  const handleChairSpin = useCallback(() => {
+    const n = tableRef.current.players.length;
+    const targetSeat = pickActiveOpponentSeat();
+    const side = getSeatOvalPose(targetSeat, n).chaosSide;
+    soundEngine.playSelect();
+    chaosSystemRef.current?.triggerChairSpin(side);
+  }, [pickActiveOpponentSeat]);
+
+  const handleTauntOpponent = useCallback(() => {
+    const n = tableRef.current.players.length;
+    const targetSeat = pickActiveOpponentSeat();
+    const side = getSeatOvalPose(targetSeat, n).chaosSide;
+    const quips = ['STOP BLUFFING!!', 'RIGGED DECK!!', 'CALL ME LAH!!', 'WAH SO LUCKY!!', 'PAY UP!!'];
+    const text = quips[Math.floor(Math.random() * quips.length)]!;
+    soundEngine.playSlap();
+    chaosSystemRef.current?.triggerRudeFinger(side);
+    chaosSystemRef.current?.triggerRant(side, text);
+  }, [pickActiveOpponentSeat]);
+
+  const handleShuffleChips = useCallback(() => {
+    soundEngine.playChipClink(5, -0.35);
+    window.setTimeout(() => soundEngine.playChipClink(4, -0.25), 110);
+    window.setTimeout(() => soundEngine.playChipClink(3, -0.3), 220);
+    const [sx, sz] = getSeatOvalPose(0, tableRef.current.players.length).stackPos;
+    burstSystemRef.current?.spawnBurst(new THREE.Vector3(sx, 0.35, sz), 0xf6c96e, 18, 'bonus');
+    shadowDirtyUntilRef.current = performance.now() + 600;
+  }, []);
+
+  const handleFlickChip = useCallback(() => {
+    const targetSeat = pickActiveOpponentSeat();
+    const targetName = tableRef.current.players[targetSeat]?.name ?? 'opponent';
+    soundEngine.playChipShove(0);
+    flickChipRef.current?.(targetSeat);
+    shadowDirtyUntilRef.current = performance.now() + 750;
+    showToast(`🪙 Flicked a chip at ${targetName}!`);
+  }, [pickActiveOpponentSeat, showToast]);
+
+  const handleBluffDance = useCallback(() => {
+    const memes = [
+      '🕺 HITTING THE GRIDDY MID-BLUFF',
+      '🧢 DEFINITELY NOT BLUFFING (TRUST)',
+      '💀 CALL ME IF YOU DARE BRO',
+      '🔥 100% NUTS NO CAP',
+      '😎 STONE COLD POKER FACE',
+    ];
+    const banner = memes[Math.floor(Math.random() * memes.length)]!;
+    setBluffBanner(banner);
+    window.setTimeout(() => setBluffBanner((cur) => (cur === banner ? null : cur)), 2300);
+    bluffDanceUntilRef.current = performance.now() + 2200;
+    soundEngine.playPotSweep();
+    chaosSystemRef.current?.triggerVictoryConfetti('bottom');
+    burstSystemRef.current?.spawnBurst(new THREE.Vector3(0, 0.65, 1.3), 0xffd86b, 38, 'call');
+    const targetSeat = pickActiveOpponentSeat();
+    const side = getSeatOvalPose(targetSeat, tableRef.current.players.length).chaosSide;
+    chaosSystemRef.current?.triggerRant(side, 'OI STOP DANCING!!');
+  }, [pickActiveOpponentSeat]);
+
+  const handlePartyPop = useCallback(() => {
+    soundEngine.playPotSweep();
+    chaosSystemRef.current?.triggerVictoryConfetti('bottom');
+    burstSystemRef.current?.spawnBurst(new THREE.Vector3(0, 0.65, 1.2), 0xffd86b, 42, 'call');
+    extraAvatarsRef.current?.pulseHype();
+  }, []);
+
+  const handleToggleRunItTwice = useCallback(() => {
+    setRunItTwice((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('pk_run_it_twice', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      showToast(next ? '2× Run It Twice ON (All-In deals 2 boards!)' : 'Run It Twice OFF (Standard 1-board All-In)');
+      return next;
+    });
+  }, [showToast]);
+
+  const handleSoundboard = useCallback(
+    (id: 'huat' | 'allin' | 'scammer' | 'vine_boom' | 'airhorn' | 'emotional_damage') => {
+      const labels: Record<typeof id, string> = {
+        huat: '🧧 HUAT AH!! ONG LAI HUAT AH!!',
+        allin: '🔥 ALL-IN LAH!! NO FEAR BRO!!',
+        scammer: '🚨 SCAMMER!! CONFIRM RIGGED!!',
+        vine_boom: '🤨 VINE BOOM · SUSPECT PLAY DETECTED',
+        airhorn: '📯 AIRHORN · MLG POKER MOMENT!!',
+        emotional_damage: '💀 EMOTIONAL DAMAGE!!',
+      };
+      const banner = labels[id];
+      soundEngine.playViralSoundboard(id);
+      setBluffBanner(banner);
+      window.setTimeout(() => setBluffBanner((cur) => (cur === banner ? null : cur)), 2400);
+      extraAvatarsRef.current?.pulseHype();
+      burstSystemRef.current?.spawnBurst(new THREE.Vector3(0, 0.6, 0.2), 0xffd166, 26, 'call');
+      if (id === 'vine_boom' || id === 'allin') {
+        chaosSystemRef.current?.triggerTableSlam();
+      }
+    },
+    [],
+  );
+  const handleSoundboardRef = useRef(handleSoundboard);
+  handleSoundboardRef.current = handleSoundboard;
+
+  const handleBombPot = useCallback(() => {
+    soundEngine.playViralSoundboard('allin');
+    chaosSystemRef.current?.triggerTableSlam();
+    extraAvatarsRef.current?.pulseHype();
+    const banner = '💣 BOMB POT!! 5× BB ANTE STRAIGHT TO FLOP!!';
+    setBluffBanner(banner);
+    window.setTimeout(() => setBluffBanner((cur) => (cur === banner ? null : cur)), 2600);
+    if (isMultiplayer) {
+      void mp.sendBombPot();
+      return;
+    }
+    setSoloTable((cur) => startBombPotHand(cur, 5));
+  }, [isMultiplayer, mp]);
+
+  const handleToggleClipRecording = useCallback(() => {
+    if (clipRecorderRef.current) {
+      clipRecorderRef.current.stop();
+      clipRecorderRef.current = null;
+      setClippingSec(null);
+      return;
+    }
+    const canvas = canvasElRef.current;
+    if (!canvas) {
+      showToast('3D table is still loading — try again in a second!');
+      return;
+    }
+    soundEngine.playSelect();
+    setClippingSec(0);
+    const rec = startVerticalClipRecording(canvas, {
+      roomCode: isMultiplayer && roomCode ? roomCode : 'solo',
+      rulesetName: `${tableRef.current.players.length}-Max Hold'em`,
+      brandTitle: '♠ KOWLOON VR POKER',
+      getCaption: () => bluffBannerRef.current || tableRef.current.statusLine,
+      maxSeconds: 15,
+      onTick: (sec) => setClippingSec(sec),
+      onComplete: (status, msg) => {
+        clipRecorderRef.current = null;
+        setClippingSec(null);
+        if (status === 'downloaded') {
+          showToast('🎬 9:16 TikTok clip downloaded! Ready to post!');
+        } else if (msg) {
+          showToast(msg);
+        }
+      },
+    });
+    clipRecorderRef.current = rec;
+  }, [isMultiplayer, roomCode, showToast]);
+
+  const toggleFreeWalk = useCallback((force?: boolean) => {
+    soundEngine.playSelect();
+    setTopDownFocus(false);
+    setIsFreeWalking((prev) => {
+      const next = typeof force === 'boolean' ? force : !prev;
+      if (next) {
+        roamRef.current = {
+          x: 0,
+          y: 0.22,
+          z: 10.6,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          yaw: 0,
+          pitch: -0.14,
+          crouchBlend: 0,
+          lastStompAt: 0,
+          lastStepAt: 0,
+          lastPromptAt: 0,
+          onRoof: false,
+          freefalling: false,
+        };
+      } else {
+        roamKeysRef.current.clear();
+        setRoamPrompt(null);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleRoamInteract = useCallback(() => {
+    const p = roamPromptRef.current;
+    if (!p) return;
+    soundEngine.playSelect();
+    if (p.kind === 'ladder') {
+      roamRef.current.onRoof = true;
+      roamRef.current.freefalling = false;
+      roamRef.current.x = -6.8;
+      roamRef.current.y = 13.85;
+      roamRef.current.z = -12.0;
+      roamRef.current.vy = 0;
+      soundEngine.playYeet();
+    } else if (p.kind === 'roof_down') {
+      roamRef.current.onRoof = false;
+      roamRef.current.freefalling = false;
+      roamRef.current.x = -6.8;
+      roamRef.current.y = 0.22;
+      roamRef.current.z = -11.5;
+      roamRef.current.vy = 0;
+    } else if (p.kind === 'whiteboard') {
+      setWhiteboardOpen(true);
+    } else if (p.kind === 'table') {
+      handleTableSlam();
+      handlePartyPop();
+    } else if (p.kind === 'window') {
+      handleBluffDance();
+    } else if (p.kind === 'opponent') {
+      handleSlapOpponent(pickActiveOpponentSeat());
+    }
+  }, [handleTableSlam, handlePartyPop, handleBluffDance, handleSlapOpponent, pickActiveOpponentSeat]);
+  const handleRoamInteractRef = useRef(handleRoamInteract);
+  handleRoamInteractRef.current = handleRoamInteract;
+
+  useEffect(() => {
+    return () => {
+      clipRecorderRef.current?.stop();
+      clipRecorderRef.current = null;
+    };
+  }, []);
 
   // ============================================================================
   // Mount Filmic 3D Kowloon VR Poker Parlor Scene (ACESFilmic Calibrated Rig)
@@ -1358,13 +2055,13 @@ export function PokerVRTable({
     applyDocumentGraphicsTier(activeTier);
 
     const targetDpr = isPotato
-      ? Math.min(dprRaw, 0.9)
+      ? Math.min(dprRaw, 1.0)
       : isHigh
         ? Math.min(dprRaw, 2.0)
         : Math.min(dprRaw, coarse ? 1.35 : 1.5);
     renderer.setPixelRatio(targetDpr);
     renderer.shadowMap.enabled = isRich;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = isRich;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1372,6 +2069,7 @@ export function PokerVRTable({
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
+    canvasElRef.current = renderer.domElement;
 
     const handleContextLoss = (e: Event) => {
       e.preventDefault();
@@ -1395,6 +2093,9 @@ export function PokerVRTable({
     }
     if (hdriRig.skyDome) scene.add(hdriRig.skyDome);
     scene.fog = hdriRig.fog;
+
+    const extraAvatars = createFullRingExtraAvatars(scene);
+    extraAvatarsRef.current = extraAvatars;
 
     const parlorWorld: ParlorWorld = createParlorWorld({
       quality: activeTier,
@@ -1421,7 +2122,7 @@ export function PokerVRTable({
       keyDirLight.shadow.camera.bottom = -7.4;
       keyDirLight.shadow.camera.near = 3.5;
       keyDirLight.shadow.camera.far = 26;
-      const sm = isHigh ? 2048 : 1024;
+      const sm = isHigh ? 1024 : 512;
       keyDirLight.shadow.mapSize.set(sm, sm);
       keyDirLight.shadow.bias = -0.00022;
       keyDirLight.shadow.normalBias = 0.018;
@@ -1483,7 +2184,9 @@ export function PokerVRTable({
       return t;
     };
 
-    const pokerFeltTex = trackTex(createPokerEmeraldFeltTexture(activeTier));
+    activeTierRef.current = activeTier;
+    const initTheme = POKER_FELT_THEMES[feltTheme] ?? POKER_FELT_THEMES.emerald;
+    const pokerFeltTex = trackTex(createPokerEmeraldFeltTexture(activeTier, feltTheme));
     const feltMat = trackMat(
       isRich
         ? new THREE.MeshPhysicalMaterial({
@@ -1493,7 +2196,7 @@ export function PokerVRTable({
             metalness: 0.01,
             sheen: 0.38,
             sheenRoughness: 0.76,
-            sheenColor: new THREE.Color('#3c8a66'),
+            sheenColor: new THREE.Color(initTheme.sheenHex),
             envMapIntensity: 0.42,
           })
         : new THREE.MeshStandardMaterial({
@@ -1502,6 +2205,7 @@ export function PokerVRTable({
             metalness: 0.01,
           }),
     );
+    feltMatRef.current = feltMat;
     let feltVelvetHandle: FeltVelvetShaderHandle | null = null;
     if (feltMat instanceof THREE.MeshPhysicalMaterial) {
       feltVelvetHandle = enhanceFeltMaterialWithVelvetShader(feltMat, {
@@ -1551,11 +2255,34 @@ export function PokerVRTable({
     racetrack.receiveShadow = isRich;
     scene.add(racetrack);
 
-    // Padded Oxblood Leather Armrest Rail (0x471219)
+    // Padded Oxblood Leather Armrest Rail (0x471219) with tactile pebble-grain bump map
+    const leatherBumpCanvas = document.createElement('canvas');
+    leatherBumpCanvas.width = 128;
+    leatherBumpCanvas.height = 128;
+    const lbCtx = leatherBumpCanvas.getContext('2d')!;
+    lbCtx.fillStyle = 'rgb(128,128,128)';
+    lbCtx.fillRect(0, 0, 128, 128);
+    for (let y = 0; y < 128; y += 4) {
+      for (let x = 0; x < 128; x += 4) {
+        const hash = ((x * 73 + y * 151) ^ (x * 29)) & 31;
+        const v = 104 + hash * 2;
+        lbCtx.fillStyle = `rgb(${v},${v},${v})`;
+        lbCtx.fillRect(x, y, 3, 3);
+      }
+    }
+    const leatherBumpTex = trackTex(new THREE.CanvasTexture(leatherBumpCanvas));
+    leatherBumpTex.colorSpace = THREE.NoColorSpace;
+    leatherBumpTex.wrapS = THREE.RepeatWrapping;
+    leatherBumpTex.wrapT = THREE.RepeatWrapping;
+    leatherBumpTex.repeat.set(16, 12);
+    leatherBumpTex.needsUpdate = true;
+
     const leatherMat = trackMat(
       isRich
         ? new THREE.MeshPhysicalMaterial({
             color: 0x471219,
+            bumpMap: leatherBumpTex,
+            bumpScale: 0.012,
             roughness: 0.38,
             metalness: 0.03,
             clearcoat: 0.32,
@@ -1602,6 +2329,26 @@ export function PokerVRTable({
       well.position.set(cx, 0.178, cz);
       scene.add(rim, well);
     }
+
+    // Recessed brushed-brass VIP trim ring framing the emerald baize inside the rosewood racetrack
+    if (isRich) {
+      const brassTrimGeo = trackGeo(createOvalRingGeometry(5.63, 3.79, 5.56, 3.72, 0.045, 56));
+      const brassTrim = new THREE.Mesh(brassTrimGeo, brassMat);
+      brassTrim.position.y = 0.008;
+      brassTrim.receiveShadow = true;
+      scene.add(brassTrim);
+    }
+
+    // Sleek flush-inlaid rosewood & brushed-brass VIP card ledge grounding the 5 community cards
+    const boardLedgeGeo = trackGeo(new THREE.BoxGeometry(5.48, 0.022, 0.068));
+    const boardLedge = new THREE.Mesh(boardLedgeGeo, woodMat);
+    boardLedge.position.set(0, 0.011, 0.245);
+    boardLedge.receiveShadow = isRich;
+    const boardTrimGeo = trackGeo(new THREE.BoxGeometry(5.50, 0.008, 0.022));
+    const boardTrim = new THREE.Mesh(boardTrimGeo, brassMat);
+    boardTrim.position.set(0, 0.023, 0.268);
+    boardTrim.receiveShadow = isRich;
+    scene.add(boardLedge, boardTrim);
 
     // Dark sculpted table apron under the oval
     const apronGeo = trackGeo(
@@ -1754,6 +2501,12 @@ export function PokerVRTable({
         slot.mesh.visible = false;
       }
     };
+    flickChipRef.current = (targetSeat: PokerSeatIndex) => {
+      const n = tableRef.current.players.length;
+      const fromPos = getSeatOvalPose(0, n).stackPos;
+      const toPos = getSeatOvalPose(targetSeat, n).betPos;
+      launchChipFlight(fromPos, toPos, 100, 3, 0.78, 0.46);
+    };
 
     // 8. Dynamic 3D Playing Cards Layer (Rounded Cards + Physical Dealer Deck Stack + Burn Pile!)
     const cardsGroup = new THREE.Group();
@@ -1762,15 +2515,43 @@ export function PokerVRTable({
     const cardEdgeMat = trackMat(
       new THREE.MeshStandardMaterial({ color: 0xe4dac6, roughness: 0.5 }),
     );
+    // Shared procedural air-cushion linen bump map for tactile casino card finish (128x128, 0 extra draw calls)
+    let cardLinenBumpTex: THREE.CanvasTexture | undefined;
+    if (isRich) {
+      const lCanvas = document.createElement('canvas');
+      lCanvas.width = 128;
+      lCanvas.height = 128;
+      const lCtx = lCanvas.getContext('2d')!;
+      lCtx.fillStyle = 'rgb(128,128,128)';
+      lCtx.fillRect(0, 0, 128, 128);
+      for (let y = 0; y < 128; y += 4) {
+        for (let x = 0; x < 128; x += 4) {
+          const odd = ((x + y) >> 2) & 1;
+          lCtx.fillStyle = odd ? 'rgb(156,156,156)' : 'rgb(102,102,102)';
+          lCtx.fillRect(x, y, 2, 2);
+          lCtx.fillStyle = odd ? 'rgb(112,112,112)' : 'rgb(146,146,146)';
+          lCtx.fillRect(x + 2, y + 2, 2, 2);
+        }
+      }
+      cardLinenBumpTex = trackTex(new THREE.CanvasTexture(lCanvas));
+      cardLinenBumpTex.colorSpace = THREE.NoColorSpace;
+      cardLinenBumpTex.wrapS = THREE.RepeatWrapping;
+      cardLinenBumpTex.wrapT = THREE.RepeatWrapping;
+      cardLinenBumpTex.repeat.set(5, 7);
+      cardLinenBumpTex.needsUpdate = true;
+    }
+
     const cardBackMat = trackMat(
       isRich
         ? new THREE.MeshPhysicalMaterial({
             map: getPokerCardBackTexture(activeTier),
             roughnessMap: getPokerCardRoughnessMap(),
+            bumpMap: cardLinenBumpTex,
+            bumpScale: 0.0055,
             roughness: 1.0,
-            clearcoat: 0.14,
-            clearcoatRoughness: 0.34,
-            envMapIntensity: 0.42,
+            clearcoat: 0.18,
+            clearcoatRoughness: 0.30,
+            envMapIntensity: 0.48,
           })
         : new THREE.MeshStandardMaterial({
             map: getPokerCardBackTexture(activeTier),
@@ -1832,10 +2613,12 @@ export function PokerVRTable({
             ? new THREE.MeshPhysicalMaterial({
                 map: getPokerCardFaceTexture(card, { quality: activeTier, fourColorDeck: fourColor }),
                 roughnessMap: getPokerCardRoughnessMap(),
+                bumpMap: cardLinenBumpTex,
+                bumpScale: 0.0045,
                 roughness: 1.0,
-                clearcoat: 0.14,
-                clearcoatRoughness: 0.34,
-                envMapIntensity: 0.42,
+                clearcoat: 0.18,
+                clearcoatRoughness: 0.30,
+                envMapIntensity: 0.48,
               })
             : new THREE.MeshStandardMaterial({
                 map: getPokerCardFaceTexture(card, { quality: activeTier, fourColorDeck: fourColor }),
@@ -1859,13 +2642,30 @@ export function PokerVRTable({
         transparent: true,
         opacity: 0.9,
         side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       }),
     );
+
+    const shortestAngleDelta = (from: number, to: number): number => {
+      let d = (to - from) % (Math.PI * 2);
+      if (d > Math.PI) d -= Math.PI * 2;
+      if (d < -Math.PI) d += Math.PI * 2;
+      return d;
+    };
+
+    let cardSlotCounter = 0;
+    let deckShuffleStartSec = -10;
+    const DECK_SHUFFLE_DURATION = 0.44;
+    let lastShuffledHandPrefix = '';
 
     interface AnimatedCardEntry {
       mesh: THREE.Mesh;
       shadow: THREE.Mesh;
       shadowMat: THREE.MeshBasicMaterial;
+      shadowOffsetY: number;
       baseScale: number;
       handPrefix: string;
       materialKey: string;
@@ -1873,32 +2673,40 @@ export function PokerVRTable({
       targetPos: THREE.Vector3;
       targetRot: THREE.Euler;
       delayUntilSec: number;
+      // Parabolic deal flight from deck
+      dealActive: boolean;
+      dealStartSec: number;
+      dealDuration: number;
+      dealFromPos: THREE.Vector3;
+      dealFromRotY: number;
+      // Smooth flip transition (face-down -> face-up)
       flipStartSec: number;
       flipDuration: number;
+      flipFromPos: THREE.Vector3;
+      flipFromRotX: number;
+      flipFromRotY: number;
       flipFromRotZ: number;
+      // Smooth muck arc (folded cards)
       mucking: boolean;
+      muckStartSec: number;
       muckUntilSec: number;
+      muckFromPos: THREE.Vector3;
+      muckFromRotX: number;
+      muckFromRotY: number;
+      muckFromRotZ: number;
       highlight?: THREE.Mesh;
     }
     const cardEntryMap = new Map<string, AnimatedCardEntry>();
 
-    const positionWinHalo = (
-      hl: THREE.Mesh,
-      pos: [number, number, number],
-      rot: [number, number, number],
-      desiredY: number,
-      scale: number,
-    ) => {
-      if (Math.abs(rot[0]) > 0.05) {
-        // Player's tilted POV hole cards: wrap cleanly behind the tilted card plane
-        hl.position.set(pos[0], desiredY - 0.018, pos[2] - 0.015);
-        hl.rotation.set(rot[0], rot[1], 0);
+    const syncWinHaloToMesh = (hl: THREE.Mesh, mesh: THREE.Mesh, scale: number, pulse: number) => {
+      if (Math.abs(mesh.rotation.x) > 0.08) {
+        hl.position.set(mesh.position.x, mesh.position.y - 0.018, mesh.position.z - 0.022);
+        hl.rotation.set(mesh.rotation.x, mesh.rotation.y, 0);
       } else {
-        // Flat community & opponent cards: align rotation.y with card!
-        hl.position.set(pos[0], 0.016, pos[2]);
-        hl.rotation.set(0, rot[1], 0);
+        hl.position.set(mesh.position.x, Math.max(0.016, mesh.position.y - 0.014), mesh.position.z);
+        hl.rotation.set(0, mesh.rotation.y, 0);
       }
-      hl.scale.set(scale * 0.92, 1, scale * 1.24);
+      hl.scale.set(scale * 0.92 * pulse, 1, scale * 1.24 * pulse);
     };
 
     const upsertCardEntry = (
@@ -1927,10 +2735,14 @@ export function PokerVRTable({
           mats[1] = topMat;
           existing.materialKey = matKey;
         }
-        // Trigger physical mid-air flip lift arc when transitioning face-down -> face-up!
+        // Smooth physical mid-air flip lift arc when transitioning face-down -> face-up (zero Y-snap!)
         if (!existing.faceUp && faceUp) {
+          existing.dealActive = false;
           existing.flipStartSec = nowSec;
-          existing.flipDuration = 0.36;
+          existing.flipDuration = 0.42;
+          existing.flipFromPos.copy(existing.mesh.position);
+          existing.flipFromRotX = existing.mesh.rotation.x;
+          existing.flipFromRotY = existing.mesh.rotation.y;
           existing.flipFromRotZ = existing.mesh.rotation.z;
         }
         existing.faceUp = faceUp;
@@ -1942,11 +2754,10 @@ export function PokerVRTable({
 
         if (isWinning && !existing.highlight) {
           const hl = new THREE.Mesh(winHaloGeo, winHaloMat);
-          positionWinHalo(hl, pos, rot, desiredY, scale);
+          hl.renderOrder = 2;
+          syncWinHaloToMesh(hl, existing.mesh, scale, 1);
           cardsGroup.add(hl);
           existing.highlight = hl;
-        } else if (isWinning && existing.highlight) {
-          positionWinHalo(existing.highlight, pos, rot, desiredY, scale);
         } else if (!isWinning && existing.highlight) {
           cardsGroup.remove(existing.highlight);
           existing.highlight = undefined;
@@ -1954,33 +2765,40 @@ export function PokerVRTable({
         return;
       }
 
-      // Brand-new card for this hand/street: glide smoothly from the physical Dealer Deck Stack!
+      // Brand-new card for this hand/street: parabolic deal flight from the physical Dealer Deck Stack!
       const materials = [cardEdgeMat, topMat, cardBackMat];
       const mesh = new THREE.Mesh(cardGeo, materials);
       mesh.castShadow = isRich;
       mesh.receiveShadow = isRich;
       mesh.scale.setScalar(scale);
-      mesh.position.set(DEALER_DECK_POS[0], DEALER_DECK_POS[1] + 0.1, DEALER_DECK_POS[2]);
+      const startY = DEALER_DECK_POS[1] + 0.095;
+      mesh.position.set(DEALER_DECK_POS[0], startY, DEALER_DECK_POS[2]);
       mesh.rotation.set(0, Math.PI / 2, Math.PI);
       if (delaySec > 0.005) {
         mesh.visible = false;
       }
 
+      const shadowOffsetY = 0.009 + (cardSlotCounter++ % 16) * 0.00035;
       const shadowMat = new THREE.MeshBasicMaterial({
         map: contactShadowTex,
         transparent: true,
-        opacity: delaySec > 0.005 ? 0 : 0.58,
+        opacity: delaySec > 0.005 ? 0 : 0.56,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -2,
       });
       const shadow = new THREE.Mesh(cardShadowGeo, shadowMat);
-      shadow.position.set(DEALER_DECK_POS[0], 0.008, DEALER_DECK_POS[2]);
+      shadow.renderOrder = 1;
+      shadow.position.set(DEALER_DECK_POS[0], shadowOffsetY, DEALER_DECK_POS[2]);
       shadow.rotation.y = rot[1];
       shadow.scale.setScalar(scale);
 
       let highlight: THREE.Mesh | undefined;
       if (isWinning) {
         highlight = new THREE.Mesh(winHaloGeo, winHaloMat);
-        positionWinHalo(highlight, pos, rot, desiredY, scale);
+        highlight.renderOrder = 2;
+        syncWinHaloToMesh(highlight, mesh, scale, 1);
         cardsGroup.add(highlight);
       }
       cardsGroup.add(mesh, shadow);
@@ -1988,6 +2806,7 @@ export function PokerVRTable({
         mesh,
         shadow,
         shadowMat,
+        shadowOffsetY,
         baseScale: scale,
         handPrefix,
         materialKey: matKey,
@@ -1995,11 +2814,24 @@ export function PokerVRTable({
         targetPos: new THREE.Vector3(pos[0], desiredY, pos[2]),
         targetRot: new THREE.Euler(rot[0], rot[1], desiredRotZ),
         delayUntilSec: nowSec + delaySec,
+        dealActive: true,
+        dealStartSec: nowSec + delaySec,
+        dealDuration: 0.36,
+        dealFromPos: new THREE.Vector3(DEALER_DECK_POS[0], startY, DEALER_DECK_POS[2]),
+        dealFromRotY: Math.PI / 2,
         flipStartSec: 0,
-        flipDuration: 0.36,
+        flipDuration: 0.42,
+        flipFromPos: new THREE.Vector3(pos[0], desiredY, pos[2]),
+        flipFromRotX: rot[0],
+        flipFromRotY: rot[1],
         flipFromRotZ: Math.PI,
         mucking: false,
+        muckStartSec: 0,
         muckUntilSec: 0,
+        muckFromPos: new THREE.Vector3(),
+        muckFromRotX: 0,
+        muckFromRotY: 0,
+        muckFromRotZ: 0,
         highlight,
       });
     };
@@ -2017,6 +2849,27 @@ export function PokerVRTable({
       }
       const isShowdown = st.street === 'showdown';
       const nowSec = getNowSec();
+      const isBrandNewHand = lastShuffledHandPrefix !== '' && lastShuffledHandPrefix !== handPrefix;
+      if (isBrandNewHand) {
+        deckShuffleStartSec = nowSec;
+      }
+      lastShuffledHandPrefix = handPrefix;
+      const shuffleLeadDelay = isBrandNewHand ? 0.24 : 0;
+
+      const seatCount = st.players.length;
+
+      // Crown the richest opponent with the spinning golden VR Leader Crown!
+      let topOppSeat: PokerSeatIndex | null = null;
+      let topOppChips = st.players[0]!.chips;
+      for (let s = 1; s < seatCount; s += 1) {
+        const p = st.players[s]!;
+        if (p.chips > topOppChips) {
+          topOppChips = p.chips;
+          topOppSeat = p.seat;
+        }
+      }
+      chaosSys.setLeaderSide(topOppSeat !== null ? getSeatOvalPose(topOppSeat, seatCount).chaosSide : null);
+      extraAvatars.setSeatCount(seatCount);
 
       // Update physical Burn Pile card count (1 on Flop, 2 on Turn, 3 on River)
       const burnCount =
@@ -2027,16 +2880,18 @@ export function PokerVRTable({
 
       // Trigger animated chip flights based on state delta
       const prevSt = prevSyncedState;
-      if (prevSt && prevSt.handNumber === st.handNumber && prevSt.smallBlind === st.smallBlind) {
+      if (prevSt && prevSt.handNumber === st.handNumber && prevSt.smallBlind === st.smallBlind && prevSt.players.length === seatCount) {
         // 1. Player or bot placed a bet / call / raise / all-in: SEAT_STACK -> SEAT_BET
         for (const p of st.players) {
           const prevP = prevSt.players[p.seat];
+          if (!prevP) continue;
           const deltaBet = p.streetBet - prevP.streetBet;
           if (deltaBet > 0) {
+            const pose = getSeatOvalPose(p.seat, seatCount);
             const chipsToFly = p.allIn ? 6 : deltaBet >= st.bigBlind * 3 ? 4 : 3;
             launchChipFlight(
-              SEAT_STACK_POS[p.seat],
-              SEAT_BET_POS[p.seat],
+              pose.stackPos,
+              pose.betPos,
               deltaBet,
               chipsToFly,
               0.32,
@@ -2052,7 +2907,7 @@ export function PokerVRTable({
           for (const prevP of prevSt.players) {
             if (prevP.streetBet > 0) {
               launchChipFlight(
-                SEAT_BET_POS[prevP.seat],
+                getSeatOvalPose(prevP.seat, seatCount).betPos,
                 CENTER_POT_POS,
                 prevP.streetBet,
                 3,
@@ -2068,7 +2923,7 @@ export function PokerVRTable({
           st.winners.forEach((w, idx) => {
             launchChipFlight(
               CENTER_POT_POS,
-              SEAT_STACK_POS[w.seat],
+              getSeatOvalPose(w.seat, seatCount).stackPos,
               w.amount,
               Math.min(8, Math.max(4, Math.round(w.amount / Math.max(50, st.bigBlind * 2)))),
               0.56,
@@ -2106,14 +2961,14 @@ export function PokerVRTable({
 
       // 2. Player's 2 Large Tilted POV Hole Cards near bottom rail (staggered 75ms on deal!)
       let dealOrder = 0;
-      const myP = st.players[0];
+      const myP = st.players[0]!;
       if (!myP.folded && myP.holeCards.length === 2) {
         const k0 = `${handPrefix}:seat-0-0`;
         const k1 = `${handPrefix}:seat-0-1`;
         seenKeys.add(k0);
         seenKeys.add(k1);
-        const d0 = !cardEntryMap.has(k0) ? dealOrder++ * 0.075 : 0;
-        const d1 = !cardEntryMap.has(k1) ? dealOrder++ * 0.075 : 0;
+        const d0 = !cardEntryMap.has(k0) ? shuffleLeadDelay + dealOrder++ * 0.075 : 0;
+        const d1 = !cardEntryMap.has(k1) ? shuffleLeadDelay + dealOrder++ * 0.075 : 0;
         upsertCardEntry(
           k0,
           handPrefix,
@@ -2138,43 +2993,26 @@ export function PokerVRTable({
         );
       }
 
-      // 3. Opponent Hole Cards (flat face-down during play; lifted & tilted toward player at Showdown / All-In Runout!)
-      const oppSpecs: Array<{
-        seat: 1 | 2 | 3;
-        positions: [[number, number], [number, number]];
-        rotY: number;
-      }> = [
-        { seat: 2, positions: [[-0.48, -2.72], [0.48, -2.72]], rotY: 0 },
-        { seat: 3, positions: [[-4.15, -0.52], [-4.15, 0.48]], rotY: Math.PI / 2 },
-        { seat: 1, positions: [[4.15, 0.52], [4.15, -0.48]], rotY: -Math.PI / 2 },
-      ];
+      // 3. Opponent Hole Cards for ALL seated opponents (supports 4-Max, 6-Max, and 8-Max Full-Ring!)
       const revealAll =
         (isShowdown || st.isAllInRunout) && st.players.filter((p) => !p.folded).length > 1;
-      for (const spec of oppSpecs) {
-        const opp = st.players[spec.seat];
+      const oppCardScale = seatCount >= 7 ? 0.78 : 0.88;
+      for (let s = 1; s < seatCount; s += 1) {
+        const opp = st.players[s]!;
         const cardCount = Math.max(opp.holeCards.length, opp.holeCardCount ?? 0);
         if (opp.folded || cardCount < 2) continue;
+        const pose = getSeatOvalPose(opp.seat, seatCount);
         for (let idx = 0; idx < 2; idx += 1) {
           const card = opp.holeCards[idx] ?? null;
           const showFace = revealAll && card !== null;
-          const [cx, cz] = spec.positions[idx]!;
-          const key = `${handPrefix}:seat-${spec.seat}-${idx}`;
+          const [cx, cz] = pose.cardPositions[idx]!;
+          const key = `${handPrefix}:seat-${opp.seat}-${idx}`;
           seenKeys.add(key);
-          const d = !cardEntryMap.has(key) ? dealOrder++ * 0.075 : 0;
+          const d = !cardEntryMap.has(key) ? shuffleLeadDelay + dealOrder++ * 0.055 : 0;
           const pos: [number, number, number] = showFace ? [cx, 0.36, cz] : [cx, 0.032, cz];
           const rot: [number, number, number] = showFace
-            ? [
-                0.48,
-                spec.seat === 2
-                  ? idx === 0
-                    ? -0.06
-                    : 0.06
-                  : spec.seat === 3
-                    ? 0.28
-                    : -0.28,
-                0,
-              ]
-            : [0, spec.rotY + (idx === 0 ? -0.08 : 0.08), 0];
+            ? [0.48, pose.stereoPan * -0.45 + (idx === 0 ? -0.06 : 0.06), 0]
+            : [0, pose.cardRotY + (idx === 0 ? -0.08 : 0.08), 0];
           upsertCardEntry(
             key,
             handPrefix,
@@ -2183,39 +3021,40 @@ export function PokerVRTable({
             pos,
             rot,
             isShowdown && showFace && card !== null && winIds.has(card.id),
-            showFace ? 0.98 : 0.88,
+            showFace ? oppCardScale + 0.08 : oppCardScale,
             d,
           );
         }
       }
 
-      // Folded cards slide face-down into the muck; previous-hand cards clear immediately!
+      // Folded cards & previous-hand cards arc cleanly face-down into the muck (zero sudden teleport or felt-clipping!)
       for (const [key, entry] of cardEntryMap.entries()) {
-        if (!seenKeys.has(key)) {
-          if (entry.handPrefix === handPrefix && !entry.mucking) {
-            entry.mucking = true;
-            entry.muckUntilSec = nowSec + 0.44;
-            entry.faceUp = false;
-            entry.targetPos.set(
-              BURN_PILE_POS[0] + (Math.random() - 0.5) * 0.22,
-              0.045,
-              BURN_PILE_POS[2] + (Math.random() - 0.5) * 0.16,
-            );
-            entry.targetRot.set(0, Math.PI * 0.5 + (Math.random() - 0.5) * 0.45, Math.PI);
-            if (entry.highlight) {
-              cardsGroup.remove(entry.highlight);
-              entry.highlight = undefined;
-            }
-          } else if (entry.handPrefix !== handPrefix) {
-            cardsGroup.remove(entry.mesh, entry.shadow);
-            entry.shadowMat.dispose();
-            if (entry.highlight) cardsGroup.remove(entry.highlight);
-            cardEntryMap.delete(key);
+        if (!seenKeys.has(key) && !entry.mucking) {
+          const isPrevHand = entry.handPrefix !== handPrefix;
+          entry.mucking = true;
+          entry.dealActive = false;
+          entry.flipStartSec = 0;
+          entry.muckStartSec = nowSec;
+          entry.muckUntilSec = nowSec + (isPrevHand ? 0.26 : 0.42);
+          entry.muckFromPos.copy(entry.mesh.position);
+          entry.muckFromRotX = entry.mesh.rotation.x;
+          entry.muckFromRotY = entry.mesh.rotation.y;
+          entry.muckFromRotZ = entry.mesh.rotation.z;
+          entry.faceUp = false;
+          entry.targetPos.set(
+            isPrevHand ? DEALER_DECK_POS[0] : BURN_PILE_POS[0] + (Math.random() - 0.5) * 0.22,
+            isPrevHand ? DEALER_DECK_POS[1] + 0.06 : 0.045,
+            isPrevHand ? DEALER_DECK_POS[2] : BURN_PILE_POS[2] + (Math.random() - 0.5) * 0.16,
+          );
+          entry.targetRot.set(0, Math.PI * 0.5 + (Math.random() - 0.5) * 0.35, Math.PI);
+          if (entry.highlight) {
+            cardsGroup.remove(entry.highlight);
+            entry.highlight = undefined;
           }
         }
       }
       // 4. Move Dealer Puck smoothly to current dealer
-      const [dx, dz] = DEALER_PUCK_POS[st.dealerSeat];
+      const [dx, dz] = getSeatOvalPose(st.dealerSeat, seatCount).dealerPos;
       dealerTarget.set(dx, 0.06, dz);
 
       // 5. Instanced 3D Clay Chip Stacks — push Center Pot & Street Bets BEFORE Bankrolls (Zero double-counting!)
@@ -2225,8 +3064,8 @@ export function PokerVRTable({
         const cols = decomposeCasinoChips(totalAmount, maxCols, isBankroll);
         for (let col = 0; col < cols.length && chipIdx < MAX_CHIPS; col += 1) {
           const stack = cols[col]!;
-          const ox = cx + (col - (cols.length - 1) * 0.5) * 0.46;
-          const oz = cz + ((col % 2) - 0.5) * 0.16;
+          const ox = cx + (col - (cols.length - 1) * 0.5) * 0.42;
+          const oz = cz + ((col % 2) - 0.5) * 0.14;
           tmpColor.setHex(stack.color);
           for (let h = 0; h < stack.count && chipIdx < MAX_CHIPS; h += 1) {
             dummy.position.set(ox, 0.03 + h * 0.058, oz);
@@ -2249,14 +3088,15 @@ export function PokerVRTable({
 
       // Priority 2: Active street bets in front of seats
       for (const p of st.players) {
-        const [bx, bz] = SEAT_BET_POS[p.seat];
+        const [bx, bz] = getSeatOvalPose(p.seat, seatCount).betPos;
         pushStack(bx, bz, p.streetBet, 2, false);
       }
 
       // Priority 3: Rich colorful multi-denomination player bankroll stacks
+      const maxBankrollCols = seatCount >= 7 ? 2 : 3;
       for (const p of st.players) {
-        const [sx, sz] = SEAT_STACK_POS[p.seat];
-        pushStack(sx, sz, p.chips, 4, true);
+        const [sx, sz] = getSeatOvalPose(p.seat, seatCount).stackPos;
+        pushStack(sx, sz, p.chips, maxBankrollCols, true);
       }
 
       chipInst.count = chipIdx;
@@ -2270,6 +3110,7 @@ export function PokerVRTable({
     // Click the 3D back-wall Whiteboard to draw, or click any 3D VR avatar directly to slap them!
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
+    let avatarClickCombo = 0;
     const handleCanvasClick = (e: MouseEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
       ndc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
@@ -2284,25 +3125,55 @@ export function PokerVRTable({
       const hits = raycaster.intersectObjects(chaosSys.avatarHitProxies, false);
       const side = hits[0]?.object?.userData?.chaosSide as ChaosSide | undefined;
       if (side === 'top' || side === 'left' || side === 'right') {
-        soundEngine.playSlap();
-        chaosSys.launchSlap('bottom', side, () => soundEngine.playBonk());
+        avatarClickCombo += 1;
+        if (e.shiftKey || avatarClickCombo % 3 === 0) {
+          soundEngine.playYeet();
+          chaosSys.launchBoxingPunch('bottom', side, () => soundEngine.playTableSlam());
+        } else {
+          soundEngine.playSlap();
+          chaosSys.launchSlap('bottom', side, () => soundEngine.playBonk());
+        }
+      }
+    };
+    let roamDrag: { id: number; lastX: number; lastY: number } | null = null;
+    const handleCanvasDown = (e: PointerEvent) => {
+      if (!isFreeWalkingRef.current) return;
+      roamDrag = { id: e.pointerId, lastX: e.clientX, lastY: e.clientY };
+      renderer.domElement.setPointerCapture?.(e.pointerId);
+    };
+    const handleCanvasUp = (e: PointerEvent) => {
+      if (roamDrag && roamDrag.id === e.pointerId) {
+        roamDrag = null;
       }
     };
     let lastHoverCheck = 0;
     const handleCanvasMove = (e: PointerEvent) => {
+      if (isFreeWalkingRef.current && roamDrag && roamDrag.id === e.pointerId) {
+        const dx = e.clientX - roamDrag.lastX;
+        const dy = e.clientY - roamDrag.lastY;
+        roamDrag.lastX = e.clientX;
+        roamDrag.lastY = e.clientY;
+        roamRef.current.yaw -= dx * 0.0062;
+        roamRef.current.pitch = THREE.MathUtils.clamp(roamRef.current.pitch - dy * 0.0046, -0.78, 0.72);
+        return;
+      }
       const now = performance.now();
-      if (now - lastHoverCheck < 50) return;
+      if (now - lastHoverCheck < 55) return;
       lastHoverCheck = now;
       const rect = renderer.domElement.getBoundingClientRect();
       ndc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
       ndc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+      chaosSys.setPointerAim(ndc.x, ndc.y);
       raycaster.setFromCamera(ndc, camera);
       const wbHit = raycaster.intersectObject(parlorWorld.whiteboardMesh, false).length > 0;
       parlorWorld.setWhiteboardHover(wbHit);
       const avHit = !wbHit && raycaster.intersectObjects(chaosSys.avatarHitProxies, false).length > 0;
-      renderer.domElement.style.cursor = wbHit || avHit ? 'pointer' : '';
+      renderer.domElement.style.cursor = isFreeWalkingRef.current ? 'grab' : wbHit || avHit ? 'pointer' : '';
     };
     renderer.domElement.addEventListener('click', handleCanvasClick);
+    renderer.domElement.addEventListener('pointerdown', handleCanvasDown);
+    renderer.domElement.addEventListener('pointerup', handleCanvasUp);
+    renderer.domElement.addEventListener('pointercancel', handleCanvasUp);
     renderer.domElement.addEventListener('pointermove', handleCanvasMove);
 
     // Measure .pk-bottom-dock dynamically & apply camera.setViewOffset so hole cards & pot sit cleanly ABOVE the dock!
@@ -2311,6 +3182,9 @@ export function PokerVRTable({
       const w = Math.max(240, Math.floor(rect.width));
       const h = Math.max(160, Math.floor(rect.height));
       const dockH = dockRef.current ? dockRef.current.getBoundingClientRect().height : 0;
+      if (container.parentElement) {
+        container.parentElement.style.setProperty('--pk-dock-h', `${Math.round(dockH)}px`);
+      }
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       const offsetY = Math.round(Math.min(h * 0.24, dockH * 0.38));
@@ -2345,83 +3219,154 @@ export function PokerVRTable({
       const damp = 1 - Math.exp(-8 * dtSec);
 
       const isFocus = topDownRef.current;
-      const aspect = Math.max(0.5, camera.aspect);
-      const portraitExtra = aspect < 0.9 ? (0.9 - aspect) * 6.5 : 0;
-      const targetCamY = (isFocus ? 13.4 : 8.35) + portraitExtra * 0.65;
-      const targetCamZ = (isFocus ? 8.2 : 14.0) + portraitExtra;
-      const targetLookY = isFocus ? -0.1 : 0.45;
-      const targetLookZ = isFocus ? 0.1 : -0.55;
+      const aspect = Math.max(0.45, camera.aspect);
+      const portraitExtra = aspect < 0.9 ? (0.9 - aspect) * 7.2 : 0;
+      const isWidePhone = aspect > 1.75 && container.clientHeight > 0 && container.clientHeight < 520;
+      const landscapePull = isWidePhone ? 1.15 : 0;
+      const targetCamY = (isFocus ? 13.4 : 8.35) + portraitExtra * 0.62 - landscapePull * 0.55;
+      const targetCamZ = (isFocus ? 8.2 : 14.0) + portraitExtra - landscapePull;
+      const targetLookY = isFocus ? -0.1 : portraitExtra > 0 ? 0.25 : 0.45;
+      const targetLookZ = isFocus ? 0.1 : portraitExtra > 0 ? -0.25 : -0.55;
 
       smoothCamY += (targetCamY - smoothCamY) * damp;
       smoothCamZ += (targetCamZ - smoothCamZ) * damp;
       smoothLookY += (targetLookY - smoothLookY) * damp;
       smoothLookZ += (targetLookZ - smoothLookZ) * damp;
 
-      // Animate dealer puck + dealt cards (with stagger, flip lift arc, shadow sync & muck prune)
-      dealerPuck.position.lerp(dealerTarget, damp);
-      const lerpAlpha = Math.min(1, dtSec * 11.5);
+      // Animate physical 3D dealer deck riffle-shuffle on new hand (zero glitchy teleport!)
+      let anyMotionActive = false;
+      const shuffleElapsed = nowSec - deckShuffleStartSec;
+      if (shuffleElapsed >= 0 && shuffleElapsed < DECK_SHUFFLE_DURATION) {
+        anyMotionActive = true;
+        const u = shuffleElapsed / DECK_SHUFFLE_DURATION;
+        const riffleHop = Math.abs(Math.sin(u * Math.PI * 2)) * 0.14 * (1 - u * 0.35);
+        const riffleTilt = Math.sin(u * Math.PI * 4) * 0.08 * (1 - u);
+        deckMesh.position.set(DEALER_DECK_POS[0], DEALER_DECK_POS[1] + riffleHop, DEALER_DECK_POS[2]);
+        deckMesh.rotation.set(riffleTilt, Math.PI / 2 + 0.06, riffleTilt * 0.7);
+        deckMesh.scale.set(1 + riffleHop * 0.28, 1 - riffleHop * 0.18, 1 + riffleHop * 0.16);
+        deckShadowMat.opacity = Math.max(0.24, 0.54 - riffleHop * 1.4);
+      } else if (deckMesh.position.y !== DEALER_DECK_POS[1] || deckMesh.scale.x !== 1) {
+        deckMesh.position.set(DEALER_DECK_POS[0], DEALER_DECK_POS[1], DEALER_DECK_POS[2]);
+        deckMesh.rotation.set(0, Math.PI / 2 + 0.06, 0);
+        deckMesh.scale.set(1, 1, 1);
+        deckShadowMat.opacity = 0.54;
+      }
+
+      // Animate dealer puck + dealt cards (parabolic deal arcs, glitch-free flips, lifted mucks & live shadows!)
+      if (dealerPuck.position.distanceToSquared(dealerTarget) > 0.0001) {
+        dealerPuck.position.lerp(dealerTarget, damp);
+        anyMotionActive = true;
+      }
+      const lerpAlpha = 1 - Math.exp(-12.5 * dtSec);
 
       for (const [key, entry] of cardEntryMap.entries()) {
-        if (entry.mucking && nowSec >= entry.muckUntilSec) {
-          cardsGroup.remove(entry.mesh, entry.shadow);
-          entry.shadowMat.dispose();
-          if (entry.highlight) cardsGroup.remove(entry.highlight);
-          cardEntryMap.delete(key);
+        if (entry.mucking) {
+          anyMotionActive = true;
+          const muckDur = Math.max(0.12, entry.muckUntilSec - entry.muckStartSec);
+          const u = Math.min(1, Math.max(0, (nowSec - entry.muckStartSec) / muckDur));
+          if (u >= 1) {
+            cardsGroup.remove(entry.mesh, entry.shadow);
+            entry.shadowMat.dispose();
+            if (entry.highlight) cardsGroup.remove(entry.highlight);
+            cardEntryMap.delete(key);
+            continue;
+          }
+          const ease = 1 - Math.pow(1 - u, 3);
+          const muckLift = Math.sin(u * Math.PI) * 0.24;
+          entry.mesh.visible = true;
+          entry.mesh.position.lerpVectors(entry.muckFromPos, entry.targetPos, ease);
+          entry.mesh.position.y += muckLift;
+          entry.mesh.rotation.x = entry.muckFromRotX + shortestAngleDelta(entry.muckFromRotX, entry.targetRot.x) * ease;
+          entry.mesh.rotation.y = entry.muckFromRotY + shortestAngleDelta(entry.muckFromRotY, entry.targetRot.y) * ease;
+          entry.mesh.rotation.z = entry.muckFromRotZ + shortestAngleDelta(entry.muckFromRotZ, entry.targetRot.z) * ease;
+          entry.shadow.position.set(entry.mesh.position.x, entry.shadowOffsetY, entry.mesh.position.z);
+          entry.shadow.rotation.y = entry.mesh.rotation.y;
+          entry.shadowMat.opacity = Math.max(0, 0.48 * (1 - u));
           continue;
         }
 
         if (nowSec < entry.delayUntilSec) {
+          anyMotionActive = true;
           entry.mesh.visible = false;
           entry.shadowMat.opacity = 0;
+          if (entry.highlight) entry.highlight.visible = false;
           continue;
         }
         entry.mesh.visible = true;
 
-        const flipElapsed = entry.flipStartSec > 0 ? nowSec - entry.flipStartSec : -1;
-        if (entry.flipStartSec > 0 && flipElapsed >= 0 && flipElapsed < entry.flipDuration) {
-          const u = flipElapsed / entry.flipDuration;
-          const ease = u * u * (3 - 2 * u);
-          const lift = Math.sin(u * Math.PI) * 0.45;
-          entry.mesh.position.x += (entry.targetPos.x - entry.mesh.position.x) * lerpAlpha;
-          entry.mesh.position.z += (entry.targetPos.z - entry.mesh.position.z) * lerpAlpha;
-          entry.mesh.position.y = entry.targetPos.y + lift;
-          entry.mesh.rotation.x += (entry.targetRot.x - entry.mesh.rotation.x) * lerpAlpha;
-          entry.mesh.rotation.y += (entry.targetRot.y - entry.mesh.rotation.y) * lerpAlpha;
-          entry.mesh.rotation.z =
-            entry.flipFromRotZ + (entry.targetRot.z - entry.flipFromRotZ) * ease;
-        } else {
-          if (entry.flipStartSec > 0 && flipElapsed >= entry.flipDuration) {
-            entry.flipStartSec = 0;
+        if (entry.dealActive) {
+          anyMotionActive = true;
+          const u = Math.min(1, Math.max(0, (nowSec - entry.dealStartSec) / entry.dealDuration));
+          const ease = 1 - Math.pow(1 - u, 3);
+          const dealArcLift = Math.sin(u * Math.PI) * 0.34;
+          entry.mesh.position.lerpVectors(entry.dealFromPos, entry.targetPos, ease);
+          entry.mesh.position.y += dealArcLift;
+          entry.mesh.rotation.x = entry.targetRot.x * ease;
+          entry.mesh.rotation.y =
+            entry.dealFromRotY + shortestAngleDelta(entry.dealFromRotY, entry.targetRot.y) * ease;
+          // Stay face-down while gliding off deck, then crisply flip face-up on landing (zero felt clipping!)
+          if (entry.faceUp) {
+            const flipPhase = Math.max(0, Math.min(1, (u - 0.56) / 0.44));
+            const flipEase = flipPhase * flipPhase * (3 - 2 * flipPhase);
+            entry.mesh.rotation.z = Math.PI + shortestAngleDelta(Math.PI, entry.targetRot.z) * flipEase;
+          } else {
+            entry.mesh.rotation.z = Math.PI;
           }
-          entry.mesh.position.lerp(entry.targetPos, lerpAlpha);
-          entry.mesh.rotation.x += (entry.targetRot.x - entry.mesh.rotation.x) * lerpAlpha;
-          entry.mesh.rotation.y += (entry.targetRot.y - entry.mesh.rotation.y) * lerpAlpha;
-          entry.mesh.rotation.z += (entry.targetRot.z - entry.mesh.rotation.z) * lerpAlpha;
+          if (u >= 1) {
+            entry.dealActive = false;
+            entry.mesh.position.copy(entry.targetPos);
+            entry.mesh.rotation.copy(entry.targetRot);
+          }
+        } else if (entry.flipStartSec > 0) {
+          const flipElapsed = nowSec - entry.flipStartSec;
+          if (flipElapsed >= 0 && flipElapsed < entry.flipDuration) {
+            anyMotionActive = true;
+            const u = flipElapsed / entry.flipDuration;
+            const ease = u * u * (3 - 2 * u);
+            const lift = Math.sin(u * Math.PI) * 0.48;
+            entry.mesh.position.lerpVectors(entry.flipFromPos, entry.targetPos, ease);
+            entry.mesh.position.y += lift;
+            entry.mesh.rotation.x =
+              entry.flipFromRotX + shortestAngleDelta(entry.flipFromRotX, entry.targetRot.x) * ease;
+            entry.mesh.rotation.y =
+              entry.flipFromRotY + shortestAngleDelta(entry.flipFromRotY, entry.targetRot.y) * ease;
+            entry.mesh.rotation.z =
+              entry.flipFromRotZ + shortestAngleDelta(entry.flipFromRotZ, entry.targetRot.z) * ease;
+          } else {
+            entry.flipStartSec = 0;
+            entry.mesh.position.copy(entry.targetPos);
+            entry.mesh.rotation.copy(entry.targetRot);
+          }
+        } else {
+          const distSq = entry.mesh.position.distanceToSquared(entry.targetPos);
+          if (distSq > 0.00008) {
+            anyMotionActive = true;
+            entry.mesh.position.lerp(entry.targetPos, lerpAlpha);
+          } else {
+            entry.mesh.position.copy(entry.targetPos);
+          }
+          entry.mesh.rotation.x += shortestAngleDelta(entry.mesh.rotation.x, entry.targetRot.x) * lerpAlpha;
+          entry.mesh.rotation.y += shortestAngleDelta(entry.mesh.rotation.y, entry.targetRot.y) * lerpAlpha;
+          entry.mesh.rotation.z += shortestAngleDelta(entry.mesh.rotation.z, entry.targetRot.z) * lerpAlpha;
         }
 
-        // Sync contact shadow live beneath flying/flipping card + height-scaled opacity
-        entry.shadow.position.set(entry.mesh.position.x, 0.008, entry.mesh.position.z);
+        // Sync contact shadow live beneath flying/flipping card + height-scaled opacity (zero Z-fighting!)
+        entry.shadow.position.set(entry.mesh.position.x, entry.shadowOffsetY, entry.mesh.position.z);
         entry.shadow.rotation.y = entry.mesh.rotation.y;
         const heightAboveFelt = Math.max(0, entry.mesh.position.y - 0.03);
-        const muckFade = entry.mucking
-          ? Math.max(0, (entry.muckUntilSec - nowSec) / 0.44)
-          : 1;
-        entry.shadowMat.opacity =
-          Math.max(0.1, 0.58 * (1 - Math.min(0.8, heightAboveFelt * 0.58))) * muckFade;
+        entry.shadowMat.opacity = Math.max(0.1, 0.56 * (1 - Math.min(0.8, heightAboveFelt * 0.56)));
 
         if (entry.highlight) {
+          entry.highlight.visible = !entry.dealActive;
           const pulse = 1 + Math.sin(nowSec * 6.0) * 0.05;
-          entry.highlight.scale.set(
-            entry.baseScale * 0.92 * pulse,
-            1,
-            entry.baseScale * 1.24 * pulse,
-          );
+          syncWinHaloToMesh(entry.highlight, entry.mesh, entry.baseScale, pulse);
         }
       }
 
       // Animate parabolic flying chip stacks (bets, street sweeps, showdown pot rake!)
       for (const fc of flyingChips) {
         if (!fc.active) continue;
+        anyMotionActive = true;
         const t = (nowSec - fc.startSec) / fc.duration;
         if (t < 0) {
           fc.mesh.visible = false;
@@ -2440,21 +3385,135 @@ export function PokerVRTable({
       }
 
       const cur = tableRef.current;
+      // Dramatic high-stakes shading: warm pendant spotlight tightens & brightens on All-In / Showdown!
+      const isHighDrama = cur.isAllInRunout || cur.street === 'showdown' || cur.players.some((p) => p.allIn);
+      if (overheadSpot) {
+        const targetSpotInt = isHighDrama ? (isHigh ? 28 : 24) : isHigh ? 21 : 18;
+        const targetSpotAngle = isHighDrama ? Math.PI / 3.9 : Math.PI / 3.3;
+        overheadSpot.intensity += (targetSpotInt - overheadSpot.intensity) * Math.min(1, dtSec * 3.5);
+        overheadSpot.angle += (targetSpotAngle - overheadSpot.angle) * Math.min(1, dtSec * 3.5);
+      }
+      const targetHemi = isPotato ? 0.7 : isHighDrama ? 0.28 : isHigh ? 0.36 : 0.38;
+      hemiLight.intensity += (targetHemi - hemiLight.intensity) * Math.min(1, dtSec * 3.5);
+
       const activeSide: ChaosSide | 'bottom' | null =
         cur.actionSeat === 0
           ? 'bottom'
-          : cur.actionSeat === 1 || cur.actionSeat === 2 || cur.actionSeat === 3
-            ? SEAT_TO_CHAOS_SIDE[cur.actionSeat]
+          : cur.actionSeat !== null && cur.actionSeat > 0
+            ? getSeatOvalPose(cur.actionSeat, cur.players.length).chaosSide
             : null;
       const fx = chaosSys.update(now, dtSec, activeSide);
+      const dancing = now < bluffDanceUntilRef.current;
+      const danceX = dancing ? Math.sin(nowSec * 14.5) * 0.28 : 0;
+      const danceY = dancing ? Math.abs(Math.sin(nowSec * 14.5)) * 0.24 : 0;
+      const walkingNow = isFreeWalkingRef.current;
 
-      camera.position.set(fx.shakeX, smoothCamY + fx.shakeY + fx.povLaunchY, smoothCamZ);
-      camera.lookAt(0, smoothLookY + fx.povLaunchY * 0.3, smoothLookZ);
+      if (walkingNow) {
+        const r = roamRef.current;
+        const held = roamKeysRef.current;
+        const fwd = (held.has('KeyW') || held.has('ArrowUp') ? 1 : 0) - (held.has('KeyS') || held.has('ArrowDown') ? 1 : 0);
+        const str = (held.has('KeyD') || held.has('ArrowRight') ? 1 : 0) - (held.has('KeyA') || held.has('ArrowLeft') ? 1 : 0);
+        const sprinting = (held.has('ShiftLeft') || held.has('ShiftRight')) && fwd > 0;
+        const crouching = held.has('KeyC') || held.has('ControlLeft');
+        const maxSpd = crouching ? 5.6 : sprinting ? 15.8 : 10.4;
+        let dvx = 0;
+        let dvz = 0;
+        if (fwd !== 0 || str !== 0) {
+          const sy = Math.sin(r.yaw);
+          const cy = Math.cos(r.yaw);
+          const mx = -sy * fwd + cy * str;
+          const mz = -cy * fwd - sy * str;
+          const len = Math.hypot(mx, mz) || 1;
+          dvx = (mx / len) * maxSpd;
+          dvz = (mz / len) * maxSpd;
+        }
+        const b = Math.min(1, dtSec * (fwd !== 0 || str !== 0 ? 12.5 : 10.5));
+        r.vx += (dvx - r.vx) * b;
+        r.vz += (dvz - r.vz) * b;
+        if (r.onRoof) {
+          r.x = THREE.MathUtils.clamp(r.x + r.vx * dtSec, -24.5, 24.5);
+          r.z = THREE.MathUtils.clamp(r.z + r.vz * dtSec, -23.5, 24.5);
+        } else {
+          r.x = THREE.MathUtils.clamp(r.x + r.vx * dtSec, -16.4, 16.4);
+          r.z = THREE.MathUtils.clamp(r.z + r.vz * dtSec, -14.0, 16.4);
+        }
+
+        const hSpd = Math.hypot(r.vx, r.vz);
+        if (hSpd > 1.2 && now - r.lastStepAt > (sprinting ? 205 : 285) && r.vy === 0 && !r.freefalling) {
+          r.lastStepAt = now;
+          soundEngine.playFootstep();
+        }
+
+        const overRoofDeck = r.onRoof && Math.abs(r.x) <= 18.2 && r.z >= -15.3 && r.z <= 17.8;
+        if (r.onRoof && !overRoofDeck && !r.freefalling) {
+          r.freefalling = true;
+          soundEngine.playYeet();
+        }
+        const overTable = !r.onRoof && Math.abs(r.x) < 6.4 && Math.abs(r.z) < 4.4;
+        const floorY = r.freefalling ? -12.0 : r.onRoof ? 13.85 : overTable ? 1.85 : 0.22;
+        const prevVy = r.vy;
+        if (held.has('Space') && !r.freefalling && r.y <= floorY + 0.08) {
+          r.vy = sprinting ? 10.4 : 9.4;
+          soundEngine.playYeet();
+        }
+        r.vy -= (r.freefalling ? 16.5 : 25.0) * dtSec;
+        r.y += r.vy * dtSec;
+        if (r.freefalling && r.y <= -8.2) {
+          r.onRoof = false;
+          r.freefalling = false;
+          r.x = 0;
+          r.y = 0.22;
+          r.z = 10.6;
+          r.vx = 0;
+          r.vy = 0;
+          r.vz = 0;
+          roamKeysRef.current.clear();
+          setRoamPrompt(null);
+          setIsFreeWalking(false);
+          soundEngine.playSelect();
+          showToast('🪂 Safe parachute landing! Back at your poker seat.');
+        } else if (r.y <= floorY) {
+          if (overTable && prevVy < -4.2 && now - r.lastStompAt > 1200) {
+            r.lastStompAt = now;
+            chaosSys.triggerTableSlam();
+            chaosSys.triggerRant('top', 'OI GET OFF THE POKER TABLE!!');
+            soundEngine.playBonk(1.25);
+          }
+          r.y = floorY;
+          r.vy = 0;
+        }
+        r.crouchBlend += ((crouching ? 1 : 0) - r.crouchBlend) * Math.min(1, dtSec * 11);
+        const walkBob = hSpd > 1.0 && r.vy === 0 && !r.freefalling ? Math.sin(now * (sprinting ? 0.021 : 0.015)) * (sprinting ? 0.18 : 0.12) : 0;
+        const eyeY = r.y + THREE.MathUtils.lerp(3.25, 1.72, r.crouchBlend) + walkBob;
+        camera.position.set(r.x + fx.shakeX, eyeY + fx.shakeY, r.z);
+        const cp = Math.cos(r.pitch);
+        camera.lookAt(r.x - Math.sin(r.yaw) * cp * 8, eyeY + Math.sin(r.pitch) * 8, r.z - Math.cos(r.yaw) * cp * 8);
+
+        if (now - r.lastPromptAt > 120) {
+          r.lastPromptAt = now;
+          let nextP: { label: string; kind: 'whiteboard' | 'table' | 'window' | 'opponent' | 'ladder' | 'roof_down' } | null = null;
+          if (r.freefalling) nextP = null;
+          else if (r.onRoof) {
+            nextP = Math.hypot(r.x - (-6.8), r.z - (-13.2)) < 4.5
+              ? { label: '[E] Climb Ladder Back Down to Parlor', kind: 'roof_down' }
+              : { label: '🪜 ROOFTOP SKYDECK · Walk off edge to Skydive & Respawn!', kind: 'window' };
+          } else if (Math.hypot(r.x - (-6.8), r.z - (-13.8)) < 4.5) nextP = { label: '[E] Climb Ladder to Rooftop Skydeck! 🪜', kind: 'ladder' };
+          else if (overTable) nextP = { label: '[E] Slam & Party on Poker Table!', kind: 'table' };
+          else if (Math.abs(r.x) < 5.6 && r.z < -10.8) nextP = { label: '[E] Draw on Parlor Whiteboard', kind: 'whiteboard' };
+          else if (r.z < -11.5 || Math.abs(r.x) > 13.5) nextP = { label: '[E] Flex at the Skyline (Press [K] to Sky-Drop Bot!)', kind: 'window' };
+          else if (Math.hypot(r.x, r.z + 7.5) < 4.5 || Math.hypot(r.x + 8.2, r.z) < 4.5 || Math.hypot(r.x - 8.2, r.z) < 4.5) nextP = { label: '[E] Slap Nearby Player', kind: 'opponent' };
+          if (nextP?.kind !== roamPromptRef.current?.kind) setRoamPrompt(nextP);
+        }
+      } else {
+        camera.position.set(fx.shakeX + danceX, smoothCamY + fx.shakeY + fx.povLaunchY + danceY, smoothCamZ);
+        camera.lookAt(danceX * 0.4, smoothLookY + fx.povLaunchY * 0.3 + danceY * 0.25, smoothLookZ);
+      }
 
       const brokeSet = new Set<ChaosSide>();
-      for (const s of [1, 2, 3] as const) {
-        if (cur.players[s].chips < cur.bigBlind * 4) {
-          brokeSet.add(SEAT_TO_CHAOS_SIDE[s]);
+      for (let s = 1; s < cur.players.length; s += 1) {
+        const p = cur.players[s]!;
+        if (p.chips < cur.bigBlind * 4) {
+          brokeSet.add(getSeatOvalPose(p.seat, cur.players.length).chaosSide);
         }
       }
 
@@ -2465,19 +3524,21 @@ export function PokerVRTable({
       feltVelvetHandle?.update(0);
       dustMotes?.update(nowSec, 0);
       burstSystem.update(nowSec);
+      extraAvatars.update(nowSec, cur.actionSeat);
       parlorWorld.update(now, dtSec, {
-        chaosMode: false,
+        chaosMode: walkingNow,
         blackoutActive: false,
         policeRaidActive: false,
         fanCranked: false,
         brokeSides: brokeSet,
         chipLevels: { bottom: 1, top: 1, left: 1, right: 1 },
-        pointerNdcX: 0,
-        pointerNdcY: 0,
+        pointerNdcX: ndc.x,
+        pointerNdcY: ndc.y,
+        isFreeWalking: walkingNow,
       });
 
-      // Keep directional shadows live until cards/chips/puck settle cleanly onto the felt!
-      if (isRich && now < shadowDirtyUntilRef.current) {
+      // Keep directional shadows live on motion (throttled to every 2nd frame for 2x GPU speed), then freeze at rest!
+      if (isRich && (anyMotionActive || now < shadowDirtyUntilRef.current) && (Math.floor(now / 32) % 2 === 0)) {
         renderer.shadowMap.needsUpdate = true;
       }
 
@@ -2489,6 +3550,9 @@ export function PokerVRTable({
       window.cancelAnimationFrame(rafId);
       ro.disconnect();
       renderer.domElement.removeEventListener('click', handleCanvasClick);
+      renderer.domElement.removeEventListener('pointerdown', handleCanvasDown);
+      renderer.domElement.removeEventListener('pointerup', handleCanvasUp);
+      renderer.domElement.removeEventListener('pointercancel', handleCanvasUp);
       renderer.domElement.removeEventListener('pointermove', handleCanvasMove);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLoss);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
@@ -2498,8 +3562,13 @@ export function PokerVRTable({
       }
       cardEntryMap.clear();
       syncSceneCardsRef.current = null;
+      flickChipRef.current = null;
+      feltMatRef.current = null;
       chaosSystemRef.current = null;
       burstSystemRef.current = null;
+      canvasElRef.current = null;
+      extraAvatarsRef.current = null;
+      extraAvatars.dispose();
       chaosSys.dispose();
       parlorWorld.dispose();
       hdriRig.dispose();
@@ -2515,6 +3584,21 @@ export function PokerVRTable({
       renderer.dispose();
     };
   }, [prefs.graphicsQuality]);
+
+  // Instant zero-flicker live Poker Felt Theme swap
+  useEffect(() => {
+    const mat = feltMatRef.current;
+    if (!mat) return;
+    const oldMap = mat.map;
+    const nextTex = createPokerEmeraldFeltTexture(activeTierRef.current, feltTheme);
+    mat.map = nextTex;
+    if (mat instanceof THREE.MeshPhysicalMaterial) {
+      const t = POKER_FELT_THEMES[feltTheme] ?? POKER_FELT_THEMES.emerald;
+      mat.sheenColor.set(t.sheenHex);
+    }
+    mat.needsUpdate = true;
+    oldMap?.dispose();
+  }, [feltTheme]);
 
   const playerWonShowdown = table.street === 'showdown' && winnerSeatSet.has(0);
   const isMyTurn = table.actionSeat === 0 && table.street !== 'showdown' && !table.isAllInRunout;
@@ -2594,117 +3678,309 @@ export function PokerVRTable({
             )}
           </Suspense>
 
-          <button
-            type="button"
-            className={`pk-btn ${whiteboardOpen ? 'is-active' : ''}`}
-            onClick={() => {
-              soundEngine.playSelect();
-              setWhiteboardOpen(true);
-            }}
-            title="Open Interactive Parlor Whiteboard (or click the wall board!)"
-          >
-            <Pencil size={13} />
-            <span>Board</span>
-          </button>
-
-          {isMultiplayer && roomCode ? (
-            <>
+          <div className="pk-desktop-controls">
+            {isMultiplayer && roomCode ? (
+              <>
+                <button
+                  type="button"
+                  className="pk-btn pk-btn--room-code"
+                  onClick={() => void handleCopyInviteLink()}
+                  title="Copy multiplayer invite link for friends"
+                >
+                  <Copy size={12} />
+                  <span>{roomCode.toUpperCase()}</span>
+                </button>
+                {mpRoom && (
+                  <span className="pk-pill pk-pill--humans pk-pill--hide-sm">
+                    {mpRoom.humanCount}/{table.players.length} Humans
+                  </span>
+                )}
+              </>
+            ) : (
               <button
                 type="button"
-                className="pk-btn pk-btn--room-code"
-                onClick={() => void handleCopyInviteLink()}
-                title="Copy multiplayer invite link for friends"
+                className="pk-btn pk-btn--invite"
+                disabled={inviteBusy}
+                onClick={() => void handleInviteFriends()}
+                title="Create a live Multiplayer Poker Room & copy invite link for friends"
               >
-                <Copy size={12} />
-                <span>{roomCode.toUpperCase()}</span>
+                <Users size={13} />
+                <span>{inviteBusy ? 'Creating…' : 'Invite Friends'}</span>
               </button>
-              {mpRoom && (
-                <span className="pk-pill pk-pill--humans pk-pill--hide-sm">
-                  {mpRoom.humanCount}/4 Humans
-                </span>
-              )}
-            </>
-          ) : (
+            )}
+
             <button
               type="button"
-              className="pk-btn pk-btn--invite"
-              disabled={inviteBusy}
-              onClick={() => void handleInviteFriends()}
-              title="Create a live Multiplayer Poker Room & copy invite link for friends"
+              className={`pk-btn ${clippingSec !== null ? 'pk-btn--rec' : ''}`}
+              onClick={handleToggleClipRecording}
+              title="Record 15s 9:16 TikTok Vertical Clip with live meme captions"
             >
-              <Users size={13} />
-              <span>{inviteBusy ? 'Creating…' : 'Invite Friends'}</span>
+              <Film size={13} />
+              <span>{clippingSec !== null ? `REC 0:${String(clippingSec).padStart(2, '0')}` : 'Clip'}</span>
             </button>
-          )}
 
+            <button
+              type="button"
+              className={`pk-btn ${soundboardOpen ? 'is-active' : ''}`}
+              onClick={() => {
+                soundEngine.playSelect();
+                setSoundboardOpen((v) => !v);
+              }}
+              title="Viral Cantonese / Singlish / Gen-Z Soundboard (F1–F6)"
+            >
+              <Megaphone size={13} />
+              <span>SFX</span>
+            </button>
+
+            <button
+              type="button"
+              className={`pk-btn ${settingsOpen ? 'is-active' : ''}`}
+              onClick={() => {
+                soundEngine.playSelect();
+                setSettingsOpen(true);
+              }}
+              title="Poker Table Settings (Custom Stack, Blinds, 4-8 Seats, Felt, Run It Twice)"
+              aria-label="Poker Table Settings"
+            >
+              <SlidersHorizontal size={13} />
+            </button>
+
+            <button
+              type="button"
+              className="pk-btn"
+              onClick={() => {
+                const next = !prefs.soundEnabled;
+                updatePrefs({ soundEnabled: next });
+                soundEngine.setEnabled(next);
+              }}
+              aria-label={prefs.soundEnabled ? 'Mute sound' : 'Unmute sound'}
+              title={prefs.soundEnabled ? 'Mute sound' : 'Unmute sound'}
+            >
+              {prefs.soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+            </button>
+          </div>
+
+          {/* 1-Tap Fullscreen (always visible on Mobile & Desktop; locks landscape on phones!) */}
           <button
             type="button"
-            className={`pk-btn ${settingsOpen ? 'is-active' : ''}`}
+            className={`pk-btn pk-btn--fullscreen ${isFullscreen ? 'is-active' : ''}`}
             onClick={() => {
               soundEngine.playSelect();
-              setSettingsOpen(true);
+              void toggleFullscreen();
             }}
-            title="Table & Graphics Settings"
-            aria-label="Table Settings"
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter landscape fullscreen'}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen / Landscape Mode'}
           >
-            <SlidersHorizontal size={13} />
+            {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            <span>{isFullscreen ? 'Exit' : 'Full'}</span>
           </button>
 
-          <button
-            type="button"
-            className={`pk-btn ${fourColorDeck ? 'is-active' : ''}`}
-            onClick={handleToggleFourColor}
-            title="Toggle 4-Color Casino Deck (Red ♥ · Blue ♦ · Green ♣ · Black ♠)"
-          >
-            <Palette size={13} />
-            <span>{fourColorDeck ? '4-Color' : '2-Color'}</span>
-          </button>
-          <button
-            type="button"
-            className={`pk-btn ${activeHighRoller ? 'is-active' : ''}`}
-            onClick={handleToggleStakes}
-            title="Switch between Street (25/50) and High Roller (100/200) blinds"
-          >
-            <Sparkles size={13} />
-            <span>{activeHighRoller ? 'High Roller' : 'Street 25/50'}</span>
-          </button>
-          <button
-            type="button"
-            className={`pk-btn ${topDownFocus ? 'is-active' : ''}`}
-            onClick={() => {
-              soundEngine.playSelect();
-              setTopDownFocus((v) => !v);
-            }}
-            title="Toggle overhead poker table angle (Shortcut: V)"
-          >
-            <Crosshair size={13} />
-            <span>{topDownFocus ? 'VR Seat' : 'Look Down (V)'}</span>
-          </button>
-          <button
-            type="button"
-            className={`pk-btn ${showActionFeed ? 'is-active' : ''}`}
-            onClick={() => {
-              soundEngine.playSelect();
-              setShowActionFeed((v) => !v);
-            }}
-            title="Toggle recent hand action log"
-            aria-label="Toggle Action Feed"
-          >
-            <ScrollText size={13} />
-            <span>Log</span>
-          </button>
-          <button
-            type="button"
-            className="pk-btn"
-            onClick={() => {
-              const next = !prefs.soundEnabled;
-              updatePrefs({ soundEnabled: next });
-              soundEngine.setEnabled(next);
-            }}
-            aria-label={prefs.soundEnabled ? 'Mute sound' : 'Unmute sound'}
-          >
-            {prefs.soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
-          </button>
+          {/* Unified Table Tools Menu (always visible on Desktop & Mobile — keeps topbar sleek while preserving 100% of features!) */}
+          <div ref={mobileMenuRef} className="pk-mobile-more-wrap">
+            <button
+              type="button"
+              className={`pk-btn pk-btn--more ${mobileMenuOpen || coachEnabled || showActionFeed || topDownFocus ? 'is-active' : ''}`}
+              onClick={() => {
+                soundEngine.playSelect();
+                setMobileMenuOpen((v) => !v);
+              }}
+              aria-label="Table tools and features"
+              aria-expanded={mobileMenuOpen}
+              title="Table Tools: Bomb Pot, Coach, Ledger, Whiteboard, Log, View & Deck"
+            >
+              <MoreVertical size={14} />
+              <span className="pk-more-label">Tools</span>
+            </button>
+
+            {mobileMenuOpen && (
+              <div className="pk-mobile-menu" role="menu">
+                <div className="pk-mobile-menu__head">
+                  <span>Hand #{table.handNumber} · {table.smallBlind}/{table.bigBlind}</span>
+                  <span className={sessionPnL >= 0 ? 'is-up' : 'is-down'}>
+                    {sessionPnL >= 0 ? `+$${sessionPnL.toLocaleString()}` : `-$${Math.abs(sessionPnL).toLocaleString()}`} · {handsWon}W
+                  </span>
+                </div>
+                <div className="pk-mobile-menu__grid">
+                  {isMultiplayer && roomCode ? (
+                    <button
+                      type="button"
+                      className="pk-menu-tile pk-menu-tile--accent"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        void handleCopyInviteLink();
+                      }}
+                    >
+                      <Copy size={14} />
+                      <span>Copy {roomCode.toUpperCase()}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="pk-menu-tile pk-menu-tile--accent"
+                      disabled={inviteBusy}
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        void handleInviteFriends();
+                      }}
+                    >
+                      <Users size={14} />
+                      <span>{inviteBusy ? 'Creating…' : 'Invite Friends'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`pk-menu-tile ${whiteboardOpen ? 'is-active' : ''}`}
+                    onClick={() => {
+                      soundEngine.playSelect();
+                      setMobileMenuOpen(false);
+                      setWhiteboardOpen(true);
+                    }}
+                  >
+                    <Pencil size={14} />
+                    <span>Whiteboard</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`pk-menu-tile ${topDownFocus ? 'is-active' : ''}`}
+                    onClick={() => {
+                      soundEngine.playSelect();
+                      setTopDownFocus((v) => !v);
+                      setMobileMenuOpen(false);
+                    }}
+                  >
+                    <Crosshair size={14} />
+                    <span>{topDownFocus ? 'VR Seat View' : 'Overhead View'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`pk-menu-tile ${fourColorDeck ? 'is-active' : ''}`}
+                    onClick={() => {
+                      handleToggleFourColor();
+                    }}
+                  >
+                    <Palette size={14} />
+                    <span>{fourColorDeck ? '4-Color Deck' : '2-Color Deck'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`pk-menu-tile ${activeHighRoller ? 'is-active' : ''}`}
+                    onClick={() => {
+                      handleToggleStakes();
+                      setMobileMenuOpen(false);
+                    }}
+                  >
+                    <Sparkles size={14} />
+                    <span>{activeHighRoller ? 'High Roller' : 'Street 25/50'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`pk-menu-tile ${showActionFeed ? 'is-active' : ''}`}
+                    onClick={() => {
+                      soundEngine.playSelect();
+                      setShowActionFeed((v) => !v);
+                      setMobileMenuOpen(false);
+                    }}
+                  >
+                    <ScrollText size={14} />
+                    <span>Action Log</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`pk-menu-tile ${coachEnabled ? 'is-active' : ''}`}
+                    onClick={() => {
+                      soundEngine.playSelect();
+                      handleToggleCoach();
+                      setMobileMenuOpen(false);
+                    }}
+                  >
+                    <GraduationCap size={14} />
+                    <span>Poker Coach</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`pk-menu-tile ${ledgerOpen ? 'is-active' : ''}`}
+                    onClick={() => {
+                      soundEngine.playSelect();
+                      setMobileMenuOpen(false);
+                      setLedgerOpen(true);
+                    }}
+                  >
+                    <Receipt size={14} />
+                    <span>Room Ledger</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`pk-menu-tile ${clippingSec !== null ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      handleToggleClipRecording();
+                    }}
+                  >
+                    <Film size={14} />
+                    <span>{clippingSec !== null ? `Stop REC (${clippingSec}s)` : 'Clip 9:16'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`pk-menu-tile ${turboPace ? 'is-active' : ''}`}
+                    onClick={() => {
+                      soundEngine.playSelect();
+                      setTurboPace((v) => !v);
+                    }}
+                  >
+                    <Sparkles size={14} />
+                    <span>{turboPace ? '⚡ Turbo 2×' : '🐢 Chill Pace'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="pk-menu-tile"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      handleBombPot();
+                    }}
+                  >
+                    <Bomb size={14} />
+                    <span>Bomb Pot 5×</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`pk-menu-tile ${soundboardOpen ? 'is-active' : ''}`}
+                    onClick={() => {
+                      soundEngine.playSelect();
+                      setMobileMenuOpen(false);
+                      setSoundboardOpen((v) => !v);
+                    }}
+                  >
+                    <Megaphone size={14} />
+                    <span>Viral SFX</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="pk-menu-tile"
+                    onClick={() => {
+                      soundEngine.playSelect();
+                      setMobileMenuOpen(false);
+                      setSettingsOpen(true);
+                    }}
+                  >
+                    <SlidersHorizontal size={14} />
+                    <span>Poker Settings</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="pk-menu-tile"
+                    onClick={() => {
+                      const next = !prefs.soundEnabled;
+                      updatePrefs({ soundEnabled: next });
+                      soundEngine.setEnabled(next);
+                    }}
+                  >
+                    {prefs.soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+                    <span>{prefs.soundEnabled ? 'Sound On' : 'Muted'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -2720,40 +3996,156 @@ export function PokerVRTable({
           <div ref={mountRef} className="pk-canvas-mount" />
         )}
 
-        {/* Quick VR Fun Toys (Desktop Left Mini-Dock) */}
-        <div className="pk-vr-fun-dock" aria-label="VR Poker Parlor Fun">
-          <span className="pk-vr-fun-dock__eyebrow">VR PARLOR</span>
-          <div className="pk-vr-fun-dock__row">
-            <button
-              type="button"
-              className="pk-fun-btn pk-fun-btn--slap"
-              onClick={() => handleSlapOpponent(2)}
-              title="Slap Uncle Ah Seng (or click any 3D opponent!)"
-            >
-              <Hand size={12} />
-              <span>Slap</span>
-            </button>
-            <button
-              type="button"
-              className="pk-fun-btn"
-              onClick={handleTableSlam}
-              title="Slam the poker table"
-            >
-              <span>💥 Slam</span>
-            </button>
+        {/* Dopamine Screen-Edge Vignette Flash + Kinetic Win Popup */}
+        {dopamineFlash && <div className={`pk-dopamine-flash is-${dopamineFlash}`} aria-hidden="true" />}
+        {winPopup && (
+          <div key={winPopup.id} className="pk-win-popup" aria-live="polite">
+            <span className="pk-win-popup__amt">{winPopup.text}</span>
+            <span className="pk-win-popup__sub">{winPopup.sub}</span>
           </div>
-          <div className="pk-vr-fun-dock__row">
-            <button type="button" className="pk-fun-btn" onClick={() => handleThrowProp('cash')}>
-              <span>💵 Rain</span>
-            </button>
-            <button type="button" className="pk-fun-btn" onClick={() => handleThrowProp('slipper')}>
-              <span>🩴 Toss</span>
-            </button>
-            <button type="button" className="pk-fun-btn" onClick={() => handleThrowProp('pie')}>
-              <span>🥧 Pie</span>
-            </button>
+        )}
+
+        {/* Quick VR Fun Toys (Collapsible Desktop Left Mini-Dock — Zero Viewport Clip!) */}
+        {vrDockCollapsed ? (
+          <button
+            type="button"
+            className="pk-vr-dock-expand"
+            onClick={() => setVrDockCollapsed(false)}
+            title="Open VR Parlor Toys & Free Roam"
+          >
+            🎮 VR Toys
+          </button>
+        ) : (
+          <div className="pk-vr-fun-dock" aria-label="VR Poker Parlor Fun">
+            <div className="pk-vr-fun-dock__head">
+              <span className="pk-vr-fun-dock__eyebrow">VR PARLOR</span>
+              <button
+                type="button"
+                className="pk-vr-fun-dock__collapse"
+                onClick={() => setVrDockCollapsed(true)}
+                title="Collapse VR Dock for unobstructed skyline view"
+                aria-label="Collapse VR Dock"
+              >
+                ◀
+              </button>
+            </div>
+            <div className="pk-vr-fun-dock__row">
+              <button
+                type="button"
+                className="pk-fun-btn pk-fun-btn--slap"
+                onClick={() => handleSlapOpponent(2)}
+                title="Slap Uncle Ah Seng (or click any 3D opponent!)"
+              >
+                <Hand size={12} />
+                <span>Slap</span>
+              </button>
+              <button
+                type="button"
+                className="pk-fun-btn pk-fun-btn--punch"
+                onClick={() => handlePunchOpponent()}
+                title="Uppercut Boxing Punch (or Shift+Click any opponent!)"
+              >
+                <span>🥊 Punch</span>
+              </button>
+              <button
+                type="button"
+                className="pk-fun-btn pk-fun-btn--flip"
+                onClick={handleTableFlip}
+                title="Dramatic Table Flip shockwave!"
+              >
+                <span>🪑 Flip!</span>
+              </button>
+            </div>
+            <div className="pk-vr-fun-dock__row">
+              <button type="button" className="pk-fun-btn" onClick={handleTableSlam} title="Slam the poker table">
+                <span>💥 Slam</span>
+              </button>
+              <button type="button" className="pk-fun-btn" onClick={handleChairSpin} title="180° Superstitious Chair Spin">
+                <span>🌀 Spin</span>
+              </button>
+              <button type="button" className="pk-fun-btn" onClick={handleTauntOpponent} title="Megaphone Rant & Taunt">
+                <span>🤬 Taunt</span>
+              </button>
+            </div>
+            <div className="pk-vr-fun-dock__row">
+              <button type="button" className="pk-fun-btn pk-fun-btn--chips" onClick={handleShuffleChips} title="Fidget: Riffle-Shuffle Your Chips!">
+                <span>🪙 Riffle</span>
+              </button>
+              <button type="button" className="pk-fun-btn pk-fun-btn--chips" onClick={handleFlickChip} title="Flick a Chip Across the Felt!">
+                <span>🎯 Flick</span>
+              </button>
+              <button type="button" className="pk-fun-btn pk-fun-btn--dance" onClick={handleBluffDance} title="Bluff Emote Dance & Flex!">
+                <span>🕺 Bluff!</span>
+              </button>
+            </div>
+            <div className="pk-vr-fun-dock__row">
+              <button type="button" className="pk-fun-btn" onClick={() => handleThrowProp('cash')}>
+                <span>💵 Rain</span>
+              </button>
+              <button type="button" className="pk-fun-btn" onClick={() => handleThrowProp('pie')}>
+                <span>🥧 Pie</span>
+              </button>
+              <button type="button" className="pk-fun-btn" onClick={() => handleThrowProp('chicken')} title="Yeet Rubber Chicken">
+                <span>🐔 Yeet</span>
+              </button>
+              <button type="button" className="pk-fun-btn" onClick={handlePartyPop} title="Confetti Celebration">
+                <span>🎉</span>
+              </button>
+            </div>
+            <div className="pk-vr-fun-dock__row">
+              <button
+                type="button"
+                className={`pk-fun-btn pk-fun-btn--roam ${isFreeWalking ? 'is-active' : ''}`}
+                onClick={() => toggleFreeWalk()}
+                title="Stand up & walk around the 3D Cyberpunk Penthouse (WASD + Shift Sprint + C Crouch + Space Jump + Drag Look)"
+              >
+                <span>{isFreeWalking ? '🪑 Sit Down (F)' : '🚶 VR Free Roam'}</span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
+
+        {isFreeWalking && (
+          <>
+            <div className="pk-fps-reticle" aria-hidden="true" />
+            {roamPrompt && (
+              <button type="button" className="pk-roam-interact-pill" onClick={handleRoamInteract}>
+                {roamPrompt.label}
+              </button>
+            )}
+            <div className="pk-freeroam-bar" role="toolbar" aria-label="360° Poker Penthouse Freeroam">
+              <span>🚶 <strong>ROAMING</strong> · WASD · Shift Sprint · C Crouch · Space Jump · E Interact · Drag Look</span>
+              <button type="button" className="pk-btn pk-btn--invite" onClick={() => toggleFreeWalk(false)}>
+                🪑 Sit Down (F)
+              </button>
+            </div>
+          </>
+        )}
+
+        {bluffBanner && (
+          <div className={`pk-bluff-banner ${isFreeWalking ? 'is-roaming' : ''}`} role="status">
+            {bluffBanner}
+          </div>
+        )}
+
+        {soundboardOpen && (
+          <div className="pk-soundboard-popover" role="dialog" aria-label="Viral Soundboard">
+            <div className="pk-soundboard-head">
+              <span>📢 Viral Parlor Soundboard (F1–F6)</span>
+              <button type="button" onClick={() => setSoundboardOpen(false)} aria-label="Close Soundboard">
+                <X size={13} />
+              </button>
+            </div>
+            <div className="pk-soundboard-grid">
+              <button type="button" className="pk-sfx-btn" onClick={() => handleSoundboard('huat')}>🧧 HUAT AH! <kbd>F1</kbd></button>
+              <button type="button" className="pk-sfx-btn" onClick={() => handleSoundboard('allin')}>🔥 ALL-IN LAH! <kbd>F2</kbd></button>
+              <button type="button" className="pk-sfx-btn" onClick={() => handleSoundboard('scammer')}>🚨 SCAMMER! <kbd>F3</kbd></button>
+              <button type="button" className="pk-sfx-btn" onClick={() => handleSoundboard('vine_boom')}>🤨 VINE BOOM <kbd>F4</kbd></button>
+              <button type="button" className="pk-sfx-btn" onClick={() => handleSoundboard('airhorn')}>📯 AIRHORN <kbd>F5</kbd></button>
+              <button type="button" className="pk-sfx-btn" onClick={() => handleSoundboard('emotional_damage')}>💀 EMOTIONAL DMG <kbd>F6</kbd></button>
+            </div>
+          </div>
+        )}
 
         {/* Mobile VR Fun FAB (<=780px) */}
         <div className="pk-mobile-fun-wrap">
@@ -2771,6 +4163,26 @@ export function PokerVRTable({
               </button>
               <button
                 type="button"
+                className="pk-fun-btn pk-fun-btn--punch"
+                onClick={() => {
+                  handlePunchOpponent();
+                  setMobileFunOpen(false);
+                }}
+              >
+                🥊 Punch
+              </button>
+              <button
+                type="button"
+                className="pk-fun-btn pk-fun-btn--flip"
+                onClick={() => {
+                  handleTableFlip();
+                  setMobileFunOpen(false);
+                }}
+              >
+                🪑 Flip!
+              </button>
+              <button
+                type="button"
                 className="pk-fun-btn"
                 onClick={() => {
                   handleTableSlam();
@@ -2778,6 +4190,26 @@ export function PokerVRTable({
                 }}
               >
                 💥 Slam
+              </button>
+              <button
+                type="button"
+                className="pk-fun-btn"
+                onClick={() => {
+                  handleChairSpin();
+                  setMobileFunOpen(false);
+                }}
+              >
+                🌀 Spin
+              </button>
+              <button
+                type="button"
+                className="pk-fun-btn"
+                onClick={() => {
+                  handleTauntOpponent();
+                  setMobileFunOpen(false);
+                }}
+              >
+                🤬 Taunt
               </button>
               <button
                 type="button"
@@ -2793,21 +4225,61 @@ export function PokerVRTable({
                 type="button"
                 className="pk-fun-btn"
                 onClick={() => {
-                  handleThrowProp('slipper');
-                  setMobileFunOpen(false);
-                }}
-              >
-                🩴 Toss
-              </button>
-              <button
-                type="button"
-                className="pk-fun-btn"
-                onClick={() => {
                   handleThrowProp('pie');
                   setMobileFunOpen(false);
                 }}
               >
                 🥧 Pie
+              </button>
+              <button
+                type="button"
+                className="pk-fun-btn"
+                onClick={() => {
+                  handleThrowProp('chicken');
+                  setMobileFunOpen(false);
+                }}
+              >
+                🐔 Yeet
+              </button>
+              <button
+                type="button"
+                className="pk-fun-btn pk-fun-btn--chips"
+                onClick={() => {
+                  handleShuffleChips();
+                  setMobileFunOpen(false);
+                }}
+              >
+                🪙 Riffle
+              </button>
+              <button
+                type="button"
+                className="pk-fun-btn pk-fun-btn--chips"
+                onClick={() => {
+                  handleFlickChip();
+                  setMobileFunOpen(false);
+                }}
+              >
+                🎯 Flick
+              </button>
+              <button
+                type="button"
+                className="pk-fun-btn pk-fun-btn--dance"
+                onClick={() => {
+                  handleBluffDance();
+                  setMobileFunOpen(false);
+                }}
+              >
+                🕺 Bluff!
+              </button>
+              <button
+                type="button"
+                className="pk-fun-btn"
+                onClick={() => {
+                  handlePartyPop();
+                  setMobileFunOpen(false);
+                }}
+              >
+                🎉 Party
               </button>
             </div>
           )}
@@ -2850,14 +4322,12 @@ export function PokerVRTable({
           </aside>
         )}
 
-        {/* Opponent Seat Badges (Dedicated corner 👋 Slap button + Showdown mini-cards & kickers!) */}
-        <div className="pk-opponents-layer">
-          {([
-            [3, 'left'],
-            [2, 'top'],
-            [1, 'right'],
-          ] as const).map(([seatIdx, posClass]) => {
-            const p = table.players[seatIdx];
+        {/* Opponent Seat Badges — hidden during 360° Free Roam so skyline & HUD NEVER overlap! */}
+        {!isFreeWalking && (
+        <div className={`pk-opponents-layer ${table.players.length > 4 ? 'is-fullring' : ''}`}>
+          {table.players.slice(1).map((p) => {
+            const seatIdx = p.seat;
+            const n = table.players.length;
             const isActing = table.actionSeat === seatIdx;
             const isWin = winnerSeatSet.has(seatIdx);
             const showCards = revealContenderCards && !p.folded && p.holeCards.length === 2;
@@ -2865,7 +4335,7 @@ export function PokerVRTable({
               showCards && table.community.length >= 3
                 ? evaluateBestHand([...p.holeCards, ...table.community])
                 : null;
-            const serverSeat = relToServerSeat(seatIdx, viewerSeat);
+            const serverSeat = relToServerSeat(seatIdx, viewerSeat, n);
             const oppGuestId =
               p.guestId ?? mpRoom?.seats.find((s) => s.seat === serverSeat)?.guestId ?? null;
             const oppVideoStream = oppGuestId
@@ -2874,6 +4344,14 @@ export function PokerVRTable({
             const oppVoiceEntry = oppGuestId
               ? mpRoom?.voiceParticipants.find((vp) => vp.guestId === oppGuestId)
               : undefined;
+            const posClass =
+              n <= 4
+                ? seatIdx === 3
+                  ? 'left'
+                  : seatIdx === 2
+                    ? 'top'
+                    : 'right'
+                : `ring-${n}-${seatIdx}`;
             return (
               <div
                 key={seatIdx}
@@ -2914,7 +4392,7 @@ export function PokerVRTable({
                         name={p.name}
                         isSpeaking={voiceBridge.speakingGuestIds.has(oppGuestId)}
                         isMuted={Boolean(oppVoiceEntry?.muted)}
-                        position={posClass}
+                        position={getSeatOvalPose(seatIdx, n).chaosSide}
                       />
                     </Suspense>
                   </div>
@@ -2942,23 +4420,40 @@ export function PokerVRTable({
             );
           })}
         </div>
+        )}
 
-        {/* Status / Showdown Celebration Toast (Positioned cleanly clear of Top Seat Badge!) */}
-        <div
-          className={`pk-status-toast ${playerWonShowdown ? 'is-win' : ''} ${
-            table.isAllInRunout ? 'is-runout' : ''
-          } ${revealContenderCards && !table.players[2].folded ? 'has-top-reveal' : ''}`}
-          role="status"
-        >
-          {table.statusLine}
-        </div>
+        {/* Status / Showdown Celebration Toast (Hidden during Free Roam for zero overlap!) */}
+        {!isFreeWalking && (
+          <div
+            className={`pk-status-toast ${playerWonShowdown ? 'is-win' : ''} ${
+              table.isAllInRunout ? 'is-runout' : ''
+            } ${revealContenderCards && table.players[2] && !table.players[2].folded ? 'has-top-reveal' : ''}`}
+            role="status"
+          >
+            {table.statusLine}
+          </div>
+        )}
 
         {/* Bottom Poker Control Dock (Measured via ResizeObserver for 3D camera.setViewOffset!) */}
         <div ref={dockRef} className="pk-bottom-dock">
+          {table.secondBoard && table.secondBoard.length > 0 && (
+            <div className="pk-board2-strip" aria-label="Run It Twice Board 2">
+              <span className="pk-board2-strip__label">2× BOARD 2</span>
+              {table.secondBoard.map((card) => (
+                <PokerCard2D
+                  key={card.id}
+                  card={card}
+                  size="xs"
+                  fourColor={fourColorDeck}
+                  highlighted={table.street === 'showdown' && winningCardSet.has(card.id)}
+                />
+              ))}
+            </div>
+          )}
           {/* Compact 2D mini-cards board strip on narrow/mobile screens (hidden on desktop where 3D cards shine!) */}
           {table.community.length > 0 && (
             <div className="pk-community-strip" aria-label="Community Board Cards">
-              <span className="pk-community-strip__label">{table.street}</span>
+              <span className="pk-community-strip__label">{table.isBombPot ? '💣 BOMB' : table.street}</span>
               {table.community.map((card) => (
                 <PokerCard2D
                   key={card.id}
@@ -2989,6 +4484,11 @@ export function PokerVRTable({
                   {table.dealerSeat === 0 && <span className="pk-tag pk-tag--dealer">D</span>}
                   {table.smallBlindSeat === 0 && <span className="pk-tag pk-tag--blind">SB</span>}
                   {table.bigBlindSeat === 0 && <span className="pk-tag pk-tag--blind">BB</span>}
+                  {winStreak >= 2 && (
+                    <span className="pk-tag pk-tag--streak">
+                      {winStreak >= 3 ? `👑 ${winStreak}× ON FIRE` : `🔥 ${winStreak}× STREAK`}
+                    </span>
+                  )}
                   {isMyTurn && <span className="pk-tag pk-tag--turn">YOUR TURN</span>}
                 </div>
                 <div className="pk-hand-meta__chips-row">
@@ -3016,7 +4516,7 @@ export function PokerVRTable({
                   )}
                 </div>
                 <div className="pk-hand-meta__rank">{me.folded ? 'Folded' : readout.label}</div>
-                {!me.folded && (
+                {!me.folded && showPotOdds && (
                   <div className="pk-hand-meta__extras">
                     <div
                       className="pk-strength-bar"
@@ -3056,10 +4556,22 @@ export function PokerVRTable({
                     {me.chips < table.bigBlind ? <RefreshCw size={15} /> : <RotateCw size={15} />}
                     <span>
                       {me.chips < table.bigBlind
-                        ? `Rebuy $${(activeHighRoller ? 10000 : 2000).toLocaleString()} & Deal Next`
-                        : 'Deal Next Hand (Space)'}
+                        ? `Rebuy $${(table.startingChips || (activeHighRoller ? 10000 : 1000)).toLocaleString()} & Deal Next`
+                        : autoDealSec !== null
+                          ? `Deal Next (${autoDealSec}s · Space)`
+                          : 'Deal Next Hand (Space)'}
                     </span>
                   </button>
+                  {!isMultiplayer && me.chips >= table.bigBlind && (
+                    <button
+                      type="button"
+                      className="pk-act-btn pk-act-btn--pause"
+                      onClick={() => setAutoDealPaused((p) => !p)}
+                      title={autoDealPaused ? 'Resume 3s Auto-Deal' : 'Pause Auto-Deal to inspect showdown'}
+                    >
+                      <span>{autoDealPaused ? '▶ Auto' : '⏸ Pause'}</span>
+                    </button>
+                  )}
                 </div>
               ) : table.isAllInRunout ? (
                 <div className="pk-action-row">
@@ -3079,32 +4591,62 @@ export function PokerVRTable({
                 <>
                   {legal.canRaise && (
                     <div className="pk-raise-bar">
-                      {raisePresets.map((pr) => (
+                      <div className="pk-raise-presets">
+                        {raisePresets.map((pr) => (
+                          <button
+                            key={pr.key}
+                            type="button"
+                            className={`pk-preset-chip ${raiseInput === pr.amount ? 'is-selected' : ''}`}
+                            onClick={() => {
+                              soundEngine.playSelect();
+                              setRaiseInput(pr.amount);
+                            }}
+                            title={`Shortcut: ${pr.key}`}
+                          >
+                            <span className="pk-hotkey-mini">{pr.key}</span>
+                            {pr.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="pk-raise-slider-row">
                         <button
-                          key={pr.key}
                           type="button"
-                          className={`pk-preset-chip ${raiseInput === pr.amount ? 'is-selected' : ''}`}
+                          className="pk-step-btn"
+                          aria-label="Decrease bet"
+                          disabled={raiseInput <= legal.minRaiseTo}
                           onClick={() => {
+                            const step = Math.max(5, table.smallBlind);
+                            setRaiseInput((v) => Math.max(legal.minRaiseTo, v - step));
                             soundEngine.playSelect();
-                            setRaiseInput(pr.amount);
                           }}
-                          title={`Shortcut: ${pr.key}`}
                         >
-                          <span className="pk-hotkey-mini">{pr.key}</span>
-                          {pr.label}
+                          <Minus size={12} />
                         </button>
-                      ))}
-                      <input
-                        type="range"
-                        className="pk-raise-slider"
-                        min={legal.minRaiseTo}
-                        max={legal.maxRaiseTo}
-                        step={Math.max(5, table.smallBlind)}
-                        value={raiseInput}
-                        aria-label="Bet or Raise amount"
-                        onChange={(e) => setRaiseInput(Number(e.target.value))}
-                      />
-                      <span className="pk-sizing-badge">{raiseSizingBadge}</span>
+                        <input
+                          type="range"
+                          className="pk-raise-slider"
+                          min={legal.minRaiseTo}
+                          max={legal.maxRaiseTo}
+                          step={Math.max(5, table.smallBlind)}
+                          value={raiseInput}
+                          aria-label="Bet or Raise amount"
+                          onChange={(e) => setRaiseInput(Number(e.target.value))}
+                        />
+                        <button
+                          type="button"
+                          className="pk-step-btn"
+                          aria-label="Increase bet"
+                          disabled={raiseInput >= legal.maxRaiseTo}
+                          onClick={() => {
+                            const step = Math.max(5, table.smallBlind);
+                            setRaiseInput((v) => Math.min(legal.maxRaiseTo, v + step));
+                            soundEngine.playSelect();
+                          }}
+                        >
+                          <Plus size={12} />
+                        </button>
+                        <span className="pk-sizing-badge">{raiseSizingBadge}</span>
+                      </div>
                     </div>
                   )}
 
@@ -3116,7 +4658,8 @@ export function PokerVRTable({
                         onClick={() => handlePlayerAction('fold')}
                         title="Shortcut: F"
                       >
-                        Fold <kbd className="pk-kbd">F</kbd>
+                        <span className="pk-act-btn__label">Fold</span>
+                        <kbd className="pk-kbd">F</kbd>
                       </button>
                     )}
                     {legal.canCheck && (
@@ -3126,7 +4669,8 @@ export function PokerVRTable({
                         onClick={() => handlePlayerAction('check')}
                         title="Shortcut: C or Space"
                       >
-                        Check <kbd className="pk-kbd">C</kbd>
+                        <span className="pk-act-btn__label">Check</span>
+                        <kbd className="pk-kbd">C</kbd>
                       </button>
                     )}
                     {legal.canCall && (
@@ -3136,9 +4680,10 @@ export function PokerVRTable({
                         onClick={() => handlePlayerAction('call')}
                         title="Shortcut: C or Space"
                       >
-                        {legal.isAllInCall
-                          ? `Call All-In ($${legal.callAmount.toLocaleString()})`
-                          : `Call $${legal.callAmount.toLocaleString()}`}{' '}
+                        <span className="pk-act-btn__label">
+                          {legal.isAllInCall ? 'Call All-In' : 'Call'}
+                        </span>
+                        <span className="pk-act-btn__amt">${legal.callAmount.toLocaleString()}</span>
                         <kbd className="pk-kbd">C</kbd>
                       </button>
                     )}
@@ -3150,9 +4695,10 @@ export function PokerVRTable({
                           onClick={() => handlePlayerAction('raise', raiseInput)}
                           title="Shortcut: R or Enter"
                         >
-                          {table.currentBet === 0
-                            ? `Bet $${raiseInput.toLocaleString()}`
-                            : `Raise to $${raiseInput.toLocaleString()}`}{' '}
+                          <span className="pk-act-btn__label">
+                            {table.currentBet === 0 ? 'Bet' : 'Raise'}
+                          </span>
+                          <span className="pk-act-btn__amt">${raiseInput.toLocaleString()}</span>
                           <kbd className="pk-kbd">R</kbd>
                         </button>
                         <button
@@ -3161,7 +4707,9 @@ export function PokerVRTable({
                           onClick={() => handlePlayerAction('raise', legal.maxRaiseTo)}
                           title="Shortcut: A"
                         >
-                          ALL-IN ${legal.maxRaiseTo.toLocaleString()} <kbd className="pk-kbd">A</kbd>
+                          <span className="pk-act-btn__label">ALL-IN</span>
+                          <span className="pk-act-btn__amt">${legal.maxRaiseTo.toLocaleString()}</span>
+                          <kbd className="pk-kbd">A</kbd>
                         </button>
                       </>
                     )}
@@ -3171,7 +4719,7 @@ export function PokerVRTable({
                 <div className="pk-action-row">
                   <span className="pk-pill">
                     {table.actionSeat !== null
-                      ? `${table.players[table.actionSeat].name} is thinking…`
+                      ? `${table.players[table.actionSeat]?.name ?? 'Opponent'} is thinking…`
                       : 'Dealing board…'}
                   </span>
                   {!isMultiplayer && me.folded && (
@@ -3217,9 +4765,52 @@ export function PokerVRTable({
             {toastMsg ? toastMsg.text : mp.error}
           </div>
         )}
+        {/* Live On-The-Spot Poker Teacher / Coach HUD + Cheat Sheet */} 
+        {coachEnabled && coachAdvice && (
+          <aside className="pk-coach-card" aria-label="Poker Teacher Coach">
+            <div className="pk-coach-card__top">
+              <span className={`pk-coach-badge pk-coach-badge--${coachAdvice.badgeTone}`}>
+                🎓 {coachAdvice.action}
+              </span>
+              <strong className="pk-coach-card__headline">{coachAdvice.headline}</strong>
+              <span className="pk-coach-card__eq">~{coachAdvice.equityPct}% Eq</span>
+              {coachAdvice.recommendedAmount !== null && legal.canRaise && coachAdvice.badgeTone === 'raise' && (
+                <button
+                  type="button"
+                  className="pk-coach-apply-btn"
+                  onClick={() => {
+                    soundEngine.playSelect();
+                    setRaiseInput(coachAdvice.recommendedAmount!);
+                  }}
+                >
+                  Use ${coachAdvice.recommendedAmount.toLocaleString()}
+                </button>
+              )}
+              <button
+                type="button"
+                className="pk-coach-sheet-btn"
+                onClick={() => setCheatSheetOpen((v) => !v)}
+                title="Toggle Poker Cheat Sheet"
+              >
+                <BookOpen size={12} />
+                <span>{cheatSheetOpen ? 'Hide Sheet' : 'Cheat Sheet'}</span>
+              </button>
+            </div>
+            <div className="pk-coach-card__reason">
+              <span>{coachAdvice.reason}</span>
+              <em> · Tip: {coachAdvice.cheatTip}</em>
+            </div>
+            {cheatSheetOpen && (
+              <div className="pk-coach-sheet">
+                <div><strong>Rankings (Best→Worst):</strong> Royal Flush &gt; Straight Flush &gt; Quads &gt; Full House &gt; Flush &gt; Straight &gt; Trips &gt; 2 Pair &gt; 1 Pair &gt; High Card</div>
+                <div><strong>Bet Sizing:</strong> Open 2.5–3× BB preflop · Value Bet 60–75% Pot · Semi-Bluff 50% Pot · Rule of 2 &amp; 4: Outs × 4 (Flop) or × 2 (Turn) = Hit %</div>
+              </div>
+            )}
+          </aside>
+        )}
       </div>
 
-      {/* Interactive Parlor Whiteboard & Table Settings Modals */}
+      {/* Interactive Parlor Whiteboard, Poker Settings & Room Ledger Modals */}
       <Suspense fallback={null}>
         {whiteboardOpen && (
           <WhiteboardOverlay
@@ -3234,7 +4825,40 @@ export function PokerVRTable({
           />
         )}
         {settingsOpen && (
-          <TableSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+          <PokerSettingsModal
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            feltTheme={feltTheme}
+            onChangeFeltTheme={handleChangeFeltTheme}
+            fourColorDeck={fourColorDeck}
+            onToggleFourColor={handleToggleFourColor}
+            highRoller={activeHighRoller}
+            onToggleStakes={handleToggleStakes}
+            topDownFocus={topDownFocus}
+            onToggleTopDown={() => setTopDownFocus((v) => !v)}
+            showPotOdds={showPotOdds}
+            onTogglePotOdds={() => setShowPotOdds((v) => !v)}
+            coachEnabled={coachEnabled}
+            onToggleCoach={handleToggleCoach}
+            runItTwice={runItTwice}
+            onToggleRunItTwice={handleToggleRunItTwice}
+            isMultiplayer={isMultiplayer}
+            currentStartingChips={table.startingChips}
+            currentSmallBlind={table.smallBlind}
+            currentBigBlind={table.bigBlind}
+            currentSeatCount={table.players.length}
+            onApplyCustomGame={handleApplyCustomGame}
+          />
+        )}
+        {ledgerOpen && (
+          <PokerLedgerModal
+            open={ledgerOpen}
+            onClose={() => setLedgerOpen(false)}
+            roomLabel={isMultiplayer && roomCode ? `Room ${roomCode.toUpperCase()}` : `${table.players.length}-Max Table`}
+            handsPlayed={table.handNumber}
+            rows={ledgerRows}
+            onResetLedger={handleResetLedger}
+          />
         )}
       </Suspense>
     </div>

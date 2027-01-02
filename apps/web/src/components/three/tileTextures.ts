@@ -21,11 +21,11 @@ import type { ResolvedGraphicsTier } from '../../lib/graphicsTier';
 const CHINESE_NUMERALS = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
 
 const INK = '#110f0d';
-const RED = '#781312';
-const GREEN = '#094a2f';
-const BLUE = '#0c2d5e';
-const GOLD = '#754610';
-const IVORY = '#e6dcc8';
+const RED = '#a81816';
+const GREEN = '#0a663d';
+const BLUE = '#0f428a';
+const GOLD = '#8f5512';
+const IVORY = '#efe6d5';
 
 const faceTextureCache = new Map<string, THREE.CanvasTexture>();
 const bumpTextureCache = new Map<string, THREE.CanvasTexture>();
@@ -39,8 +39,75 @@ const woodTextureCache = new Map<string, THREE.CanvasTexture>();
 const woodRoughnessCache = new Map<string, THREE.CanvasTexture>();
 const woodBumpCache = new Map<string, THREE.CanvasTexture>();
 const dieFaceTextureCache = new Map<string, THREE.CanvasTexture>();
+const tileBackTextureCache = new Map<string, THREE.CanvasTexture>();
 let brushedBrassRoughnessCache: THREE.CanvasTexture | null = null;
 let ivoryRoughnessCache: THREE.CanvasTexture | null = null;
+
+/** Silky-smooth glossy carved lacquer & fine bamboo/jade grain texture for 3D Mahjong tile backs */
+export function getCachedTileBackTexture(topHex: string, bottomHex: string): THREE.CanvasTexture {
+  const key = `${topHex}:${bottomHex}`;
+  const existing = tileBackTextureCache.get(key);
+  if (existing) return existing;
+
+  // High-res 512x640 with smooth gradients + anisotropic mipmaps -> zero rough/pixelated edges!
+  const w = 512;
+  const h = 640;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const grad = ctx.createLinearGradient(0, 0, w * 0.35, h);
+  grad.addColorStop(0, topHex);
+  grad.addColorStop(0.5, bottomHex);
+  grad.addColorStop(1, topHex);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Ultra-fine silky lacquer micro-grain (soft low-alpha curves, zero blocky stripes)
+  for (let i = 0; i < 64; i += 1) {
+    const x = (i / 64) * w;
+    const gLine = ctx.createLinearGradient(x, 0, x + 8, 0);
+    gLine.addColorStop(0, 'rgba(255, 248, 232, 0)');
+    gLine.addColorStop(0.5, i % 2 === 0 ? 'rgba(255, 248, 232, 0.028)' : 'rgba(12, 8, 4, 0.032)');
+    gLine.addColorStop(1, 'rgba(255, 248, 232, 0)');
+    ctx.fillStyle = gLine;
+    ctx.fillRect(x, 0, 8, h);
+  }
+
+  // Smooth porcelain specular top-left sheen
+  const sheen = ctx.createRadialGradient(w * 0.24, h * 0.2, 16, w * 0.3, h * 0.28, w * 0.92);
+  sheen.addColorStop(0, 'rgba(255, 253, 244, 0.28)');
+  sheen.addColorStop(0.45, 'rgba(255, 252, 238, 0.06)');
+  sheen.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, w, h);
+
+  // Soft rounded bevel highlight + recessed outer rim
+  ctx.strokeStyle = 'rgba(255, 250, 236, 0.26)';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.roundRect(14, 14, w - 28, h - 28, 26);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(14, 10, 6, 0.24)';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.roundRect(5, 5, w - 10, h - 10, 32);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 16;
+  tex.needsUpdate = true;
+  tileBackTextureCache.set(key, tex);
+  return tex;
+}
 let contactShadowTextureCache: THREE.CanvasTexture | null = null;
 let feltWeavePatternCanvas: HTMLCanvasElement | null = null;
 let fontsRefreshScheduled = false;
@@ -105,10 +172,10 @@ function scheduleFontTextureRefresh(): void {
 }
 
 function applyEngraveGrooveShadow(ctx: CanvasRenderingContext2D): void {
-  ctx.shadowColor = 'rgba(20, 12, 6, 0.30)';
-  ctx.shadowBlur = 1.6;
+  ctx.shadowColor = 'rgba(18, 10, 4, 0.38)';
+  ctx.shadowBlur = 2.0;
   ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = -1.6;
+  ctx.shadowOffsetY = -2.0;
 }
 
 function clearEngraveGrooveShadow(ctx: CanvasRenderingContext2D): void {
@@ -121,31 +188,42 @@ function clearEngraveGrooveShadow(ctx: CanvasRenderingContext2D): void {
 function drawCarvedIvoryBase(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   clearEngraveGrooveShadow(ctx);
 
-  // Warm tactile bone ivory — never clips white under ACESFilmic
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, '#efe6d4');
-  grad.addColorStop(0.52, '#e6dcc8');
-  grad.addColorStop(1, '#d9ccb2');
+  // Heirloom carved porcelain-ivory gradient — crisp highlight with warm bone depth
+  const grad = ctx.createLinearGradient(0, 0, w * 0.25, h);
+  grad.addColorStop(0, '#f4ecdc');
+  grad.addColorStop(0.48, '#eae0cc');
+  grad.addColorStop(1, '#d8cab0');
   ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle specular porcelain sheen across upper-left face
+  const sheen = ctx.createRadialGradient(w * 0.28, h * 0.2, 8, w * 0.32, h * 0.28, w * 0.85);
+  sheen.addColorStop(0, 'rgba(255, 252, 244, 0.28)');
+  sheen.addColorStop(0.6, 'rgba(255, 252, 244, 0)');
+  ctx.fillStyle = sheen;
   ctx.fillRect(0, 0, w, h);
 
   // Subtle bone-edge vignette
   const vigRadius = Math.hypot(w / 2, h / 2);
   const vig = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, vigRadius);
   vig.addColorStop(0, 'rgba(74, 52, 26, 0)');
-  vig.addColorStop(0.45, 'rgba(74, 52, 26, 0)');
-  vig.addColorStop(1, 'rgba(74, 52, 26, 0.12)');
+  vig.addColorStop(0.5, 'rgba(74, 52, 26, 0)');
+  vig.addColorStop(1, 'rgba(66, 44, 20, 0.14)');
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, w, h);
 
-  // Carved bevel border: outer dark groove
-  ctx.strokeStyle = 'rgba(68, 46, 22, 0.54)';
+  // Carved bevel border: outer dark groove + soft inner chamfer
+  ctx.strokeStyle = 'rgba(64, 42, 18, 0.58)';
   ctx.lineWidth = 8;
   ctx.strokeRect(7, 7, w - 14, h - 14);
 
-  // Thin warm lower-right catch lip inset 1px inside the dark groove
-  ctx.strokeStyle = 'rgba(255, 248, 232, 0.36)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(98, 72, 42, 0.18)';
+  ctx.lineWidth = 1.6;
+  ctx.strokeRect(14, 14, w - 28, h - 28);
+
+  // Crisp warm lower-right catch lip inset inside the dark groove
+  ctx.strokeStyle = 'rgba(255, 250, 236, 0.48)';
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
   ctx.moveTo(12, h - 12);
   ctx.lineTo(w - 12, h - 12);
@@ -167,7 +245,13 @@ function drawDot(
   ctx.fillStyle = color;
   ctx.fill();
 
+  // Subtle carved rim highlight for deeper porcelain relief
   clearEngraveGrooveShadow(ctx);
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.92, -Math.PI * 0.85, -Math.PI * 0.15);
+  ctx.strokeStyle = 'rgba(255, 250, 236, 0.24)';
+  ctx.lineWidth = Math.max(1.2, r * 0.08);
+  ctx.stroke();
   ctx.strokeStyle = 'rgba(16, 10, 6, 0.34)';
   ctx.lineWidth = Math.max(1.5, r * 0.08);
   ctx.stroke();
@@ -221,14 +305,16 @@ function drawTileFaceCanvas(
   showIndex: boolean,
   quality: ResolvedGraphicsTier = 'balanced',
 ): HTMLCanvasElement {
-  // High = 1.5x (384x504), Balanced = 1.1x (282x370), Potato = 0.75x (192x252)
-  const scale = quality === 'potato' ? 0.75 : quality === 'high' ? 1.5 : 1.1;
+  // Ultra-crisp silky porcelain resolution: 512x672 on High & Balanced, 320x420 on Potato
+  const scale = quality === 'potato' ? 1.25 : 2.0;
   const w = 256;
   const h = 336;
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(w * scale);
   canvas.height = Math.round(h * scale);
   const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.scale(scale, scale);
 
   drawCarvedIvoryBase(ctx, w, h);
@@ -599,7 +685,7 @@ function drawTileFaceCanvas(
 export function getTileFaceTexture(
   kind: TileKind,
   showIndex: boolean,
-  maxAnisotropy = 4,
+  maxAnisotropy = 16,
   quality: ResolvedGraphicsTier = 'balanced',
 ): THREE.CanvasTexture {
   const cacheKey = `${kind}:${showIndex ? '1' : '0'}:${quality}`;
@@ -616,6 +702,9 @@ export function getTileFaceTexture(
   const canvas = drawTileFaceCanvas(kind, showIndex, quality);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = maxAnisotropy;
   tex.needsUpdate = true;
   faceTextureCache.set(cacheKey, tex);
@@ -709,20 +798,20 @@ export function getCachedTileFaceMaterial(options: {
     const physMat = new THREE.MeshPhysicalMaterial({
       map: faceTex,
       color: options.dimmed ? 0x8f877b : 0xffffff,
-      roughness: 0.5,
+      roughness: 0.24,
       metalness: 0.0,
-      clearcoat: 0.24,
-      clearcoatRoughness: 0.26,
-      envMapIntensity: 0.22,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 0.34,
       fog: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     });
-    // Attach carved bump map asynchronously on idle so Frame 1 never stalls on 14x getImageData!
+    // Attach gentle porcelain relief bump asynchronously on idle so Frame 1 stays instant
     const attachBump = () => {
       if (physMat.bumpMap) return;
       physMat.bumpMap = getTileEngraveBumpTexture(options.kind, options.showIndex);
-      physMat.bumpScale = 0.022;
+      physMat.bumpScale = 0.011;
       physMat.needsUpdate = true;
     };
     const win =
@@ -1454,7 +1543,7 @@ export function createFeltAoMap(quality: ResolvedGraphicsTier = 'balanced'): THR
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.NoColorSpace;
   tex.channel = 0;
-  tex.anisotropy = quality === 'high' ? 4 : 2;
+  tex.anisotropy = quality === 'high' ? 16 : 8;
   tex.needsUpdate = true;
   feltAoCache.set(cacheKey, tex);
   return tex;
@@ -1504,7 +1593,7 @@ export function createFeltRoughnessMap(
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.NoColorSpace;
   tex.channel = 0;
-  tex.anisotropy = quality === 'high' ? 4 : 2;
+  tex.anisotropy = quality === 'high' ? 16 : 8;
   tex.needsUpdate = true;
   feltRoughnessCache.set(cacheKey, tex);
   return tex;
@@ -1563,7 +1652,7 @@ export function createFeltTexture(
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = quality === 'potato' ? 1 : quality === 'balanced' ? 2 : 4;
+  tex.anisotropy = quality === 'potato' ? 2 : quality === 'balanced' ? 8 : 16;
   tex.needsUpdate = true;
   feltTextureCache.set(cacheKey, tex);
   return tex;
@@ -1609,7 +1698,7 @@ export function createWoodRoughnessMap(
   tex.channel = 0;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = quality === 'high' ? 4 : 2;
+  tex.anisotropy = quality === 'high' ? 16 : 8;
   tex.needsUpdate = true;
   woodRoughnessCache.set(cacheKey, tex);
   return tex;
@@ -1653,7 +1742,7 @@ export function createWoodBumpMap(
   tex.channel = 0;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 16;
   tex.needsUpdate = true;
   woodBumpCache.set(cacheKey, tex);
   return tex;
@@ -1807,7 +1896,7 @@ export function createWoodTexture(
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = quality === 'potato' ? 1 : quality === 'balanced' ? 2 : 4;
+  tex.anisotropy = quality === 'potato' ? 2 : quality === 'balanced' ? 8 : 16;
   tex.needsUpdate = true;
   woodTextureCache.set(cacheKey, tex);
   return tex;

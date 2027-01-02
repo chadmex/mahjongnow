@@ -10,18 +10,18 @@ export interface AmbientStationMeta {
 export const AMBIENT_STATIONS: AmbientStationMeta[] = [
   {
     id: 'hk-lofi',
-    title: 'Late Night HK Lo-Fi',
-    subtitle: 'Warm Rhodes chords & mellow vinyl',
+    title: 'Bing Chilling HK Lo-Fi',
+    subtitle: 'Midnight skyscraper Rhodes & mellow vinyl',
   },
   {
     id: 'teahouse-rain',
-    title: 'Rainy Tea House',
-    subtitle: 'Pentatonic plucked chimes & soft rain',
+    title: 'Chill Chinese Guzheng Lo-Fi',
+    subtitle: 'Pentatonic plucked chimes & soft night rain',
   },
   {
     id: 'midnight-jazz',
-    title: 'Midnight Parlor Jazz',
-    subtitle: 'Warm seventh voicings & subtle swing',
+    title: 'Midnight Penthouse Jazz',
+    subtitle: 'Warm seventh voicings & late-night swing',
   },
 ];
 

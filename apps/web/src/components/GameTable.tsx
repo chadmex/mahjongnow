@@ -10,9 +10,11 @@ import {
   Flame,
   Hand,
   History,
+  Maximize2,
   MessageSquare,
   Mic,
   MicOff,
+  Minimize2,
   MoreVertical,
   Music,
   Palette,
@@ -71,6 +73,7 @@ import type {
 } from '@mahjongnow/engine';
 import { getStakeTier } from '@mahjongnow/engine';
 import { useTheme } from '../theme/ThemeContext';
+import { useFullscreen } from '../lib/useFullscreen';
 import { useLocale } from '../lib/i18n';
 import {
   MAX_TABLE_ZOOM,
@@ -464,6 +467,10 @@ export function GameTable({
   const [dismissedLoanId, setDismissedLoanId] = useState<string | null>(null);
   const [loanExpiredTick, setLoanExpiredTick] = useState(0);
   const [celebratingHandNum, setCelebratingHandNum] = useState<number | null>(null);
+  const [winStreak, setWinStreak] = useState(0);
+  const lastStreakHandRef = useRef<number | null>(null);
+  const [dopamineFlash, setDopamineFlash] = useState<'gold' | 'crimson' | null>(null);
+  const [winPopup, setWinPopup] = useState<{ id: number; text: string; sub: string } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [tableSponsorMinimized, setTableSponsorMinimized] = useState(false);
   const [externalFlipNonce, setExternalFlipNonce] = useState(0);
@@ -525,6 +532,7 @@ export function GameTable({
     ((kind: ChaosEventKind, targetSeat: SeatIndex | null) => void) | null
   >(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const { isFullscreen, toggleFullscreen } = useFullscreen();
   const topbarRef = useRef<HTMLElement | null>(null);
   const bottomHudRef = useRef<HTMLDivElement | null>(null);
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -605,6 +613,39 @@ export function GameTable({
     const t = window.setTimeout(() => setCelebratingHandNum(null), 1600);
     return () => window.clearTimeout(t);
   }, [isWebGl3D, hand?.handNumber, hand?.phase, hand?.result]);
+
+  // Gen-Z Dopamine Win-Streak + Floating +PTS Popup + Gold/Crimson Vignette Flash
+  useEffect(() => {
+    if (!hand || hand.phase !== 'finished' || !hand.result) return;
+    if (lastStreakHandRef.current === hand.handNumber) return;
+    lastStreakHandRef.current = hand.handNumber;
+    const mySeat = room.viewerSeat ?? 0;
+    if (hand.result.type === 'win' && hand.result.winner === mySeat) {
+      const ptsWon = Math.max(0, hand.result.scoreDeltas?.[mySeat] ?? hand.result.basePoints);
+      const methodLabel = hand.result.winMethod === 'tsumo' ? 'TSUMO' : 'RON';
+      setWinStreak((s) => {
+        const nextS = s + 1;
+        const hype =
+          nextS >= 3 ? `👑 ${nextS}× ON FIRE!` : nextS === 2 ? '🔥 BACK-TO-BACK!' : '🧧 HUAT AH!!';
+        const popId = Date.now();
+        setWinPopup({
+          id: popId,
+          text: `+${ptsWon.toLocaleString()} PTS`,
+          sub: `${methodLabel} · ${hype}`,
+        });
+        window.setTimeout(() => setWinPopup((cur) => (cur?.id === popId ? null : cur)), 2200);
+        return nextS;
+      });
+      setDopamineFlash('gold');
+      window.setTimeout(() => setDopamineFlash((cur) => (cur === 'gold' ? null : cur)), 650);
+    } else {
+      setWinStreak(0);
+      if (hand.result.type === 'win') {
+        setDopamineFlash('crimson');
+        window.setTimeout(() => setDopamineFlash((cur) => (cur === 'crimson' ? null : cur)), 500);
+      }
+    }
+  }, [hand?.handNumber, hand?.phase, hand?.result, room.viewerSeat]);
 
   // Stephen Chow commentator reaction to VR table flips
   useEffect(() => {
@@ -876,6 +917,8 @@ export function GameTable({
           soundEngine.playRiichi();
         }
         soundEngine.speakCallout('riichi');
+        setDopamineFlash('crimson');
+        window.setTimeout(() => setDopamineFlash((cur) => (cur === 'crimson' ? null : cur)), 480);
         setCallBanner({
           id: entry.id,
           zh: '立直',
@@ -919,6 +962,10 @@ export function GameTable({
       } else if (entry.kind === 'chow' || entry.kind === 'pong' || entry.kind === 'kong') {
         soundEngine.playClaim();
         soundEngine.speakCallout(entry.kind);
+        if (entry.kind === 'kong') {
+          setDopamineFlash('crimson');
+          window.setTimeout(() => setDopamineFlash((cur) => (cur === 'crimson' ? null : cur)), 450);
+        }
         if (entry.seat === room.viewerSeat) {
           setItemCharge((c) => Math.min(3, c + 1));
         }
@@ -2063,6 +2110,26 @@ export function GameTable({
               </span>
             </div>
 
+            {onChangeBotSpeed && (
+              <button
+                type="button"
+                className={`mj-hud-turbo-pill ${(room.botSpeed ?? 'turbo') === 'turbo' ? 'is-active' : ''}`}
+                onClick={() => {
+                  soundEngine.playSelect();
+                  onChangeBotSpeed((room.botSpeed ?? 'turbo') === 'turbo' ? 'snappy' : 'turbo');
+                }}
+                title="Toggle Turbo 2× Bot Pace"
+              >
+                {(room.botSpeed ?? 'turbo') === 'turbo' ? '⚡ Turbo' : '🐢 Chill'}
+              </button>
+            )}
+
+            {winStreak >= 2 && (
+              <span className="mj-hud-streak-pill" aria-live="polite">
+                {winStreak >= 3 ? `👑 ${winStreak}× ON FIRE` : `🔥 ${winStreak}× STREAK`}
+              </span>
+            )}
+
             {/* Riichi Mode: Revealed Dora Indicator(s) + Riichi Sticks Pot */}
             {room.rulesetId === 'riichi' && hand.doraIndicators.length > 0 && (
               <span
@@ -2320,6 +2387,20 @@ export function GameTable({
             </button>
           </div>
 
+          {/* 1-Tap Fullscreen (always visible on Mobile & Desktop; locks landscape on phones!) */}
+          <button
+            type="button"
+            className={`mj-icon-btn mj-fullscreen-btn ${isFullscreen ? 'is-active' : ''}`}
+            onClick={() => {
+              soundEngine.playSelect();
+              void toggleFullscreen();
+            }}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter landscape fullscreen'}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen / Landscape Mode'}
+          >
+            {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </button>
+
           <button
             type="button"
             className={`mj-icon-btn mj-chat-toggle-btn ${drawerOpen ? 'is-active' : ''}`}
@@ -2414,6 +2495,18 @@ export function GameTable({
                   ))}
                 </div>
                 <div className="mj-mobile-menu__grid">
+                  <button
+                    type="button"
+                    className={`mj-btn mj-btn--secondary mj-btn--sm ${isFullscreen ? 'is-active' : ''}`}
+                    onClick={() => {
+                      soundEngine.playSelect();
+                      setMobileMenuOpen(false);
+                      void toggleFullscreen();
+                    }}
+                  >
+                    {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                    <span>{isFullscreen ? 'Exit Full' : 'Fullscreen'}</span>
+                  </button>
                   <button
                     type="button"
                     className="mj-btn mj-btn--secondary mj-btn--sm"
@@ -3220,6 +3313,17 @@ export function GameTable({
                   {themeId === 'vr-chaos' && !isClaimWindowForMe && commentatorLine && (
                     <div key={commentatorLine.id} className="mj-commentator-bar" aria-live="polite">
                       {commentatorLine.text}
+                    </div>
+                  )}
+
+                  {/* High-Dopamine Screen-Edge Vignette Flash + Floating +PTS Win Popup */}
+                  {dopamineFlash && (
+                    <div className={`mj-dopamine-flash is-${dopamineFlash}`} aria-hidden="true" />
+                  )}
+                  {winPopup && (
+                    <div key={winPopup.id} className="mj-win-popup" aria-live="polite">
+                      <span className="mj-win-popup__amt">{winPopup.text}</span>
+                      <span className="mj-win-popup__sub">{winPopup.sub}</span>
                     </div>
                   )}
 

@@ -836,7 +836,7 @@ export class RoomManager {
       awayTimers: new Map(),
       awayTurn: null,
       disconnectGraceTimers: new Map(),
-      botSpeed: options?.botSpeed ?? 'snappy',
+      botSpeed: options?.botSpeed ?? 'turbo',
       partyModifiers: options?.partyModifiers ?? {},
       activeRaid: null,
       roulette: null,

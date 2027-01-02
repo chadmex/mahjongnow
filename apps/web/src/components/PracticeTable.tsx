@@ -32,7 +32,7 @@ export function PracticeTable({
   const [state, setState] = useState(() => createInitialHand({ rulesetId, oramaLevel }));
   const stateRef = useRef(state);
   stateRef.current = state;
-  const [botSpeed, setBotSpeed] = useState<BotSpeedMode>('snappy');
+  const [botSpeed, setBotSpeed] = useState<BotSpeedMode>('turbo');
   const [actionError, setActionError] = useState<string | null>(null);
   const room = useMemo(() => ({ ...practiceRoom(state), botSpeed }), [state, botSpeed]);
 

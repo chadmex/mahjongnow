@@ -357,7 +357,7 @@ export function enhanceFeltMaterialWithVelvetShader(
     : `smoothstep(${railInner.toFixed(2)}, ${railHalf.toFixed(2)}, max(abs(vFeltWorldPos.x), abs(vFeltWorldPos.z)))`;
 
   mat.customProgramCacheKey = () =>
-    `parlor-felt-velvet-v3-${isElliptical ? `ell-${railRx.toFixed(2)}x${railRz.toFixed(2)}` : `sq-${railHalf.toFixed(2)}`}-${poolSpread.toFixed(4)}`;
+    `parlor-felt-velvet-v4-${isElliptical ? `ell-${railRx.toFixed(2)}x${railRz.toFixed(2)}` : `sq-${railHalf.toFixed(2)}`}-${poolSpread.toFixed(4)}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uFeltBlackout = uFeltBlackout;
 
@@ -384,24 +384,36 @@ varying vec3 vFeltWorldPos;`,
         '#include <map_fragment>',
         `#include <map_fragment>
 {
-  vec2 fCoord = vFeltWorldPos.xz * 44.0;
+  // Multi-scale casino wool baize weave + subtle brushed nap grain (0 texture fetches)
+  vec2 fCoord = vFeltWorldPos.xz * 48.0;
   float twill = sin(fCoord.x + fCoord.y) * cos(fCoord.x - fCoord.y * 0.85);
-  float microNap = sin(fCoord.x * 2.7 - fCoord.y * 1.9) * 0.5;
-  diffuseColor.rgb *= (1.0 + (twill * 0.036 + microNap * 0.018));
+  float crossWeave = sin(fCoord.x * 2.9 - fCoord.y * 2.1) * cos(fCoord.x * 1.4 + fCoord.y * 3.1);
+  float brushStroke = sin(vFeltWorldPos.x * 3.8 + sin(vFeltWorldPos.z * 2.2) * 0.7) * 0.5;
+  diffuseColor.rgb *= (1.0 + twill * 0.034 + crossWeave * 0.018 + brushStroke * 0.014);
+
+  // Warm overhead pendant pool grading into rich shadowed emerald towards the rails
   vec2 dPool = vFeltWorldPos.xz - vec2(0.0, 0.2);
-  float pool = exp(-dot(dPool, dPool) * ${poolSpread.toFixed(4)}) * (1.0 - clamp(uFeltBlackout, 0.0, 1.0));
-  diffuseColor.rgb *= mix(vec3(0.74, 0.72, 0.76), vec3(1.04, 1.00, 0.94), pool);
+  float r2 = dot(dPool, dPool);
+  float pool = exp(-r2 * ${poolSpread.toFixed(4)}) * (1.0 - clamp(uFeltBlackout, 0.0, 1.0));
+  float innerHotspot = exp(-r2 * ${(poolSpread * 2.6).toFixed(4)}) * (1.0 - clamp(uFeltBlackout, 0.0, 1.0));
+  vec3 tint = mix(vec3(0.70, 0.69, 0.74), vec3(1.04, 1.00, 0.92), pool);
+  tint += vec3(0.055, 0.042, 0.016) * innerHotspot;
+  diffuseColor.rgb *= tint;
 }`,
       )
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
 {
-  float feltFres = pow(1.0 - clamp(dot(normalize(normal), normalize(geometryViewDir)), 0.0, 1.0), 3.0);
+  float ndv = clamp(dot(normalize(normal), normalize(geometryViewDir)), 0.0, 1.0);
+  float feltFres = pow(1.0 - ndv, 2.7);
   float railCrevice = ${rimExpr};
-  reflectedLight.directDiffuse *= (1.0 - railCrevice * 0.26);
-  reflectedLight.indirectDiffuse *= (1.0 - railCrevice * 0.34);
-  reflectedLight.directDiffuse += diffuseColor.rgb * (feltFres * 0.045) * vec3(1.04, 0.95, 0.80);
+  // Deep physical contact shadow tucked under the lacquered rail & leather armrest
+  reflectedLight.directDiffuse *= (1.0 - railCrevice * 0.34);
+  reflectedLight.indirectDiffuse *= (1.0 - railCrevice * 0.42);
+  // Warm wool-velvet grazing sheen (diminishes smoothly into the rail crevice)
+  float sheenAmt = feltFres * (1.0 - railCrevice * 0.65) * 0.068;
+  reflectedLight.directDiffuse += diffuseColor.rgb * sheenAmt * vec3(1.08, 0.98, 0.82);
 }`,
       );
   };

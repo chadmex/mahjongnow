@@ -9368,3 +9368,70 @@ html[data-text-scale='xlarge'] .mj-tile--rack {
   box-shadow: 0 0 8px #34d399;
   flex-shrink: 0;
 }
+
+/* Mobile-safe media popovers & Immersive Fullscreen Theater Mode (Mahjong + Poker) */
+@media (max-width: 640px) {
+  .mj-music-popover,
+  .mj-watch-popover,
+  .mj-voice-popover {
+    position: fixed !important;
+    left: 8px !important;
+    right: 8px !important;
+    top: 50px !important;
+    width: auto !important;
+    max-width: calc(100vw - 16px) !important;
+    max-height: calc(100dvh - 106px) !important;
+    overflow-y: auto !important;
+    z-index: 90 !important;
+  }
+}
+
+/* Horizontal Phone Fullscreen Mahjong — safe-area notch clearance + slim theater chrome */
+@media (orientation: landscape) and (max-height: 520px) {
+  .mj-topbar {
+    min-height: 36px;
+    height: 36px;
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+  }
+  .mj-mobile-menu {
+    max-height: calc(100dvh - 46px);
+    overflow-y: auto;
+    right: max(8px, env(safe-area-inset-right));
+  }
+  .mj-bottom-hud {
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+    padding-bottom: max(4px, env(safe-area-inset-bottom));
+  }
+  .mj-music-popover,
+  .mj-watch-popover,
+  .mj-voice-popover {
+    position: fixed !important;
+    right: max(8px, env(safe-area-inset-right)) !important;
+    top: 40px !important;
+    max-height: calc(100dvh - 50px) !important;
+    overflow-y: auto !important;
+    z-index: 90 !important;
+  }
+}
+
+html.is-immersive-fullscreen,
+html.is-immersive-fullscreen body {
+  height: 100dvh;
+  overflow: hidden;
+  background: #0d0a08;
+}
+
+html.is-immersive-fullscreen .mj-game-shell,
+:fullscreen .mj-game-shell {
+  height: 100dvh !important;
+  min-height: 100dvh !important;
+}
+
+html.is-immersive-fullscreen .mj-topbar,
+:fullscreen .mj-topbar {
+  min-height: 34px;
+  height: 34px;
+  background: rgba(12, 9, 7, 0.84);
+}

@@ -95,12 +95,12 @@ describe('Multiplayer Poker Parlor API, Privacy Masking & Real-Time Sync', () =>
 
     const view0 = sanitizePokerTableForViewer(raw, 0);
     expect(view0.deck).toEqual([]);
-    expect(view0.players[0].holeCards).toHaveLength(2);
-    expect(view0.players[0].holeCardCount).toBe(2);
-    expect(view0.players[1].holeCards).toEqual([]);
-    expect(view0.players[1].holeCardCount).toBe(2);
-    expect(view0.players[2].holeCards).toEqual([]);
-    expect(view0.players[3].holeCards).toEqual([]);
+    expect(view0.players[0]!.holeCards).toHaveLength(2);
+    expect(view0.players[0]!.holeCardCount).toBe(2);
+    expect(view0.players[1]!.holeCards).toEqual([]);
+    expect(view0.players[1]!.holeCardCount).toBe(2);
+    expect(view0.players[2]!.holeCards).toEqual([]);
+    expect(view0.players[3]!.holeCards).toEqual([]);
 
     const spectatorView = sanitizePokerTableForViewer(raw, null);
     expect(spectatorView.deck).toEqual([]);
@@ -119,10 +119,10 @@ describe('Multiplayer Poker Parlor API, Privacy Masking & Real-Time Sync', () =>
     };
     const showdownView = sanitizePokerTableForViewer(showdownState, null);
     expect(showdownView.deck).toEqual([]);
-    expect(showdownView.players[0].holeCards).toHaveLength(2);
-    expect(showdownView.players[1].holeCards).toHaveLength(2);
-    expect(showdownView.players[2].holeCards).toEqual([]);
-    expect(showdownView.players[3].holeCards).toHaveLength(2);
+    expect(showdownView.players[0]!.holeCards).toHaveLength(2);
+    expect(showdownView.players[1]!.holeCards).toHaveLength(2);
+    expect(showdownView.players[2]!.holeCards).toEqual([]);
+    expect(showdownView.players[3]!.holeCards).toHaveLength(2);
   });
 
   it('creates a Poker room, lets a 2nd friend replace Bot 1, and enforces strict hole-card privacy', async () => {
@@ -152,9 +152,9 @@ describe('Multiplayer Poker Parlor API, Privacy Masking & Real-Time Sync', () =>
     expect(created.room.seats[0]).toMatchObject({ seat: 0, name: 'Alice', isBot: false, connected: true });
     expect(created.room.seats[1]).toMatchObject({ seat: 1, name: 'Auntie Mei', isBot: true });
     expect(created.room.table.deck).toEqual([]);
-    expect(created.room.table.players[0].holeCards).toHaveLength(2);
-    expect(created.room.table.players[1].holeCards).toEqual([]);
-    expect(created.room.table.players[1].holeCardCount).toBe(2);
+    expect(created.room.table.players[0]!.holeCards).toHaveLength(2);
+    expect(created.room.table.players[1]!.holeCards).toEqual([]);
+    expect(created.room.table.players[1]!.holeCardCount).toBe(2);
 
     // 2nd friend joins Seat 1, replacing Auntie Mei
     const joinRes = await app.inject({
@@ -172,14 +172,14 @@ describe('Multiplayer Poker Parlor API, Privacy Masking & Real-Time Sync', () =>
 
     expect(joined.room.viewerSeat).toBe(1);
     expect(joined.room.seats[1]).toMatchObject({ seat: 1, name: 'Bob', isBot: false, connected: true });
-    expect(joined.room.table.players[1].name).toBe('Bob');
-    expect(joined.room.table.players[1].isBot).toBe(false);
+    expect(joined.room.table.players[1]!.name).toBe('Bob');
+    expect(joined.room.table.players[1]!.isBot).toBe(false);
 
     // Anti-cheat privacy: Seat 1 sees own hole cards, NOT Seat 0's or deck
     expect(joined.room.table.deck).toEqual([]);
-    expect(joined.room.table.players[1].holeCards).toHaveLength(2);
-    expect(joined.room.table.players[0].holeCards).toEqual([]);
-    expect(joined.room.table.players[0].holeCardCount).toBe(2);
+    expect(joined.room.table.players[1]!.holeCards).toHaveLength(2);
+    expect(joined.room.table.players[0]!.holeCards).toEqual([]);
+    expect(joined.room.table.players[0]!.holeCardCount).toBe(2);
 
     // Host reloads via GET /api/poker/rooms/:code and sees Bob in Seat 1, still masked
     const hostGet = await app.inject({
@@ -189,10 +189,10 @@ describe('Multiplayer Poker Parlor API, Privacy Masking & Real-Time Sync', () =>
     });
     expect(hostGet.statusCode).toBe(200);
     const hostSnap = hostGet.json<{ room: ClientPokerRoomState; wsToken: string }>();
-    expect(hostSnap.room.seats[1].name).toBe('Bob');
-    expect(hostSnap.room.table.players[0].holeCards).toHaveLength(2);
-    expect(hostSnap.room.table.players[1].holeCards).toEqual([]);
-    expect(hostSnap.room.table.players[1].holeCardCount).toBe(2);
+    expect(hostSnap.room.seats[1]!.name).toBe('Bob');
+    expect(hostSnap.room.table.players[0]!.holeCards).toHaveLength(2);
+    expect(hostSnap.room.table.players[1]!.holeCards).toEqual([]);
+    expect(hostSnap.room.table.players[1]!.holeCardCount).toBe(2);
 
     // Out-of-turn action is rejected (UTG is Seat 3 on Hand #1)
     const illegalRes = await app.inject({
@@ -214,9 +214,9 @@ describe('Multiplayer Poker Parlor API, Privacy Masking & Real-Time Sync', () =>
     expect(highRollerRoom.highRoller).toBe(true);
     expect(highRollerRoom.table.startingChips).toBe(10000);
     expect(highRollerRoom.table.bigBlind).toBe(200);
-    expect(highRollerRoom.seats[1].name).toBe('Bob');
-    expect(highRollerRoom.table.players[1].name).toBe('Bob');
-    expect(highRollerRoom.table.players[1].isBot).toBe(false);
+    expect(highRollerRoom.seats[1]!.name).toBe('Bob');
+    expect(highRollerRoom.table.players[1]!.name).toBe('Bob');
+    expect(highRollerRoom.table.players[1]!.isBot).toBe(false);
   });
 
   it('plays turns via REST/WS and syncs music, voice, whiteboard, and chaos events over /ws/poker', async () => {
@@ -264,8 +264,8 @@ describe('Multiplayer Poker Parlor API, Privacy Masking & Real-Time Sync', () =>
     }, 3000);
     const hostTurnRoom = hostTurnMsg.room as ClientPokerRoomState;
     expect(hostTurnRoom.table.actionSeat).toBe(0);
-    expect(hostTurnRoom.table.players[0].holeCards).toHaveLength(2);
-    expect(hostTurnRoom.table.players[1].holeCards).toEqual([]);
+    expect(hostTurnRoom.table.players[0]!.holeCards).toHaveLength(2);
+    expect(hostTurnRoom.table.players[1]!.holeCards).toEqual([]);
 
     // Host acts via REST (call or fold) -> Bob receives poker_state with actionSeat === 1
     const hostAct = await app.inject({
@@ -282,15 +282,15 @@ describe('Multiplayer Poker Parlor API, Privacy Masking & Real-Time Sync', () =>
       return r.table.actionSeat === 1;
     }, 3000);
     const bobTurnRoom = bobTurnMsg.room as ClientPokerRoomState;
-    expect(bobTurnRoom.table.players[1].holeCards).toHaveLength(2);
-    expect(bobTurnRoom.table.players[0].holeCards).toEqual([]);
+    expect(bobTurnRoom.table.players[1]!.holeCards).toHaveLength(2);
+    expect(bobTurnRoom.table.players[0]!.holeCards).toEqual([]);
 
     // Bob acts via WebSocket poker_action
     wsBob.send(JSON.stringify({ type: 'poker_action', action: { kind: 'call' } }));
     const afterBobAct = await hostReader.waitFor((m) => {
       if (m.type !== 'poker_state') return false;
       const r = m.room as ClientPokerRoomState;
-      return r.table.players[1].actedThisStreet || r.table.street !== 'preflop';
+      return r.table.players[1]!.actedThisStreet || r.table.street !== 'preflop';
     }, 3000);
     expect(afterBobAct.type).toBe('poker_state');
 

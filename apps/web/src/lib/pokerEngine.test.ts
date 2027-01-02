@@ -142,8 +142,8 @@ describe('pokerEngine — Texas Hold’em Evaluator & Pot Conservation', () => {
       actedThisStreet: false,
       chips: p.seat === 0 ? 1000 : p.seat === 1 ? 200 : 1000,
     })) as typeof base.players;
-    players[0].holeCards = [c(3, 'S'), c(4, 'H')];
-    players[1].holeCards = [c(14, 'S'), c(14, 'H')];
+    players[0]!.holeCards = [c(3, 'S'), c(4, 'H')];
+    players[1]!.holeCards = [c(14, 'S'), c(14, 'H')];
 
     let st: typeof base = {
       ...base,
@@ -167,8 +167,8 @@ describe('pokerEngine — Texas Hold’em Evaluator & Pot Conservation', () => {
     expect(st.winners[0]!.amount).toBe(400);
     expect(st.statusLine).not.toContain('Split Pot');
     // Seat 1 won 400; Seat 0 received 300 uncalled refund (1000 - 500 + 300 = 800)
-    expect(st.players[1].chips).toBe(400);
-    expect(st.players[0].chips).toBe(800);
+    expect(st.players[1]!.chips).toBe(400);
+    expect(st.players[0]!.chips).toBe(800);
     expect(st.players.reduce((s, p) => s + p.chips, 0)).toBe(totalBefore);
   });
 
@@ -211,7 +211,7 @@ describe('pokerEngine — Texas Hold’em Evaluator & Pot Conservation', () => {
 
     // Seat 1 shoves short all-in to 250 (+50 < 200 -> NOT a full raise)
     st = applyPokerAction(st, 1, { kind: 'raise', amount: 250 });
-    expect(st.players[1].allIn).toBe(true);
+    expect(st.players[1]!.allIn).toBe(true);
     expect(st.actionSeat).toBe(2);
 
     // Seat 2 has NOT acted yet this street -> Seat 2 IS still allowed to raise
@@ -277,7 +277,7 @@ describe('pokerEngine — Texas Hold’em Evaluator & Pot Conservation', () => {
       chips: 1800,
     })) as typeof base.players;
     // Hole: 8h 9h on board 7h 6h Ks -> Combo Draw (Flush + Open-Ended Straight Draw)
-    players[0].holeCards = [c(8, 'H'), c(9, 'H')];
+    players[0]!.holeCards = [c(8, 'H'), c(9, 'H')];
     const comboState: typeof base = {
       ...base,
       street: 'flop',
@@ -297,7 +297,7 @@ describe('pokerEngine — Texas Hold’em Evaluator & Pot Conservation', () => {
     });
 
     // Pure board pair annotation
-    players[0].holeCards = [c(14, 'S'), c(4, 'C')];
+    players[0]!.holeCards = [c(14, 'S'), c(4, 'C')];
     const boardPairState: typeof base = {
       ...comboState,
       community: [c(13, 'D'), c(13, 'H'), c(7, 'S')],
@@ -326,9 +326,9 @@ describe('pokerEngine — Texas Hold’em Evaluator & Pot Conservation', () => {
     // Seat 0 (Boss, short stack 200): AA -> wins Main Pot ($600)
     // Seat 1 (Auntie Mei, 600): KK -> wins Side Pot ($800)
     // Seat 2 (Uncle Ah Seng, 600): QQ -> loses both
-    players[0].holeCards = [c(14, 'S'), c(14, 'H')];
-    players[1].holeCards = [c(13, 'S'), c(13, 'H')];
-    players[2].holeCards = [c(12, 'S'), c(12, 'H')];
+    players[0]!.holeCards = [c(14, 'S'), c(14, 'H')];
+    players[1]!.holeCards = [c(13, 'S'), c(13, 'H')];
+    players[2]!.holeCards = [c(12, 'S'), c(12, 'H')];
 
     let st: typeof base = {
       ...base,
@@ -392,9 +392,9 @@ describe('pokerEngine — Texas Hold’em Evaluator & Pot Conservation', () => {
     expect(st.statusLine).toContain('Main Pot: Boss ($600)');
     expect(st.statusLine).toContain('Side Pot: Auntie Mei ($800)');
 
-    expect(st.players[0].chips).toBe(600);
-    expect(st.players[1].chips).toBe(800);
-    expect(st.players[2].chips).toBe(0);
+    expect(st.players[0]!.chips).toBe(600);
+    expect(st.players[1]!.chips).toBe(800);
+    expect(st.players[2]!.chips).toBe(0);
     expect(st.players.reduce((s, p) => s + p.chips, 0)).toBe(totalChips);
   });
 });

@@ -1112,6 +1112,72 @@ class MahjongSoundEngine {
     });
   }
 
+  /** Viral Cantonese/Singlish/Gen-Z Soundboard (F1-F6 & 1-tap Wheel!) */
+  playViralSoundboard(
+    id: 'huat' | 'allin' | 'scammer' | 'vine_boom' | 'airhorn' | 'emotional_damage',
+  ): void {
+    this.haptic([24, 14, 30]);
+    const speak = (phrase: string, pitch = 1.08, rate = 1.16) => {
+      if (!soundCore.enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      try {
+        const u = new SpeechSynthesisUtterance(phrase);
+        u.pitch = pitch;
+        u.rate = rate;
+        u.volume = 0.85;
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(u);
+      } catch {
+        // ignore unsupported speech synthesis
+      }
+    };
+
+    if (id === 'airhorn') {
+      this.playStinger('airhorn');
+      return;
+    }
+
+    if (id === 'vine_boom') {
+      const ctx = this.getContext();
+      if (!ctx) return;
+      const out = this.getOutputNode(ctx);
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(112, now);
+      osc.frequency.exponentialRampToValueAtTime(34, now + 0.58);
+      gain.gain.setValueAtTime(0.75, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.75);
+      return;
+    }
+
+    if (id === 'huat') {
+      this.playStinger('gong');
+      speak('Huat ah!', 1.2, 1.18);
+      return;
+    }
+
+    if (id === 'allin') {
+      this.playChipShove(0);
+      speak('All in lah!', 1.12, 1.22);
+      return;
+    }
+
+    if (id === 'scammer') {
+      this.playStinger('trombone');
+      speak('Scammer! Rigged deck!', 1.05, 1.18);
+      return;
+    }
+
+    // emotional_damage
+    this.playViralSoundboard('vine_boom');
+    speak('Emotional damage!', 0.92, 1.05);
+  }
+
   /** VR Chaos 4.0: Chunky Cartoon Parlor Revolver BANG! (arcade pop-gun blast + brass ricochet!) */
   playCartoonGunshot(): void {
     this.haptic([45, 22, 30]);

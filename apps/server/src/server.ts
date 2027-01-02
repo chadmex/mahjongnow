@@ -1465,6 +1465,31 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
     },
   );
 
+  app.post<{
+    Params: { code: string };
+    Body: { startingChips?: number; smallBlind?: number; bigBlind?: number; seatCount?: number };
+  }>('/api/poker/rooms/:code/config', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    const body = request.body ?? {};
+    const res = pokerRooms.updateConfig(request.params.code, session.guestId, body);
+    if (!res.ok) {
+      return reply.code(400).send({ error: res.error });
+    }
+    return { room: res.room };
+  });
+
+  app.post<{ Params: { code: string } }>(
+    '/api/poker/rooms/:code/bomb-pot',
+    async (request, reply) => {
+      const session = resolveSession(request, reply);
+      const res = pokerRooms.startBombPot(request.params.code, session.guestId);
+      if (!res.ok) {
+        return reply.code(400).send({ error: res.error });
+      }
+      return { room: res.room };
+    },
+  );
+
   app.get<{ Querystring: { room?: string; wsToken?: string } }>(
     '/ws/poker',
     { websocket: true },

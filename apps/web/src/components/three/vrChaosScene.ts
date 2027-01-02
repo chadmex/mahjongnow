@@ -68,6 +68,8 @@ export interface VrAvatarRig {
   roamActive: boolean;
   roamTargetPos: THREE.Vector3;
   roamTargetRotY: number;
+  roofJumpAge: number;
+  roofJumpChute?: THREE.Mesh;
   emote: VrEmoteKind | null;
   gunBlastTime: number;
   gunBlastDuration: number;
@@ -168,6 +170,7 @@ export interface VrChaosSystem {
   setLeaderSide: (side: ChaosSide | null) => void;
   triggerChibiShrink: (sides: ChaosSide[], durationSec?: number) => void;
   triggerStarShield: (side: ChaosSide, durationSec?: number) => void;
+  triggerAvatarRoofJump: (side: ChaosSide) => void;
   setBombHolderSide: (side: ChaosSide | 'bottom' | null, urgency?: number) => void;
   triggerBombExplosion: (side: ChaosSide | 'bottom') => void;
   setRouletteAimSide: (side: ChaosSide | 'bottom' | null) => void;
@@ -1806,6 +1809,7 @@ function buildAvatar(side: ChaosSide, shared: SharedAvatarAssets, quality: Resol
     roamActive: false,
     roamTargetPos: cfg.pos.clone(),
     roamTargetRotY: cfg.rotY,
+    roofJumpAge: -1,
     emote: null,
     gunBlastTime: 0,
     gunBlastDuration: 2.2,
@@ -2661,6 +2665,24 @@ export function createVrChaosSystem(options?: {
       }
     },
 
+    triggerAvatarRoofJump(side) {
+      const rig = avatars[side];
+      if (!rig) return;
+      rig.roofJumpAge = 0;
+      if (!rig.roofJumpChute) {
+        const chute = new THREE.Mesh(
+          new THREE.SphereGeometry(1.75, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+          new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide, fog: false }),
+        );
+        chute.position.set(0, 3.1, 0);
+        chute.visible = false;
+        rig.root.add(chute);
+        rig.roofJumpChute = chute;
+      }
+      rig.roofJumpChute.visible = false;
+      rig.roofJumpChute.scale.setScalar(0.01);
+    },
+
     setAvatarPresence(side, presence) {
       const rig = avatars[side];
       if (!rig) return;
@@ -3061,27 +3083,96 @@ export function createVrChaosSystem(options?: {
           }
         }
 
-        // Smoothly lerp avatar root between seated chair & live 360° Freeroam coordinates!
-        const prevX = rig.root.position.x;
-        const prevZ = rig.root.position.z;
-        const moveLerp = Math.min(1, dtSec * 10);
-        rig.root.position.lerp(rig.roamTargetPos, moveLerp);
-        const movedDist = Math.hypot(rig.root.position.x - prevX, rig.root.position.z - prevZ);
-        const isWalkingWaddle = rig.roamActive && movedDist > 0.015;
+        // Real Table Avatar Rooftop Climb & Window Skydive Sequence (triggered by [K] key!)
+        let isWalkingWaddle = false;
+        if (rig.roofJumpAge >= 0) {
+          rig.roofJumpAge += dtSec;
+          const a = rig.roofJumpAge;
+          const ladderX = -6.8;
+          const ladderZ = -13.6;
+          const ledgeX = -9.6;
+          const ledgeZ = -17.6;
+          if (a < 1.8) {
+            // Stage 1: Stand up from chair & walk across parlor to the ladder!
+            const p = a / 1.8;
+            rig.root.position.set(
+              THREE.MathUtils.lerp(rig.basePos.x, ladderX, p),
+              rig.basePos.y + Math.abs(Math.sin(a * 11)) * 0.24,
+              THREE.MathUtils.lerp(rig.basePos.z, ladderZ, p),
+            );
+            rig.root.rotation.y = Math.atan2(ladderX - rig.basePos.x, ladderZ - rig.basePos.z);
+            rig.root.rotation.x = 0;
+            rig.root.rotation.z = Math.sin(a * 11) * 0.08;
+            isWalkingWaddle = true;
+          } else if (a < 3.1) {
+            // Stage 2: Climb UP the 3D brass rooftop ladder right in front of the window!
+            const p = (a - 1.8) / 1.3;
+            rig.root.position.set(ladderX, THREE.MathUtils.lerp(rig.basePos.y, 13.8, p), ladderZ);
+            rig.root.rotation.y = Math.PI;
+            rig.root.rotation.z = Math.sin(a * 16) * 0.12;
+          } else if (a < 4.1) {
+            // Stage 3: Walk out onto the rooftop ledge right outside the panoramic glass!
+            const p = (a - 3.1) / 1.0;
+            rig.root.position.set(
+              THREE.MathUtils.lerp(ladderX, ledgeX, p),
+              13.8 + Math.abs(Math.sin(a * 12)) * 0.2,
+              THREE.MathUtils.lerp(ladderZ, ledgeZ, p),
+            );
+            rig.root.rotation.y = Math.PI;
+            rig.root.rotation.z = 0;
+            isWalkingWaddle = true;
+          } else if (a < 7.4) {
+            // Stage 4: Leap off roof & freefall/parachute RIGHT PAST the panoramic window!
+            const f = a - 4.1;
+            const chuteOpen = f > 1.15;
+            const fallDist = chuteOpen
+              ? 0.5 * 14.5 * 1.15 * 1.15 + (f - 1.15) * 4.6
+              : 0.5 * 14.5 * f * f;
+            rig.root.position.set(ledgeX - f * 0.45, 13.8 - fallDist, ledgeZ - Math.min(f, 1.4) * 0.8);
+            if (chuteOpen) {
+              if (rig.roofJumpChute) {
+                rig.roofJumpChute.visible = true;
+                rig.roofJumpChute.scale.setScalar(Math.min(1, (f - 1.15) * 4.5));
+              }
+              rig.root.rotation.y += dtSec * 1.4;
+              rig.root.rotation.x = 0;
+              rig.root.rotation.z = Math.sin(t * 5) * 0.2;
+            } else {
+              rig.root.rotation.y += dtSec * 5.2;
+              rig.root.rotation.x = Math.sin(f * 8) * 0.45;
+            }
+          } else {
+            // Stage 5: Respawn cleanly back in their chair at the table!
+            rig.roofJumpAge = -1;
+            if (rig.roofJumpChute) rig.roofJumpChute.visible = false;
+            rig.root.position.copy(rig.basePos);
+            rig.root.rotation.set(0, rig.baseRotY, 0);
+          }
+        } else {
+          // Smoothly lerp avatar root between seated chair & live 360° Freeroam coordinates!
+          const prevX = rig.root.position.x;
+          const prevZ = rig.root.position.z;
+          const moveLerp = Math.min(1, dtSec * 10);
+          rig.root.position.lerp(rig.roamTargetPos, moveLerp);
+          const movedDist = Math.hypot(rig.root.position.x - prevX, rig.root.position.z - prevZ);
+          isWalkingWaddle = rig.roamActive && movedDist > 0.015;
 
-        // Smooth shortest-angle yaw interpolation + Uncle Ah Seng 180° superstitious chair spin!
-        let desiredRotY = rig.roamActive ? rig.roamTargetRotY : rig.baseRotY;
-        if (rig.chairSpinTime > 0) {
-          rig.chairSpinTime = Math.max(0, rig.chairSpinTime - dtSec);
-          const sp = 1 - rig.chairSpinTime / 2.4;
-          const spinRot = sp < 0.25 ? (sp / 0.25) * Math.PI : sp < 0.75 ? Math.PI : ((1 - sp) / 0.25) * Math.PI;
-          desiredRotY += spinRot;
+          // Smooth shortest-angle yaw interpolation + Uncle Ah Seng 180° superstitious chair spin!
+          let desiredRotY = rig.roamActive ? rig.roamTargetRotY : rig.baseRotY;
+          if (rig.chairSpinTime > 0) {
+            rig.chairSpinTime = Math.max(0, rig.chairSpinTime - dtSec);
+            const sp = 1 - rig.chairSpinTime / 2.4;
+            const spinRot = sp < 0.25 ? (sp / 0.25) * Math.PI : sp < 0.75 ? Math.PI : ((1 - sp) / 0.25) * Math.PI;
+            desiredRotY += spinRot;
+          }
+          const deltaYaw = Math.atan2(
+            Math.sin(desiredRotY - rig.root.rotation.y),
+            Math.cos(desiredRotY - rig.root.rotation.y),
+          );
+          rig.root.rotation.y += deltaYaw * Math.min(1, dtSec * 12);
+          rig.root.rotation.x = 0;
+          rig.root.rotation.z = 0;
         }
-        const deltaYaw = Math.atan2(
-          Math.sin(desiredRotY - rig.root.rotation.y),
-          Math.cos(desiredRotY - rig.root.rotation.y),
-        );
-        rig.root.rotation.y += deltaYaw * Math.min(1, dtSec * 12);
 
         // Decay bleeped megaphone rant & pixel-censor hand gesture timers
         if (rig.rantTime > 0) {

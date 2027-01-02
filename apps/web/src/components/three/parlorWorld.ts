@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { WhiteboardStroke } from '@mahjongnow/engine';
 import type { ResolvedGraphicsTier } from '../../lib/graphicsTier';
 import { createContactShadowTexture } from './tileTextures';
+import { createCyberpunkSkyline } from './cyberpunkSkyline';
 import type { ChaosSide, VrChaosPropKind } from './vrChaosScene';
 
 export interface GrabbableRoomProp {
@@ -52,6 +53,7 @@ export interface ParlorWorld {
   triggerDimSumSteam: () => void;
   triggerBossSpill: () => void;
   triggerRiichiExcalibur: (side: ChaosSide | 'bottom') => void;
+  triggerBotSkydive: (coatHex?: number) => void;
   update: (nowMs: number, dtSec: number, state: ParlorWorldState) => void;
   dispose: () => void;
 }
@@ -178,29 +180,128 @@ function createBrokeSignTexture(): THREE.CanvasTexture {
 }
 
 function createFloorTileTexture(): THREE.CanvasTexture {
-  const size = 256;
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  // Classic retro Hong Kong Cha Chaan Teng / Mahjong Parlor mosaic checker tiles (deep celadon & slate)
-  const step = 64;
+  // 40th-Floor Kowloon Penthouse Luxury Dark-Marble & Brushed-Brass Inlay Floor
+  const step = 128;
   for (let y = 0; y < size; y += step) {
     for (let x = 0; x < size; x += step) {
       const even = ((x / step) + (y / step)) % 2 === 0;
-      ctx.fillStyle = even ? '#3a5448' : '#28342f';
+      const g = ctx.createLinearGradient(x, y, x + step, y + step);
+      if (even) {
+        g.addColorStop(0, '#20312c');
+        g.addColorStop(0.5, '#192623');
+        g.addColorStop(1, '#121c1a');
+      } else {
+        g.addColorStop(0, '#182026');
+        g.addColorStop(0.5, '#13191f');
+        g.addColorStop(1, '#0e1318');
+      }
+      ctx.fillStyle = g;
       ctx.fillRect(x, y, step, step);
-      ctx.strokeStyle = '#5e5648';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(x + 1.5, y + 1.5, step - 3, step - 3);
+
+      // Subtle diagonal marble veining
+      ctx.strokeStyle = even ? 'rgba(130, 185, 168, 0.08)' : 'rgba(218, 178, 96, 0.06)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x + 12, y + step * 0.28);
+      ctx.quadraticCurveTo(x + step * 0.45, y + step * 0.52, x + step - 10, y + step * 0.74);
+      ctx.stroke();
+
+      // Crisp recessed dark grout + subtle brushed-brass penthouse inlay border
+      ctx.strokeStyle = '#090c0e';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(x + 2, y + 2, step - 4, step - 4);
+      ctx.strokeStyle = 'rgba(212, 166, 83, 0.24)';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(x + 7, y + 7, step - 14, step - 14);
+
+      // Small gold corner diamond accent
+      ctx.fillStyle = 'rgba(232, 188, 102, 0.34)';
+      ctx.beginPath();
+      ctx.moveTo(x + step, y + step - 6);
+      ctx.lineTo(x + step - 6, y + step);
+      ctx.lineTo(x + step, y + step);
+      ctx.closePath();
+      ctx.fill();
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(7, 7);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createFloorBumpMap(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Deep recessed grout seams (dark) vs smoothly beveled raised ceramic tiles (bright)
+  ctx.fillStyle = 'rgb(42, 42, 42)';
+  ctx.fillRect(0, 0, size, size);
+  const step = 64;
+  for (let y = 0; y < size; y += step) {
+    for (let x = 0; x < size; x += step) {
+      ctx.fillStyle = 'rgb(156, 156, 156)';
+      ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
+      ctx.fillStyle = 'rgb(228, 228, 228)';
+      ctx.fillRect(x + 4, y + 4, step - 8, step - 8);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(9, 9);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createLanternSilkTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  // Warm illuminated silk core gradient (bright amber-crimson equator, deeper crimson poles)
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#6e110c');
+  grad.addColorStop(0.22, '#bd2216');
+  grad.addColorStop(0.5, '#eb4c22');
+  grad.addColorStop(0.78, '#bd2216');
+  grad.addColorStop(1, '#6e110c');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle horizontal bamboo silk-lantern ribbing
+  for (let y = 10; y < h; y += 11) {
+    ctx.fillStyle = 'rgba(42, 6, 4, 0.34)';
+    ctx.fillRect(0, y, w, 2);
+    ctx.fillStyle = 'rgba(255, 210, 145, 0.14)';
+    ctx.fillRect(0, y + 2, w, 1);
+  }
+  // Subtle vertical silk panel seams
+  for (let x = 0; x < w; x += 16) {
+    ctx.fillStyle = 'rgba(54, 10, 6, 0.22)';
+    ctx.fillRect(x, 0, 1.5, h);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
   return tex;
 }
@@ -331,13 +432,18 @@ export function createParlorWorld(options?: {
 
   const disposableTextures: THREE.Texture[] = [];
 
+  // 0. 3D Cyberpunk Kowloon Mega-City Skyscraper Skyline right outside the panoramic veranda windows!
+  const cyberSkyline = createCyberpunkSkyline(group, quality);
+
   // 1. Parlor Mosaic Tile Floor & Mahogany Table Pedestal + Pedestal Contact-AO Skirt
   const floorTex = createFloorTileTexture();
   disposableTextures.push(floorTex);
   let floorRoughMap: THREE.CanvasTexture | undefined;
+  let floorBumpMap: THREE.CanvasTexture | undefined;
   if (isRich) {
     floorRoughMap = createFloorRoughnessMap();
-    disposableTextures.push(floorRoughMap);
+    floorBumpMap = createFloorBumpMap();
+    disposableTextures.push(floorRoughMap, floorBumpMap);
   }
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(46, 46),
@@ -345,6 +451,8 @@ export function createParlorWorld(options?: {
       ? makeMat({
           map: floorTex,
           roughnessMap: floorRoughMap,
+          bumpMap: floorBumpMap,
+          bumpScale: 0.024,
           roughness: 1.0,
           metalness: 0.08,
           envMapIntensity: 1.05,
@@ -380,85 +488,152 @@ export function createParlorWorld(options?: {
   pedestal.position.y = -2.32;
   group.add(pedestal);
 
-  // 2. Warm Teahouse Plaster + Oiled Teak Wainscoting + Panoramic Golden-Hour Kowloon Veranda Windows!
-  // Wainscot base spans y = -4.1 .. +0.85 so seated players look straight out through teak-and-brass
-  // veranda windows onto the luminous golden-hour HDRI sunset & Victoria Harbour skyline!
-  const wallMat = makeMat({ color: 0x4e3c30, roughness: 0.88 });
-  const wainscotMat = makeMat({ color: 0x4a2917, roughness: 0.42, metalness: 0.04, envMapIntensity: 0.85 });
-  const clerestoryBrassMat = makeMat({ color: 0xd9ad52, roughness: 0.24, metalness: 0.90, envMapIntensity: 1.25 });
+  // 2. Luxury 40th-Floor Penthouse — Low Oiled Teak Plinth + Unobstructed Floor-to-Ceiling Panoramic Glass!
+  // Low plinth spans y = -4.1 .. +0.35 so both seated players and 360° Free Roam walkers enjoy a
+  // sweeping, unobstructed floor-to-ceiling view of the midnight skyscraper skyline!
+  const wallMat = makeMat({ color: 0x3b2d24, roughness: 0.86 });
+  const wainscotMat = makeMat({ color: 0x3a2012, roughness: 0.36, metalness: 0.08, envMapIntensity: 0.95 });
+  const slimFrameMat = makeMat({ color: 0x161920, roughness: 0.28, metalness: 0.82, envMapIntensity: 1.3 });
+  const clerestoryBrassMat = makeMat({ color: 0xd9ad52, roughness: 0.22, metalness: 0.92, envMapIntensity: 1.35 });
 
-  // Lower wainscoting perimeter walls (y = -4.1 .. +0.85, height = 4.95, centered at y = -1.625)
-  const wainscotBack = new THREE.Mesh(new THREE.BoxGeometry(38.0, 4.95, 0.72), wainscotMat);
-  wainscotBack.position.set(0, -1.625, -15.45);
-  const wainscotLeft = new THREE.Mesh(new THREE.BoxGeometry(0.72, 4.95, 36.0), wainscotMat);
-  wainscotLeft.position.set(-18.5, -1.625, 1.5);
-  const wainscotRight = new THREE.Mesh(new THREE.BoxGeometry(0.72, 4.95, 36.0), wainscotMat);
-  wainscotRight.position.set(18.5, -1.625, 1.5);
+  // Lower architectural plinth walls (y = -4.1 .. +0.35, height = 4.45, centered at y = -1.875)
+  const wainscotBack = new THREE.Mesh(new THREE.BoxGeometry(38.0, 4.45, 0.72), wainscotMat);
+  wainscotBack.position.set(0, -1.875, -15.45);
+  const wainscotLeft = new THREE.Mesh(new THREE.BoxGeometry(0.72, 4.45, 36.0), wainscotMat);
+  wainscotLeft.position.set(-18.5, -1.875, 1.5);
+  const wainscotRight = new THREE.Mesh(new THREE.BoxGeometry(0.72, 4.45, 36.0), wainscotMat);
+  wainscotRight.position.set(18.5, -1.875, 1.5);
   group.add(wainscotBack, wainscotLeft, wainscotRight);
 
-  // Center back plaster pier (X in [-5.4, +5.4], Y in [+0.85, +11.4]) backing Whiteboard, Neon & Light Switch!
-  const centerBackPier = new THREE.Mesh(new THREE.BoxGeometry(10.8, 10.55, 0.62), wallMat);
-  centerBackPier.position.set(0, 6.125, -15.5);
-  // Corner structural plaster columns flanking the open panoramic veranda bays
-  const cornerColGeo = new THREE.BoxGeometry(1.1, 10.55, 1.1);
-  const cornerBL = new THREE.Mesh(cornerColGeo, wallMat);
-  cornerBL.position.set(-18.3, 6.125, -15.4);
-  const cornerBR = new THREE.Mesh(cornerColGeo, wallMat);
-  cornerBR.position.set(18.3, 6.125, -15.4);
+  // Center back plaster pier (X in [-5.4, +5.4], Y in [+0.35, +11.4]) backing Whiteboard, Neon & Light Switch!
+  const centerBackPier = new THREE.Mesh(new THREE.BoxGeometry(10.8, 11.05, 0.62), wallMat);
+  centerBackPier.position.set(0, 5.875, -15.5);
+  // Corner structural columns flanking the open panoramic glass bays
+  const cornerColGeo = new THREE.BoxGeometry(0.85, 11.05, 0.85);
+  const cornerBL = new THREE.Mesh(cornerColGeo, slimFrameMat);
+  cornerBL.position.set(-18.35, 5.875, -15.4);
+  const cornerBR = new THREE.Mesh(cornerColGeo, slimFrameMat);
+  cornerBR.position.set(18.35, 5.875, -15.4);
   group.add(centerBackPier, cornerBL, cornerBR);
 
-  // Panoramic back-left & back-right Kowloon Veranda Window frames (Y in [+0.85, +11.3])
-  const backSillLedge = new THREE.Mesh(new THREE.BoxGeometry(37.6, 0.24, 0.92), wainscotMat);
-  backSillLedge.position.set(0, 0.88, -15.35);
-  const backTopBeam = new THREE.Mesh(new THREE.BoxGeometry(37.6, 0.34, 0.56), wainscotMat);
-  backTopBeam.position.set(0, 11.3, -15.45);
-  const backBrassLow = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.09, 0.16), clerestoryBrassMat);
-  const backBrassLowL = backBrassLow;
-  backBrassLowL.position.set(-11.7, 3.15, -15.38);
-  const backBrassLowR = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.09, 0.16), clerestoryBrassMat);
-  backBrassLowR.position.set(11.7, 3.15, -15.38);
-  const backBrassHighL = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.09, 0.16), clerestoryBrassMat);
-  backBrassHighL.position.set(-11.7, 7.2, -15.38);
-  const backBrassHighR = new THREE.Mesh(new THREE.BoxGeometry(12.6, 0.09, 0.16), clerestoryBrassMat);
-  backBrassHighR.position.set(11.7, 7.2, -15.38);
-  group.add(
-    backSillLedge,
-    backTopBeam,
-    backBrassLowL,
-    backBrassLowR,
-    backBrassHighL,
-    backBrassHighR,
-  );
+  // Panoramic back-left & back-right Floor-to-Ceiling Penthouse Window Sills & Header (ZERO eye-level bars!)
+  const backSillLedge = new THREE.Mesh(new THREE.BoxGeometry(37.6, 0.18, 0.88), wainscotMat);
+  backSillLedge.position.set(0, 0.42, -15.35);
+  const backBrassTrim = new THREE.Mesh(new THREE.BoxGeometry(37.4, 0.04, 0.06), clerestoryBrassMat);
+  backBrassTrim.position.set(0, 0.53, -15.05);
+  const backTopBeam = new THREE.Mesh(new THREE.BoxGeometry(37.6, 0.28, 0.52), slimFrameMat);
+  backTopBeam.position.set(0, 11.32, -15.45);
+  group.add(backSillLedge, backBrassTrim, backTopBeam);
 
-  // Vertical teak veranda mullions across the open left & right panoramic sky bays
-  const fullMullionGeo = new THREE.BoxGeometry(0.28, 10.45, 0.36);
-  for (const mx of [-14.0, -9.7, -5.45, 5.45, 9.7, 14.0]) {
-    const mullion = new THREE.Mesh(fullMullionGeo, wainscotMat);
-    mullion.position.set(mx, 6.08, -15.42);
+  // Ultra-slim dark-titanium architectural glass mullions ONLY at wide structural spans (crystal-clear skyline!)
+  const fullMullionGeo = new THREE.BoxGeometry(0.07, 10.9, 0.1);
+  for (const mx of [-11.8, -5.45, 5.45, 11.8]) {
+    const mullion = new THREE.Mesh(fullMullionGeo, slimFrameMat);
+    mullion.position.set(mx, 5.88, -15.42);
     group.add(mullion);
   }
 
-  // Left & Right Panoramic Side Veranda Galleries (open sky above y = 0.85!)
-  const sideSillGeo = new THREE.BoxGeometry(0.92, 0.24, 34.4);
-  const sideTopGeo = new THREE.BoxGeometry(0.56, 0.34, 34.4);
-  const sideBrassGeo = new THREE.BoxGeometry(0.16, 0.09, 34.0);
-  const sideMullionGeo = new THREE.BoxGeometry(0.36, 10.45, 0.28);
+  // Left & Right Panoramic Side Glass Galleries (open unobstructed skyline above y = 0.42!)
+  const sideSillGeo = new THREE.BoxGeometry(0.88, 0.18, 34.4);
+  const sideBrassTrimGeo = new THREE.BoxGeometry(0.06, 0.04, 34.2);
+  const sideTopGeo = new THREE.BoxGeometry(0.52, 0.28, 34.4);
+  const sideMullionGeo = new THREE.BoxGeometry(0.1, 10.9, 0.07);
   for (const sideX of [-18.45, 18.45]) {
     const sillB = new THREE.Mesh(sideSillGeo, wainscotMat);
-    sillB.position.set(sideX, 0.88, 1.5);
-    const topB = new THREE.Mesh(sideTopGeo, wainscotMat);
-    topB.position.set(sideX, 11.3, 1.5);
-    const brassLow = new THREE.Mesh(sideBrassGeo, clerestoryBrassMat);
-    brassLow.position.set(sideX, 3.15, 1.5);
-    const brassHigh = new THREE.Mesh(sideBrassGeo, clerestoryBrassMat);
-    brassHigh.position.set(sideX, 7.2, 1.5);
-    group.add(sillB, topB, brassLow, brassHigh);
-    for (const mz of [-11.5, -6.5, -1.5, 3.5, 8.5, 13.5]) {
-      const m = new THREE.Mesh(sideMullionGeo, wainscotMat);
-      m.position.set(sideX, 6.08, mz);
+    sillB.position.set(sideX, 0.42, 1.5);
+    const sillTrim = new THREE.Mesh(sideBrassTrimGeo, clerestoryBrassMat);
+    sillTrim.position.set(sideX > 0 ? sideX - 0.38 : sideX + 0.38, 0.53, 1.5);
+    const topB = new THREE.Mesh(sideTopGeo, slimFrameMat);
+    topB.position.set(sideX, 11.32, 1.5);
+    group.add(sillB, sillTrim, topB);
+    for (const mz of [-9.0, 1.5, 11.5]) {
+      const m = new THREE.Mesh(sideMullionGeo, slimFrameMat);
+      m.position.set(sideX, 5.88, mz);
       group.add(m);
     }
   }
+
+  // 2A-ROOF. Prominent 3D Rooftop Access Ladder RIGHT beside the whiteboard pier (x=-6.8, z=-14.65 — clearly visible from table!)
+  const ladderGroup = new THREE.Group();
+  const ladderRailMat = new THREE.MeshBasicMaterial({ color: 0xf4c562, fog: false });
+  const ladderRungMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, fog: false });
+  const ladderRailGeo = new THREE.CylinderGeometry(0.085, 0.085, 18.2, 8);
+  const ladderRungGeo = new THREE.CylinderGeometry(0.052, 0.052, 1.28, 8);
+  const railL = new THREE.Mesh(ladderRailGeo, ladderRailMat);
+  railL.position.set(-0.62, 4.9, 0);
+  const railR = new THREE.Mesh(ladderRailGeo, ladderRailMat);
+  railR.position.set(0.62, 4.9, 0);
+  ladderGroup.add(railL, railR);
+  for (let i = 0; i < 20; i += 1) {
+    const rung = new THREE.Mesh(ladderRungGeo, ladderRungMat);
+    rung.rotation.z = Math.PI / 2;
+    rung.position.set(0, -3.5 + i * 0.88, 0);
+    ladderGroup.add(rung);
+  }
+  // Glowing ROOFTOP LADDER placard mounted right on the ladder at eye level!
+  const ladderSignCanvas = document.createElement('canvas');
+  ladderSignCanvas.width = 256;
+  ladderSignCanvas.height = 80;
+  const lsCtx = ladderSignCanvas.getContext('2d')!;
+  lsCtx.fillStyle = '#0c1322';
+  lsCtx.fillRect(0, 0, 256, 80);
+  lsCtx.strokeStyle = '#38bdf8';
+  lsCtx.lineWidth = 6;
+  lsCtx.strokeRect(4, 4, 248, 72);
+  lsCtx.fillStyle = '#f8fafc';
+  lsCtx.font = '800 28px system-ui, sans-serif';
+  lsCtx.textAlign = 'center';
+  lsCtx.textBaseline = 'middle';
+  lsCtx.fillText('🪜 ROOFTOP [E]', 128, 42);
+  const ladderSignTex = new THREE.CanvasTexture(ladderSignCanvas);
+  ladderSignTex.colorSpace = THREE.SRGBColorSpace;
+  disposableTextures.push(ladderSignTex);
+  const ladderSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.4, 0.75),
+    new THREE.MeshBasicMaterial({ map: ladderSignTex, fog: false }),
+  );
+  ladderSign.position.set(0, 2.8, 0.18);
+  ladderGroup.add(ladderSign);
+  ladderGroup.position.set(-6.8, 0, -14.65);
+  group.add(ladderGroup);
+
+  // Open Penthouse Rooftop Skydeck at y = 13.8 — ONLY visible during Free Roam so seated cameras NEVER clip into a ceiling!
+  const roofDeckGroup = new THREE.Group();
+  const roofDeckMat = makeMat({ color: 0x1a1f28, roughness: 0.84, metalness: 0.12 });
+  const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(36.8, 0.24, 33.4), roofDeckMat);
+  roofDeck.position.set(0, 13.68, 1.3);
+  roofDeckGroup.add(roofDeck);
+  const roofBeaconGeo = new THREE.BoxGeometry(0.5, 0.18, 0.5);
+  const roofBeaconMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, fog: false });
+  const roofBeaconCorners: Array<[number, number]> = [
+    [-17.8, -14.9],
+    [17.8, -14.9],
+    [-17.8, 17.4],
+    [17.8, 17.4],
+  ];
+  for (const [bx, bz] of roofBeaconCorners) {
+    const b = new THREE.Mesh(roofBeaconGeo, roofBeaconMat);
+    b.position.set(bx, 13.88, bz);
+    roofDeckGroup.add(b);
+  }
+  roofDeckGroup.visible = false;
+  group.add(roofDeckGroup);
+
+  // Active Cartoon Skydivers dropping right past the panoramic windows when [K] is pressed!
+  interface BotSkydiver {
+    root: THREE.Group;
+    leftArm: THREE.Mesh;
+    rightArm: THREE.Mesh;
+    chute: THREE.Group;
+    age: number;
+    startX: number;
+    startZ: number;
+    vx: number;
+    vz: number;
+    spinSpeed: number;
+  }
+  const activeSkydivers: BotSkydiver[] = [];
+  let skydiveSideFlip = 0;
 
   // 2B. Freeroam-Only South Wall / Exit Sign / No-Flip Poster / Open-Sky Skylight Frame (lazy-built ONLY when walking!)
   let freeroamShellBuilt = false;
@@ -570,22 +745,26 @@ export function createParlorWorld(options?: {
     group.add(neonGlowLight);
   }
 
-  // 3B. BIG SHARED INTERACTIVE WHITEBOARD ON BACK WALL (Mathematically framed BELOW top opponent HUD pill!)
-  const wbScale = isPotato ? 0.5 : 1;
+  // 3B. CRYSTAL-CLEAR 2048x1024 SHARED INTERACTIVE WHITEBOARD ON BACK WALL!
+  const wbScale = isPotato ? 1 : 2;
   const wbCanvas = document.createElement('canvas');
   wbCanvas.width = Math.round(1024 * wbScale);
   wbCanvas.height = Math.round(512 * wbScale);
   const wbCtx = wbCanvas.getContext('2d')!;
-  if (wbScale !== 1) wbCtx.scale(wbScale, wbScale);
+  wbCtx.scale(wbScale, wbScale);
   const wbTex = new THREE.CanvasTexture(wbCanvas);
   wbTex.colorSpace = THREE.SRGBColorSpace;
+  wbTex.generateMipmaps = true;
+  wbTex.minFilter = THREE.LinearMipmapLinearFilter;
+  wbTex.magFilter = THREE.LinearFilter;
+  wbTex.anisotropy = isPotato ? 4 : 16;
   disposableTextures.push(wbTex);
 
   const drawSingleStroke = (s: WhiteboardStroke) => {
     if (s.stamp && s.points[0]) {
       const [nx, ny] = s.points[0];
       wbCtx.save();
-      wbCtx.font = `900 ${Math.round(44 + s.width * 3)}px "Noto Serif TC", "Apple Color Emoji", sans-serif`;
+      wbCtx.font = `900 ${Math.round(48 + s.width * 3.2)}px "Noto Serif TC", "Apple Color Emoji", sans-serif`;
       wbCtx.textAlign = 'center';
       wbCtx.textBaseline = 'middle';
       wbCtx.fillStyle = s.color;
@@ -597,7 +776,7 @@ export function createParlorWorld(options?: {
     wbCtx.save();
     wbCtx.strokeStyle = s.color;
     wbCtx.fillStyle = s.color;
-    wbCtx.lineWidth = Math.max(3, s.width * 1.45);
+    wbCtx.lineWidth = Math.max(3.6, s.width * 1.65);
     wbCtx.lineCap = 'round';
     wbCtx.lineJoin = 'round';
     if (s.points.length === 1) {
@@ -608,9 +787,13 @@ export function createParlorWorld(options?: {
     } else {
       wbCtx.beginPath();
       wbCtx.moveTo(s.points[0]![0] * 1024, s.points[0]![1] * 512);
-      for (let i = 1; i < s.points.length; i += 1) {
-        wbCtx.lineTo(s.points[i]![0] * 1024, s.points[i]![1] * 512);
+      for (let i = 1; i < s.points.length - 1; i += 1) {
+        const xc = ((s.points[i]![0] + s.points[i + 1]![0]) * 0.5) * 1024;
+        const yc = ((s.points[i]![1] + s.points[i + 1]![1]) * 0.5) * 512;
+        wbCtx.quadraticCurveTo(s.points[i]![0] * 1024, s.points[i]![1] * 512, xc, yc);
       }
+      const last = s.points[s.points.length - 1]!;
+      wbCtx.lineTo(last[0] * 1024, last[1] * 512);
       wbCtx.stroke();
     }
     wbCtx.restore();
@@ -620,17 +803,25 @@ export function createParlorWorld(options?: {
     strokes: readonly WhiteboardStroke[],
     liveStroke?: WhiteboardStroke | null,
   ) => {
-    // Warm bone-parchment parlor whiteboard (crisp & readable without glowing like a white searchlight!)
+    // Crisp high-contrast porcelain dry-erase whiteboard surface (readable from across the table!)
     const grad = wbCtx.createLinearGradient(0, 0, 0, 512);
-    grad.addColorStop(0, '#ded6c5');
-    grad.addColorStop(1, '#ccc2ae');
+    grad.addColorStop(0, '#fcfaf4');
+    grad.addColorStop(1, '#f0eadc');
     wbCtx.fillStyle = grad;
     wbCtx.fillRect(0, 0, 1024, 512);
 
+    // Subtle crisp dot-grid for clean writing & drawing
+    wbCtx.fillStyle = 'rgba(38, 28, 18, 0.06)';
+    for (let gy = 56; gy < 472; gy += 36) {
+      for (let gx = 40; gx < 996; gx += 36) {
+        wbCtx.fillRect(gx, gy, 2, 2);
+      }
+    }
+
     // Hairline inlaid brass border
-    wbCtx.strokeStyle = 'rgba(138, 102, 48, 0.35)';
-    wbCtx.lineWidth = 3;
-    wbCtx.strokeRect(16, 16, 992, 480);
+    wbCtx.strokeStyle = 'rgba(138, 102, 48, 0.45)';
+    wbCtx.lineWidth = 3.5;
+    wbCtx.strokeRect(14, 14, 996, 484);
 
     if (whiteboardMode === 'poker' && strokes.length === 0 && !liveStroke) {
       wbCtx.fillStyle = '#5c1816';
@@ -704,14 +895,14 @@ export function createParlorWorld(options?: {
   wbBackFrame.position.z = -0.06;
   const wbSurfaceMat = new THREE.MeshStandardMaterial({
     map: wbTex,
-    roughness: 0.58,
+    roughness: 0.36,
     metalness: 0.02,
     emissive: 0xffffff,
     emissiveMap: wbTex,
-    emissiveIntensity: isRich ? 0.16 : 0.24,
+    emissiveIntensity: isRich ? 0.34 : 0.42,
     fog: false,
   });
-  const whiteboardMesh = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 2.02), wbSurfaceMat);
+  const whiteboardMesh = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 2.15), wbSurfaceMat);
   whiteboardMesh.position.z = 0.07;
   whiteboardMesh.userData.parlorAction = 'whiteboard';
   wbBackFrame.userData.parlorAction = 'whiteboard';
@@ -745,13 +936,13 @@ export function createParlorWorld(options?: {
   // Always paint default whiteboard content immediately so it is NEVER an unpainted black slab!
   paintWhiteboard([], null);
 
-  // Warm overhead whiteboard lamp on BOTH High & Balanced; soft self-lit emissive keeps it crisp on Potato!
-  const wbLamp = isRich ? new THREE.PointLight(0xffdfb8, 1.35, 18, 1.6) : null;
+  // Bright warm gallery lamp illuminating the whiteboard cleanly on BOTH High & Balanced!
+  const wbLamp = isRich ? new THREE.PointLight(0xfff1dc, 2.25, 20, 1.45) : null;
   if (wbLamp) {
-    wbLamp.position.set(0, 4.9, -12.4);
+    wbLamp.position.set(0, 4.9, -12.2);
     group.add(wbLamp);
   } else {
-    wbSurfaceMat.emissiveIntensity = 0.24;
+    wbSurfaceMat.emissiveIntensity = 0.44;
   }
 
   // 3C. Two Parlor Side Tables + Physical Draggable & Throwable Room Props (shared geometries!)
@@ -849,13 +1040,17 @@ export function createParlorWorld(options?: {
   };
   let hoveredPropId: string | null = null;
 
-  // 4. Two Swaying Red Silk Parlor Lanterns (silhouetted right inside the panoramic sunset windows!)
+  // 4. Two Swaying Red Silk Parlor Lanterns (ribbed glowing silk silhouetted inside the veranda windows!)
   const lanterns: THREE.Group[] = [];
+  const lanternSilkTex = createLanternSilkTexture();
+  disposableTextures.push(lanternSilkTex);
   const lanternRedMat = makeMat({
-    color: 0xcc221a,
-    emissive: 0xff3b18,
-    emissiveIntensity: 1.25,
-    roughness: 0.42,
+    map: lanternSilkTex,
+    color: 0xffffff,
+    emissive: 0xff5422,
+    emissiveMap: lanternSilkTex,
+    emissiveIntensity: 1.18,
+    roughness: 0.44,
   });
   const brassMat = makeMat({ color: 0xd9ad52, roughness: 0.24, metalness: 0.90, envMapIntensity: 1.25 });
   const lanternCordGeo = new THREE.CylinderGeometry(0.04, 0.04, 2.2, 6);
@@ -1166,6 +1361,56 @@ export function createParlorWorld(options?: {
       excaliburRing.position.set(ex, 0.12, ez);
     },
 
+    triggerBotSkydive(coatHex = 0x2563eb) {
+      const sideSign = skydiveSideFlip % 2 === 0 ? -1 : 1;
+      skydiveSideFlip += 1;
+      const root = new THREE.Group();
+      const skinMat = new THREE.MeshBasicMaterial({ color: 0xf1c29b, fog: false });
+      const coatMat = new THREE.MeshBasicMaterial({ color: coatHex, fog: false });
+      const shadeMat = new THREE.MeshBasicMaterial({ color: 0x111827, fog: false });
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 1.25, 10), coatMat);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.46, 12, 10), skinMat);
+      head.position.y = 0.95;
+      const shades = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.18, 0.24), shadeMat);
+      shades.position.set(0, 0.98, 0.36);
+      const armGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.92, 6);
+      const leftArm = new THREE.Mesh(armGeo, coatMat);
+      leftArm.position.set(-0.58, 0.32, 0);
+      leftArm.rotation.z = 1.9;
+      const rightArm = new THREE.Mesh(armGeo, coatMat);
+      rightArm.position.set(0.58, 0.32, 0);
+      rightArm.rotation.z = -1.9;
+
+      // Neon-gold cartoon parachute canopy (pops open halfway down outside the window!)
+      const chute = new THREE.Group();
+      const canopy = new THREE.Mesh(
+        new THREE.SphereGeometry(1.65, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+        new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide, fog: false }),
+      );
+      canopy.position.y = 2.65;
+      chute.add(canopy);
+      chute.scale.setScalar(0.01);
+      chute.visible = false;
+
+      root.add(body, head, shades, leftArm, rightArm, chute);
+      const startX = sideSign * (8.4 + (skydiveSideFlip % 3) * 1.6);
+      const startZ = -17.8;
+      root.position.set(startX, 12.2, startZ);
+      group.add(root);
+      activeSkydivers.push({
+        root,
+        leftArm,
+        rightArm,
+        chute,
+        age: 0,
+        startX,
+        startZ,
+        vx: sideSign * 0.75,
+        vz: -1.65,
+        spinSpeed: sideSign * 4.2,
+      });
+    },
+
     update(nowMs, dtSec, state) {
       const t = nowMs * 0.001;
 
@@ -1216,6 +1461,7 @@ export function createParlorWorld(options?: {
       if (state.isFreeWalking) {
         ensureFreeroamShellBuilt(sharedChairAssets);
       }
+      roofDeckGroup.visible = Boolean(state.isFreeWalking);
       if (bottomChairNice) {
         bottomChairNice.visible = Boolean(state.isFreeWalking);
       }
@@ -1288,9 +1534,40 @@ export function createParlorWorld(options?: {
         excaliburMat.opacity = (1 - p) * 0.85;
         if (excaliburTimer === 0) excaliburRing.visible = false;
       }
+
+      // Animate cartoon skydiving bots dropping right past the panoramic windows!
+      for (let i = activeSkydivers.length - 1; i >= 0; i -= 1) {
+        const d = activeSkydivers[i]!;
+        d.age += dtSec;
+        const chuteOpen = d.age > 1.15;
+        const fallDist = chuteOpen
+          ? 0.5 * 14.5 * 1.15 * 1.15 + (d.age - 1.15) * 4.8
+          : 0.5 * 14.5 * d.age * d.age;
+        const curY = 12.2 - fallDist;
+        d.root.position.set(d.startX + d.vx * d.age, curY, d.startZ + d.vz * Math.min(d.age, 1.8));
+        d.leftArm.rotation.z = 2.0 + Math.sin(t * 22 + i) * 0.55;
+        d.rightArm.rotation.z = -2.0 - Math.sin(t * 22 + i) * 0.55;
+        if (chuteOpen) {
+          d.chute.visible = true;
+          const s = Math.min(1, (d.age - 1.15) * 4.5);
+          d.chute.scale.setScalar(s);
+          d.root.rotation.y += dtSec * 1.2;
+          d.root.rotation.z = Math.sin(t * 5 + i) * 0.22;
+        } else {
+          d.root.rotation.y += dtSec * d.spinSpeed;
+          d.root.rotation.x = Math.sin(d.age * 7) * 0.35;
+        }
+        if (curY < -10.5 || d.age > 6.5) {
+          group.remove(d.root);
+          activeSkydivers.splice(i, 1);
+        }
+      }
+
+      cyberSkyline.update(t, state.blackoutActive ? 1 : 0);
     },
 
     dispose() {
+      cyberSkyline.dispose();
       for (const tex of disposableTextures) {
         tex.dispose();
       }
