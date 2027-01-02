@@ -55,6 +55,15 @@ export interface PokerChaosEvent {
   timestamp: number;
 }
 
+export interface PokerChatMessage {
+  id: number;
+  senderName: string;
+  senderSeat: PokerSeatIndex | null;
+  isBot: boolean;
+  text: string;
+  timestamp: number;
+}
+
 export interface PokerRoomApiResponse {
   code: string;
   room: ClientPokerRoomState;
@@ -233,6 +242,7 @@ export function usePokerRoom({ roomCode, playerName, onChaosEvent }: UsePokerRoo
     roomCode ? 'connecting' : 'disconnected',
   );
   const [error, setError] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<PokerChatMessage[]>([]);
   const [musicError, setMusicError] = useState<string | null>(null);
   const [watchError, setWatchError] = useState<string | null>(null);
 
@@ -487,6 +497,18 @@ export function usePokerRoom({ roomCode, playerName, onChaosEvent }: UsePokerRoo
             );
             return;
           }
+          if (type === 'chat_message' && typeof msg.text === 'string') {
+            const incoming: PokerChatMessage = {
+              id: typeof msg.id === 'number' ? msg.id : Date.now(),
+              senderName: typeof msg.senderName === 'string' ? msg.senderName : 'Player',
+              senderSeat: typeof msg.senderSeat === 'number' ? (msg.senderSeat as PokerSeatIndex) : null,
+              isBot: Boolean(msg.isBot),
+              text: msg.text,
+              timestamp: typeof msg.timestamp === 'number' ? msg.timestamp : Date.now(),
+            };
+            setChatMessages((prev) => [...prev.slice(-59), incoming]);
+            return;
+          }
           if (type === 'chaos_event' && typeof msg.kind === 'string') {
             const ev: PokerChaosEvent = {
               id: typeof msg.id === 'number' ? msg.id : Date.now(),
@@ -704,6 +726,15 @@ export function usePokerRoom({ roomCode, playerName, onChaosEvent }: UsePokerRoo
     [sendRaw],
   );
 
+  const sendChat = useCallback(
+    (text: string) => {
+      const clean = text.trim().slice(0, 200);
+      if (!clean) return false;
+      return sendRaw({ type: 'chat_send', text: clean });
+    },
+    [sendRaw],
+  );
+
   // Full RoomMediaDock-compatible media callbacks
   const sendMusicSet = useCallback(
     (input: { url?: string; presetId?: AmbientPresetId; title?: string; source?: 'tab_stream' }) => {
@@ -792,6 +823,8 @@ export function usePokerRoom({ roomCode, playerName, onChaosEvent }: UsePokerRoo
     sendWhiteboardStroke,
     sendWhiteboardClear,
     sendChaosEvent,
+    chatMessages,
+    sendChat,
     sendMusicSet,
     sendMusicControl,
     sendMusicStreamRequest,

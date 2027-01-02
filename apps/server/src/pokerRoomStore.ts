@@ -362,6 +362,50 @@ export class PokerRoomStore {
     };
   }
 
+  updateGuestNameAcrossRooms(guestId: string, rawName: string): void {
+    const clean = this.cleanName(rawName, 'Player');
+    for (const room of this.rooms.values()) {
+      let changed = false;
+      for (const s of room.seats) {
+        if (!s.isBot && s.guestId === guestId && s.name !== clean) {
+          s.name = clean;
+          const tp = room.table.players[s.seat];
+          if (tp) tp.name = clean;
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.broadcastRoom(room);
+      }
+    }
+  }
+
+  broadcastChat(code: string, sender: GuestSession, rawText: string): boolean {
+    const room = this.rooms.get(code.toUpperCase());
+    if (!room) return false;
+    const text = rawText.trim().slice(0, 200);
+    if (!text) return false;
+    const senderSeat = this.findSeatIndex(room, sender.guestId);
+    const payload = JSON.stringify({
+      type: 'chat_message',
+      id: Date.now() + Math.floor(Math.random() * 1000),
+      senderName: sender.name,
+      senderSeat,
+      isBot: false,
+      text,
+      timestamp: Date.now(),
+    });
+    for (const ws of room.sockets.keys()) {
+      if (ws.readyState !== 1) continue;
+      try {
+        ws.send(payload);
+      } catch {
+        // ignore closed socket
+      }
+    }
+    return true;
+  }
+
   private broadcastRoom(room: PokerRoomRecord): void {
     for (const [ws, guestId] of room.sockets.entries()) {
       if (ws.readyState !== 1) continue;

@@ -57,7 +57,7 @@ export function getApiBaseUrl(): string {
   // Vercel rewrites unknown paths to index.html, so API calls silently receive
   // the app shell when VITE_API_URL is missing. Keep the public deployment usable
   // with the same shared server used by Mahjong rooms and poker rooms.
-  if (typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')) {
+  if (typeof window !== 'undefined' && window.location?.hostname?.endsWith('.vercel.app')) {
     return VERCEL_API_FALLBACK;
   }
   return '';

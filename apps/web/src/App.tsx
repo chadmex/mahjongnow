@@ -658,6 +658,7 @@ function MahjongNowApp({
             playerName={guestName}
             roomCode={pokerRoomCode}
             onEnterPokerRoom={navigateToPokerRoom}
+            onUpdatePlayerName={handleUpdateGuestName}
             onGoHome={navigateHome}
           />
         </Suspense>

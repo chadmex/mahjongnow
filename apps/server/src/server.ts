@@ -317,6 +317,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
       sessions.updateAvatarStyle(session.token, request.body.avatarStyle);
     }
     rooms.updateGuestNameAcrossRooms(session);
+    pokerRooms.updateGuestNameAcrossRooms(session.guestId, session.name);
     return {
       guestId: session.guestId,
       name: session.name,
@@ -1567,6 +1568,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
               points?: unknown;
               stamp?: string;
             };
+            text?: string;
             event?: unknown;
           };
 
@@ -1624,6 +1626,11 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
             if (!res.ok) {
               socket.send(JSON.stringify({ type: 'poker_error', error: res.error }));
             }
+            return;
+          }
+
+          if (parsed.type === 'chat_send' && typeof parsed.text === 'string') {
+            pokerRooms.broadcastChat(roomCode, session, parsed.text);
             return;
           }
 

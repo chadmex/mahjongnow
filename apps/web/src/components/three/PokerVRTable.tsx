@@ -126,6 +126,7 @@ interface PokerVRTableProps {
   playerName: string;
   roomCode?: string | null;
   onEnterPokerRoom?: (code: string) => void;
+  onUpdatePlayerName?: (name: string) => Promise<void> | void;
   onGoHome: () => void;
 }
 
@@ -735,6 +736,7 @@ export function PokerVRTable({
   playerName,
   roomCode = null,
   onEnterPokerRoom,
+  onUpdatePlayerName,
   onGoHome,
 }: PokerVRTableProps) {
   const { prefs, updatePrefs } = useTheme();
@@ -852,6 +854,14 @@ export function PokerVRTable({
   const [soloWbStrokes, setSoloWbStrokes] = useState<WhiteboardStroke[]>([]);
   const [liveWbStroke, setLiveWbStroke] = useState<WhiteboardStroke | null>(null);
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState(playerName || 'You');
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatInput, setChatInput] = useState('');
+  const [soloChat, setSoloChat] = useState<Array<{ id: number; senderName: string; isBot: boolean; text: string }>>([]);
+  const [unreadChat, setUnreadChat] = useState(0);
+  const [turnSecLeft, setTurnSecLeft] = useState(20);
+  const turnAutoActedRef = useRef<string>('');
   const [toastMsg, setToastMsg] = useState<{ text: string; isError?: boolean } | null>(null);
   const [voiceBridge, setVoiceBridge] = useState<RoomVoiceBridge>({
     speakingGuestIds: new Set<string>(),
@@ -1621,6 +1631,75 @@ export function PokerVRTable({
       setInviteBusy(false);
     }
   }, [inviteBusy, onEnterPokerRoom, playerName, showToast]);
+
+  const allChatMessages = isMultiplayer ? mp.chatMessages : soloChat;
+  const prevChatCountRef = useRef(0);
+  useEffect(() => {
+    if (allChatMessages.length > prevChatCountRef.current && !chatOpen) {
+      setUnreadChat((u) => Math.min(99, u + (allChatMessages.length - prevChatCountRef.current)));
+    }
+    prevChatCountRef.current = allChatMessages.length;
+  }, [allChatMessages.length, chatOpen]);
+
+  const handleSaveName = useCallback(async () => {
+    const clean = nameDraft.trim().slice(0, 20);
+    setEditingName(false);
+    if (!clean) return;
+    soundEngine.playSelect();
+    setSoloTable((prev) => ({
+      ...prev,
+      players: prev.players.map((pl, idx) => (idx === 0 ? { ...pl, name: clean } : pl)),
+    }));
+    try {
+      await onUpdatePlayerName?.(clean);
+      showToast(`Name updated to ${clean}`);
+    } catch {
+      showToast(`Name updated to ${clean}`);
+    }
+  }, [nameDraft, onUpdatePlayerName, showToast]);
+
+  const handleSendPokerChat = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      const text = chatInput.trim().slice(0, 200);
+      if (!text) return;
+      setChatInput('');
+      soundEngine.playSelect();
+      if (isMultiplayer) {
+        mp.sendChat(text);
+      } else {
+        setSoloChat((prev) => [
+          ...prev.slice(-49),
+          { id: Date.now(), senderName: playerName || 'You', isBot: false, text },
+        ]);
+      }
+    },
+    [chatInput, isMultiplayer, mp, playerName],
+  );
+
+  // 20-second Poker action shot-clock countdown + safe auto-Check/Fold on timeout!
+  useEffect(() => {
+    if (table.street === 'showdown' || table.isAllInRunout || table.actionSeat === null) {
+      setTurnSecLeft(20);
+      return;
+    }
+    const turnKey = `${table.handNumber}-${table.street}-${table.actionSeat}`;
+    setTurnSecLeft(20);
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      const rem = Math.max(0, 20 - Math.floor((Date.now() - startedAt) / 1000));
+      setTurnSecLeft(rem);
+      if (rem === 0 && table.actionSeat === 0 && turnAutoActedRef.current !== turnKey) {
+        turnAutoActedRef.current = turnKey;
+        const meNow = tableRef.current.players[0];
+        if (meNow && !meNow.folded && !meNow.allIn) {
+          const legalNow = getLegalPokerActions(tableRef.current, 0);
+          handlePlayerAction(legalNow.canCheck ? 'check' : 'fold');
+        }
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [table.handNumber, table.street, table.actionSeat, table.isAllInRunout, handlePlayerAction]);
 
   const handleCopyInviteLink = useCallback(async () => {
     if (!roomCode) return;
@@ -4429,6 +4508,17 @@ export function PokerVRTable({
               >
                 <div className="pk-seat-badge__head">
                   <span className="pk-seat-badge__name">{p.name}</span>
+                  <span
+                    className={`pk-role-pill ${
+                      isMultiplayer && mpRoom && mpRoom.seats[serverSeat] && !mpRoom.seats[serverSeat]!.isBot
+                        ? 'is-human'
+                        : 'is-bot'
+                    }`}
+                  >
+                    {isMultiplayer && mpRoom && mpRoom.seats[serverSeat] && !mpRoom.seats[serverSeat]!.isBot
+                      ? 'LIVE'
+                      : 'BOT'}
+                  </span>
                   <div className="pk-seat-badge__head-right">
                     <span className="pk-seat-badge__chips">${p.chips.toLocaleString()}</span>
                     <button
@@ -4446,6 +4536,11 @@ export function PokerVRTable({
                   {table.dealerSeat === seatIdx && <span className="pk-tag pk-tag--dealer">D</span>}
                   {table.smallBlindSeat === seatIdx && <span className="pk-tag pk-tag--blind">SB</span>}
                   {table.bigBlindSeat === seatIdx && <span className="pk-tag pk-tag--blind">BB</span>}
+                  {isActing && table.street !== 'showdown' && (
+                    <span className={`pk-countdown-pill ${turnSecLeft <= 5 ? 'is-urgent' : turnSecLeft <= 8 ? 'is-warn' : ''}`}>
+                      ⏱ {turnSecLeft}s
+                    </span>
+                  )}
                   {p.lastActionLabel && (
                     <span className={`pk-tag ${p.allIn ? 'pk-tag--allin' : 'pk-tag--action'}`}>
                       {p.lastActionLabel}
@@ -4548,7 +4643,39 @@ export function PokerVRTable({
               </div>
               <div className="pk-hand-meta">
                 <div className="pk-hand-meta__top">
-                  <span>{me.name}</span>
+                  {editingName ? (
+                    <form
+                      className="pk-name-inline-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleSaveName();
+                      }}
+                    >
+                      <input
+                        type="text"
+                        value={nameDraft}
+                        maxLength={20}
+                        autoFocus
+                        onChange={(e) => setNameDraft(e.target.value)}
+                        onBlur={() => void handleSaveName()}
+                        aria-label="Edit your display name"
+                      />
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      className="pk-name-edit-btn"
+                      onClick={() => {
+                        setNameDraft(me.name);
+                        setEditingName(true);
+                      }}
+                      title="Tap to change your display name"
+                    >
+                      <span>{me.name}</span>
+                      <span className="pk-name-edit-btn__ico" aria-hidden="true">✏️</span>
+                    </button>
+                  )}
+                  <span className="pk-role-pill is-human">YOU</span>
                   {table.dealerSeat === 0 && <span className="pk-tag pk-tag--dealer">D</span>}
                   {table.smallBlindSeat === 0 && <span className="pk-tag pk-tag--blind">SB</span>}
                   {table.bigBlindSeat === 0 && <span className="pk-tag pk-tag--blind">BB</span>}
@@ -4557,8 +4684,20 @@ export function PokerVRTable({
                       {winStreak >= 3 ? `👑 ${winStreak}× ON FIRE` : `🔥 ${winStreak}× STREAK`}
                     </span>
                   )}
-                  {isMyTurn && <span className="pk-tag pk-tag--turn">YOUR TURN</span>}
+                  {isMyTurn && (
+                    <span className={`pk-countdown-pill ${turnSecLeft <= 5 ? 'is-urgent' : turnSecLeft <= 8 ? 'is-warn' : ''}`}>
+                      YOUR TURN · {turnSecLeft}s
+                    </span>
+                  )}
                 </div>
+                {isMyTurn && (
+                  <div className="pk-countdown-bar" aria-hidden="true">
+                    <div
+                      className={`pk-countdown-bar__fill ${turnSecLeft <= 5 ? 'is-urgent' : turnSecLeft <= 8 ? 'is-warn' : ''}`}
+                      style={{ width: `${(turnSecLeft / 20) * 100}%` }}
+                    />
+                  </div>
+                )}
                 <div className="pk-hand-meta__chips-row">
                   <span className="pk-hand-meta__chips">${me.chips.toLocaleString()}</span>
                   {table.community.length > 0 && (
@@ -4787,7 +4926,7 @@ export function PokerVRTable({
                 <div className="pk-action-row">
                   <span className="pk-pill">
                     {table.actionSeat !== null
-                      ? `${table.players[table.actionSeat]?.name ?? 'Opponent'} is thinking…`
+                      ? `${table.players[table.actionSeat]?.name ?? 'Opponent'} is thinking… (${turnSecLeft}s)`
                       : 'Dealing board…'}
                   </span>
                   {!isMultiplayer && me.folded && (
@@ -4805,6 +4944,64 @@ export function PokerVRTable({
               )}
             </div>
           </div>
+        </div>
+
+        {/* Compact Floating Table Chat Bar (works live in multiplayer + solo) */}
+        <div className="pk-chat-dock">
+          {chatOpen ? (
+            <div className="pk-chat-panel" role="dialog" aria-label="Table Chat">
+              <div className="pk-chat-panel__head">
+                <span>💬 Table Chat</span>
+                <button
+                  type="button"
+                  className="pk-chat-panel__close"
+                  onClick={() => setChatOpen(false)}
+                  aria-label="Close chat"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="pk-chat-panel__list">
+                {allChatMessages.length === 0 ? (
+                  <div className="pk-chat-panel__empty">No messages yet — say hi!</div>
+                ) : (
+                  allChatMessages.map((m) => (
+                    <div key={m.id} className="pk-chat-msg">
+                      <span className={`pk-role-pill ${m.isBot ? 'is-bot' : 'is-human'}`}>
+                        {m.isBot ? 'BOT' : 'LIVE'}
+                      </span>
+                      <span className="pk-chat-msg__who">{m.senderName}:</span>
+                      <span>{m.text}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+              <form className="pk-chat-panel__form" onSubmit={handleSendPokerChat}>
+                <input
+                  type="text"
+                  value={chatInput}
+                  maxLength={200}
+                  placeholder="Type a message…"
+                  onChange={(e) => setChatInput(e.target.value)}
+                />
+                <button type="submit">Send</button>
+              </form>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="pk-chat-fab"
+              onClick={() => {
+                setChatOpen(true);
+                setUnreadChat(0);
+              }}
+              title="Open Table Chat"
+              aria-label="Open Table Chat"
+            >
+              💬
+              {unreadChat > 0 && <span className="pk-chat-fab__badge">{unreadChat}</span>}
+            </button>
+          )}
         </div>
 
         {/* Multiplayer Self Camera Bubble (Solo mode mounts its own inside PokerParlorMediaDock) */}
