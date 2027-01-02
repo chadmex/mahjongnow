@@ -1613,13 +1613,7 @@ export function PokerVRTable({
         msg.toLowerCase().includes('failed to fetch') ||
         msg.includes('Unexpected server response');
       if (isOfflineBackend) {
-        const fallbackUrl = `${window.location.origin}/poker`;
-        try {
-          await navigator.clipboard.writeText(fallbackUrl);
-          showToast('Poker link copied! Set VITE_API_URL on Vercel for live multiplayer rooms.');
-        } catch {
-          showToast(`Share ${fallbackUrl} (set VITE_API_URL on Vercel for live rooms)`);
-        }
+        showToast('Poker rooms could not connect. Please try again in a moment.', true);
       } else {
         showToast(msg || 'Unable to create poker room.', true);
       }

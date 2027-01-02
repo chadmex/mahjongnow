@@ -47,11 +47,20 @@ export interface WalletOverviewResponse {
 
 const SESSION_HEADER = 'x-mahjongnow-session';
 const FALLBACK_TOKEN_KEY = 'mahjongnow:cross-origin-sid';
+const VERCEL_API_FALLBACK = 'https://mahjongnow-server.onrender.com';
 
 /** Base URL for the hosted Fastify game server when deployed separately (e.g. Vercel -> Render) */
 export function getApiBaseUrl(): string {
   const raw = (import.meta.env.VITE_API_URL as string | undefined)?.trim() ?? '';
-  return raw.replace(/\/+$/, '');
+  if (raw) return raw.replace(/\/+$/, '');
+
+  // Vercel rewrites unknown paths to index.html, so API calls silently receive
+  // the app shell when VITE_API_URL is missing. Keep the public deployment usable
+  // with the same shared server used by Mahjong rooms and poker rooms.
+  if (typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')) {
+    return VERCEL_API_FALLBACK;
+  }
+  return '';
 }
 
 export function isCrossOriginApi(): boolean {
