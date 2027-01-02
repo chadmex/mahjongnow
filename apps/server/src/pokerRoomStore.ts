@@ -46,6 +46,23 @@ export interface ClientPokerRoomState {
   whiteboardStrokes: WhiteboardStroke[];
 }
 
+export interface PublicPokerRoomSummary {
+  code: string;
+  highRoller: boolean;
+  smallBlind: number;
+  bigBlind: number;
+  handNumber: number;
+  pot: number;
+  street: string;
+  humanCount: number;
+  botCount: number;
+  maxSeats: number;
+  spectatorCount: number;
+  viewerInRoom: boolean;
+  canTakeBotSeat: boolean;
+  seats: Array<{ seat: number; name: string; isBot: boolean; connected: boolean }>;
+}
+
 export interface PokerRoomStoreOptions {
   botDelayMs?: number;
   foldedBotDelayMs?: number;
@@ -287,6 +304,37 @@ export class PokerRoomStore {
       clearTimeout(room.stepTimer);
       room.stepTimer = null;
     }
+  }
+
+  listPublicRooms(viewerGuestId?: string): PublicPokerRoomSummary[] {
+    const out: PublicPokerRoomSummary[] = [];
+    for (const room of this.rooms.values()) {
+      const humanCount = room.seats.filter((s) => !s.isBot && s.guestId !== null).length;
+      const botCount = room.seats.filter((s) => s.isBot).length;
+      const viewerInRoom = Boolean(viewerGuestId && this.findSeatIndex(room, viewerGuestId) !== null);
+      out.push({
+        code: room.code,
+        highRoller: room.highRoller,
+        smallBlind: room.table.smallBlind,
+        bigBlind: room.table.bigBlind,
+        handNumber: room.table.handNumber,
+        pot: room.table.pot,
+        street: room.table.street,
+        humanCount,
+        botCount,
+        maxSeats: room.seats.length,
+        spectatorCount: room.spectators.size,
+        viewerInRoom,
+        canTakeBotSeat: botCount > 0,
+        seats: room.seats.map((s) => ({
+          seat: s.seat,
+          name: s.name,
+          isBot: s.isBot,
+          connected: s.connected,
+        })),
+      });
+    }
+    return out.sort((a, b) => b.humanCount - a.humanCount || b.handNumber - a.handNumber);
   }
 
   private projectRoom(room: PokerRoomRecord, viewerGuestId: string): ClientPokerRoomState {

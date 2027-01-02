@@ -94,21 +94,26 @@ async function pokerRequestJson<T>(path: string, init?: RequestInit): Promise<T>
   }
   const base = getApiBaseUrl();
   const url = base ? `${base}${path}` : path;
-  const res = await fetch(url, {
-    credentials: 'include',
-    ...init,
-    headers: {
-      ...headers,
-      ...(init?.headers as Record<string, string> | undefined),
-    },
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      credentials: 'include',
+      ...init,
+      headers: {
+        ...headers,
+        ...(init?.headers as Record<string, string> | undefined),
+      },
+    });
+  } catch {
+    throw new Error('BACKEND_UNAVAILABLE: Unable to reach the multiplayer poker server.');
+  }
   const text = await res.text();
   let data: Record<string, unknown> = {};
   if (text) {
     try {
       data = JSON.parse(text) as Record<string, unknown>;
     } catch {
-      throw new Error(`Unexpected server response (${res.status}).`);
+      throw new Error('BACKEND_UNAVAILABLE: Multiplayer poker API is not hosted on this domain.');
     }
   }
   if (!res.ok) {
@@ -163,6 +168,30 @@ function normalizePokerRoomResponse(
     },
     wsToken,
   };
+}
+
+export interface PublicPokerRoomSummary {
+  code: string;
+  highRoller: boolean;
+  smallBlind: number;
+  bigBlind: number;
+  handNumber: number;
+  pot: number;
+  street: string;
+  humanCount: number;
+  botCount: number;
+  maxSeats: number;
+  spectatorCount: number;
+  viewerInRoom: boolean;
+  canTakeBotSeat: boolean;
+  seats: Array<{ seat: number; name: string; isBot: boolean; connected: boolean }>;
+}
+
+export async function fetchLivePokerRooms(): Promise<{ rooms: PublicPokerRoomSummary[] }> {
+  const raw = await pokerRequestJson<{ rooms?: PublicPokerRoomSummary[] }>('/api/poker/rooms/public', {
+    method: 'GET',
+  });
+  return { rooms: Array.isArray(raw.rooms) ? raw.rooms : [] };
 }
 
 export async function createPokerRoom(

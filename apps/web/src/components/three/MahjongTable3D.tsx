@@ -1059,6 +1059,12 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     lastStompAt: 0,
     onRoof: false,
     freefalling: false,
+    coyoteTimer: 0,
+    jumpBuffer: 0,
+    landDip: 0,
+    landDipVel: 0,
+    strafeRoll: 0,
+    climbingDir: 0 as -1 | 0 | 1,
   });
   const [roamPrompt, setRoamPrompt] = useState<{ label: string; kind: 'whiteboard' | 'switch' | 'table' | 'window' | 'left' | 'top' | 'right' | 'ladder' | 'roof_down' } | null>(null);
   const roamPromptRef = useRef<typeof roamPrompt>(null);
@@ -1725,7 +1731,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         setIsFreeWalking((prev) => {
           const next = !prev;
           if (next) {
-            roamRef.current = { x: 0, y: 0.22, z: 10.6, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: -0.14, crouchBlend: 0, lastStompAt: 0, onRoof: false, freefalling: false };
+            roamRef.current = { x: 0, y: 0.22, z: 10.6, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: -0.14, crouchBlend: 0, lastStompAt: 0, onRoof: false, freefalling: false, coyoteTimer: 0, jumpBuffer: 0, landDip: 0, landDipVel: 0, strafeRoll: 0, climbingDir: 0 };
             onSendPresenceRef.current?.({
               activity: 'roaming',
               detail: 'Walking around room!',
@@ -1864,15 +1870,13 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     setIsSoftwareWebgl(gpuProbe.isSoftwareRenderer);
 
     const targetDpr = isPotato
-      ? gpuProbe.isSoftwareRenderer
-        ? Math.min(dprRaw, 1.0)
-        : Math.min(dprRaw, 1.1)
+      ? Math.min(dprRaw, 1.0)
       : isHigh
-        ? Math.min(dprRaw, 2.0)
-        : Math.min(dprRaw, coarse ? 1.35 : 1.5);
+        ? Math.min(dprRaw, coarse ? 1.35 : 1.5)
+        : Math.min(dprRaw, 1.25);
     renderer.setPixelRatio(targetDpr);
     renderer.shadowMap.enabled = isRich;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = isRich;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1937,31 +1941,25 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     const initialBack = TILE_BACK_PRESETS[prefs.tileBack];
     const sharedMats: SharedMaterials = isRich
       ? {
-          ivory: new THREE.MeshPhysicalMaterial({
-            color: 0xebe1ce,
+          ivory: new THREE.MeshStandardMaterial({
+            color: 0xefe6d5,
             roughnessMap: createIvoryRoughnessMap(),
-            roughness: 1.0,
-            metalness: 0.0,
-            clearcoat: isHigh ? 0.72 : 0.52,
-            clearcoatRoughness: 0.12,
-            envMapIntensity: 0.78,
+            roughness: 0.32,
+            metalness: 0.04,
+            envMapIntensity: 0.8,
           }),
-          ivoryDim: new THREE.MeshPhysicalMaterial({
+          ivoryDim: new THREE.MeshStandardMaterial({
             color: 0x9e9585,
-            roughness: 0.52,
-            metalness: 0.0,
-            clearcoat: 0.22,
-            clearcoatRoughness: 0.26,
-            envMapIntensity: 0.4,
+            roughness: 0.48,
+            metalness: 0.02,
+            envMapIntensity: 0.42,
           }),
-          back: new THREE.MeshPhysicalMaterial({
+          back: new THREE.MeshStandardMaterial({
             color: 0xffffff,
             map: getCachedTileBackTexture(initialBack.backTop, initialBack.backBottom),
-            roughness: 0.16,
-            metalness: 0.06,
-            clearcoat: isHigh ? 0.96 : 0.72,
-            clearcoatRoughness: 0.07,
-            envMapIntensity: 1.1,
+            roughness: 0.18,
+            metalness: 0.08,
+            envMapIntensity: 1.05,
           }),
         }
       : {
@@ -2003,10 +2001,10 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       keyDirLight.shadow.camera.far = 26;
       const smSize = isHigh ? 1024 : 512;
       keyDirLight.shadow.mapSize.set(smSize, smSize);
-      keyDirLight.shadow.bias = -0.00022;
+      keyDirLight.shadow.bias = -0.00024;
       keyDirLight.shadow.normalBias = 0.018;
-      keyDirLight.shadow.radius = isHigh ? 3.2 : 2.4;
-      keyDirLight.shadow.intensity = 0.85;
+      keyDirLight.shadow.radius = 2.0;
+      keyDirLight.shadow.intensity = 0.82;
     }
     scene.add(keyDirLight);
 
@@ -3325,17 +3323,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         Math.abs(targetPitchRef.current - smoothPitch) > 0.004;
 
       const elapsedMs = now - lastNow;
-      const minIntervalMs = isPotato
-        ? isSceneBusy
-          ? 32
-          : 84
-        : isHigh
-          ? isSceneBusy
-            ? 0
-            : 32
-          : isSceneBusy
-            ? 0
-            : 42;
+      // Keep native 60-144Hz frame pacing on High & Balanced so live city traffic, hover lift, and physics stay buttery smooth
+      const minIntervalMs = isPotato ? (isSceneBusy ? 32 : 68) : 0;
       if (minIntervalMs > 0 && elapsedMs < minIntervalMs) return;
 
       // Safe 1-Step FPS Watchdog: waits 6s for lazy shader compilation, ignores >400ms OS stalls,
@@ -3348,13 +3337,13 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         isSceneBusy &&
         now - loopStartedAt > 6000
       ) {
-        if (elapsedMs > 58 && elapsedMs < 400) {
-          if (now - slowWindowStart > 4000) {
+        if (elapsedMs > 46 && elapsedMs < 450) {
+          if (now - slowWindowStart > 3500) {
             slowWindowStart = now;
             slowActiveFrames = 0;
           }
           slowActiveFrames += 1;
-          if (slowActiveFrames >= 24) {
+          if (slowActiveFrames >= 14) {
             watchdogFired = true;
             watchdogSteppedDownRef.current = true;
             setRuntimeTierOverride('balanced');
@@ -3665,101 +3654,165 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         const isSprinting = (held.has('ShiftLeft') || held.has('ShiftRight')) && fwdInput > 0;
         const isCrouching = held.has('KeyC') || held.has('ControlLeft');
 
-        // Smooth FPS acceleration + ground friction (fluid movement, sprint boost & sneaky crouch!)
-        const maxSpeed = isCrouching ? 5.6 : isSprinting ? 15.8 : 10.4;
-        let desiredVx = 0;
-        let desiredVz = 0;
-        if (fwdInput !== 0 || strafeInput !== 0) {
-          const sinY = Math.sin(r.yaw);
-          const cosY = Math.cos(r.yaw);
-          let mx = -sinY * fwdInput + cosY * strafeInput;
-          let mz = -cosY * fwdInput - sinY * strafeInput;
-          const mLen = Math.hypot(mx, mz) || 1;
-          desiredVx = (mx / mLen) * maxSpeed;
-          desiredVz = (mz / mLen) * maxSpeed;
-        }
-        const accelRate = fwdInput !== 0 || strafeInput !== 0 ? 12.5 : 10.5;
-        const blend = Math.min(1, dtSec * accelRate);
-        r.vx += (desiredVx - r.vx) * blend;
-        r.vz += (desiredVz - r.vz) * blend;
-        if (r.onRoof) {
-          r.x = THREE.MathUtils.clamp(r.x + r.vx * dtSec, -24.5, 24.5);
-          r.z = THREE.MathUtils.clamp(r.z + r.vz * dtSec, -23.5, 24.5);
-        } else {
-          r.x = THREE.MathUtils.clamp(r.x + r.vx * dtSec, -16.4, 16.4);
-          r.z = THREE.MathUtils.clamp(r.z + r.vz * dtSec, -14.0, 16.4);
-        }
-
-        const horizSpeed = Math.hypot(r.vx, r.vz);
-        const stepInterval = isSprinting ? 205 : isCrouching ? 390 : 285;
-        if (horizSpeed > 1.2 && now - lastStepSoundRef.current > stepInterval && r.vy === 0 && !r.freefalling) {
-          lastStepSoundRef.current = now;
-          soundEngine.playFootstep();
-        }
-
-        // Rooftop Skydeck + Freefall Parachute Skydive & Desk Respawn!
-        const overRoofDeck = r.onRoof && Math.abs(r.x) <= 18.2 && r.z >= -15.3 && r.z <= 17.8;
-        if (r.onRoof && !overRoofDeck && !r.freefalling) {
-          r.freefalling = true;
-          soundEngine.playYeet();
-        }
-        const overTable = !r.onRoof && Math.abs(r.x) < 6.25 && Math.abs(r.z) < 6.25;
-        const floorY = r.freefalling ? -12.0 : r.onRoof ? 13.85 : overTable ? 1.85 : 0.22;
-        const prevVy = r.vy;
-        if (held.has('Space') && !r.freefalling && r.y <= floorY + 0.08) {
-          r.vy = isSprinting ? 10.4 : 9.4;
-          soundEngine.playYeet();
-        }
-        r.vy -= (r.freefalling ? 16.5 : 25.0) * dtSec;
-        r.y += r.vy * dtSec;
-
-        if (r.freefalling && r.y <= -8.2) {
-          // Parachute pops above the avenue & respawns you cleanly back at your Mahjong desk!
-          r.onRoof = false;
-          r.freefalling = false;
-          r.x = 0;
-          r.y = 0.22;
-          r.z = 10.6;
+        // Smooth animated ladder climb glide (no instant jarring teleport!)
+        let overTable = false;
+        let horizSpeed = 0;
+        if (r.climbingDir !== 0) {
           r.vx = 0;
-          r.vy = 0;
           r.vz = 0;
-          keysHeldRef.current.clear();
-          soundEngine.playSelect();
-          chaosSystemRef.current?.triggerRant('top', 'BACK AT THE DESK! SAFE LANDING 🪂');
-          setIsFreeWalking(false);
-        } else if (r.y <= floorY) {
-          if (overTable && prevVy < -4.2 && now - r.lastStompAt > 1200) {
-            r.lastStompAt = now;
-            chaosSystemRef.current?.triggerTableSlam();
-            chaosSystemRef.current?.triggerRant('top', 'OI GET OFF THE TABLE!!');
-            soundEngine.playBonk(1.25);
-          }
-          r.y = floorY;
           r.vy = 0;
+          const climbDamp = 1 - Math.exp(-14 * dtSec);
+          r.x += (-6.8 - r.x) * climbDamp;
+          const targetZ = r.climbingDir > 0 ? -12.0 : -11.5;
+          r.z += (targetZ - r.z) * climbDamp;
+          r.y += r.climbingDir * 9.8 * dtSec;
+          if (now - lastStepSoundRef.current > 195) {
+            lastStepSoundRef.current = now;
+            soundEngine.playFootstep();
+          }
+          if (r.climbingDir > 0 && r.y >= 13.85) {
+            r.y = 13.85;
+            r.onRoof = true;
+            r.climbingDir = 0;
+            r.landDipVel = -2.2;
+            soundEngine.playYeet();
+          } else if (r.climbingDir < 0 && r.y <= 0.22) {
+            r.y = 0.22;
+            r.onRoof = false;
+            r.climbingDir = 0;
+            r.landDipVel = -2.6;
+            soundEngine.playFootstep();
+          }
+        } else {
+          // Frame-rate-independent exponential FPS acceleration, crisp ground friction & air-control
+          const maxSpeed = isCrouching ? 5.8 : isSprinting ? 16.4 : 10.8;
+          let desiredVx = 0;
+          let desiredVz = 0;
+          if (fwdInput !== 0 || strafeInput !== 0) {
+            const sinY = Math.sin(r.yaw);
+            const cosY = Math.cos(r.yaw);
+            const mx = -sinY * fwdInput + cosY * strafeInput;
+            const mz = -cosY * fwdInput - sinY * strafeInput;
+            const mLen = Math.hypot(mx, mz) || 1;
+            desiredVx = (mx / mLen) * maxSpeed;
+            desiredVz = (mz / mLen) * maxSpeed;
+          }
+          const isGroundedPre = !r.freefalling && r.vy === 0;
+          const accelRate = isGroundedPre ? (fwdInput !== 0 || strafeInput !== 0 ? 17.5 : 15.0) : 5.5;
+          const blend = 1 - Math.exp(-accelRate * dtSec);
+          r.vx += (desiredVx - r.vx) * blend;
+          r.vz += (desiredVz - r.vz) * blend;
+          if (r.onRoof) {
+            r.x = THREE.MathUtils.clamp(r.x + r.vx * dtSec, -24.5, 24.5);
+            r.z = THREE.MathUtils.clamp(r.z + r.vz * dtSec, -23.5, 24.5);
+          } else {
+            r.x = THREE.MathUtils.clamp(r.x + r.vx * dtSec, -16.4, 16.4);
+            r.z = THREE.MathUtils.clamp(r.z + r.vz * dtSec, -14.0, 16.4);
+          }
+
+          horizSpeed = Math.hypot(r.vx, r.vz);
+          const stepInterval = isSprinting ? 195 : isCrouching ? 380 : 275;
+          if (horizSpeed > 1.2 && now - lastStepSoundRef.current > stepInterval && r.vy === 0 && !r.freefalling) {
+            lastStepSoundRef.current = now;
+            soundEngine.playFootstep();
+          }
+
+          // Rooftop Skydeck + Freefall Parachute Skydive & Desk Respawn!
+          const overRoofDeck = r.onRoof && Math.abs(r.x) <= 18.2 && r.z >= -15.3 && r.z <= 17.8;
+          if (r.onRoof && !overRoofDeck && !r.freefalling) {
+            r.freefalling = true;
+            soundEngine.playYeet();
+          }
+          overTable = !r.onRoof && Math.abs(r.x) < 6.25 && Math.abs(r.z) < 6.25;
+          const floorY = r.freefalling ? -12.0 : r.onRoof ? 13.85 : overTable ? 1.85 : 0.22;
+          const prevVy = r.vy;
+
+          // Coyote time (110ms) + Jump buffer (120ms) for razor-snappy AAA jump feel
+          if (!r.freefalling && r.y <= floorY + 0.1) {
+            r.coyoteTimer = 0.11;
+          } else {
+            r.coyoteTimer = Math.max(0, r.coyoteTimer - dtSec);
+          }
+          if (held.has('Space')) {
+            r.jumpBuffer = 0.12;
+          } else {
+            r.jumpBuffer = Math.max(0, r.jumpBuffer - dtSec);
+          }
+          if (r.jumpBuffer > 0 && r.coyoteTimer > 0 && !r.freefalling) {
+            r.vy = isSprinting ? 10.8 : 9.6;
+            r.coyoteTimer = 0;
+            r.jumpBuffer = 0;
+            r.landDipVel = 1.6;
+            soundEngine.playYeet();
+          }
+
+          r.vy = Math.max(-24.0, r.vy - (r.freefalling ? 17.5 : 26.5) * dtSec);
+          r.y += r.vy * dtSec;
+
+          if (r.freefalling && r.y <= -8.2) {
+            // Parachute pops above the avenue & respawns you cleanly back at your Mahjong desk!
+            r.onRoof = false;
+            r.freefalling = false;
+            r.climbingDir = 0;
+            r.x = 0;
+            r.y = 0.22;
+            r.z = 10.6;
+            r.vx = 0;
+            r.vy = 0;
+            r.vz = 0;
+            r.landDip = 0;
+            r.landDipVel = 0;
+            keysHeldRef.current.clear();
+            soundEngine.playSelect();
+            chaosSystemRef.current?.triggerRant('top', 'BACK AT THE DESK! SAFE LANDING 🪂');
+            setIsFreeWalking(false);
+          } else if (r.y <= floorY) {
+            if (prevVy < -3.0) {
+              r.landDipVel = Math.max(-6.5, prevVy * 0.45);
+              if (overTable && prevVy < -4.2 && now - r.lastStompAt > 1200) {
+                r.lastStompAt = now;
+                chaosSystemRef.current?.triggerTableSlam();
+                chaosSystemRef.current?.triggerRant('top', 'OI GET OFF THE TABLE!!');
+                soundEngine.playBonk(1.25);
+              } else if (prevVy < -5.5) {
+                soundEngine.playFootstep();
+              }
+            }
+            r.y = floorY;
+            r.vy = 0;
+          }
         }
 
-        // Smooth crouch eye-height interpolation + dynamic sprint/freefall FOV kick
-        r.crouchBlend += ((isCrouching ? 1 : 0) - r.crouchBlend) * Math.min(1, dtSec * 11);
-        const targetRoamFov = r.freefalling ? desiredFov + 11 : isSprinting && horizSpeed > 8 ? desiredFov + 5.5 : desiredFov;
-        if (Math.abs(camera.fov - targetRoamFov) > 0.15) {
-          camera.fov += (targetRoamFov - camera.fov) * Math.min(1, dtSec * 9);
+        // Damped harmonic spring for tactile landing compression
+        r.landDipVel += (-120 * r.landDip - 16 * r.landDipVel) * dtSec;
+        r.landDip = THREE.MathUtils.clamp(r.landDip + r.landDipVel * dtSec, -0.45, 0.22);
+
+        // Frame-rate-independent crouch, strafe-bank & dynamic sprint/freefall FOV kick
+        r.crouchBlend += ((isCrouching ? 1 : 0) - r.crouchBlend) * (1 - Math.exp(-14 * dtSec));
+        const targetStrafeRoll = r.climbingDir === 0 ? -strafeInput * 0.024 : 0;
+        r.strafeRoll += (targetStrafeRoll - r.strafeRoll) * (1 - Math.exp(-12 * dtSec));
+        const targetRoamFov = r.freefalling ? desiredFov + 12.5 : isSprinting && horizSpeed > 8 ? desiredFov + 6.0 : desiredFov;
+        if (Math.abs(camera.fov - targetRoamFov) > 0.12) {
+          camera.fov += (targetRoamFov - camera.fov) * (1 - Math.exp(-11 * dtSec));
           camera.updateProjectionMatrix();
         }
 
         const bobFreq = isSprinting ? 0.021 : isCrouching ? 0.01 : 0.015;
-        const bobAmp = isSprinting ? 0.19 : isCrouching ? 0.06 : 0.13;
-        const walkBob = horizSpeed > 1.0 && r.vy === 0 && !r.freefalling ? Math.sin(now * bobFreq) * bobAmp * Math.min(1, horizSpeed / 8) : 0;
+        const bobAmp = isSprinting ? 0.17 : isCrouching ? 0.055 : 0.11;
+        const climbBob = r.climbingDir !== 0 ? Math.sin(r.y * 2.8) * 0.08 : 0;
+        const walkBob = r.climbingDir === 0 && horizSpeed > 1.0 && r.vy === 0 && !r.freefalling ? Math.sin(now * bobFreq) * bobAmp * Math.min(1, horizSpeed / 8) : 0;
         const eyeOffset = THREE.MathUtils.lerp(3.25, 1.72, r.crouchBlend);
-        camX = r.x;
-        camY = r.y + eyeOffset + walkBob;
+        camX = r.x + (r.climbingDir !== 0 ? Math.cos(r.y * 2.8) * 0.04 : 0);
+        camY = r.y + eyeOffset + walkBob + climbBob + r.landDip;
         camZ = r.z;
         const cosP = Math.cos(r.pitch);
         lookX = camX - Math.sin(r.yaw) * cosP * 8;
         lookY = camY + Math.sin(r.pitch) * 8;
         lookZ = camZ - Math.cos(r.yaw) * cosP * 8;
 
-        // Contextual [E] Proximity Interact detection (~10Hz)
-        if (now - lastRoamSyncRef.current > 100) {
+        // Contextual [E] Proximity Interact & smooth multiplayer sync (~18Hz when climbing/falling, ~10Hz walking)
+        const roamSyncInterval = r.freefalling || r.climbingDir !== 0 || r.onRoof ? 55 : 100;
+        if (now - lastRoamSyncRef.current > roamSyncInterval) {
           lastRoamSyncRef.current = now;
           let nextPrompt: { label: string; kind: 'whiteboard' | 'switch' | 'table' | 'window' | 'left' | 'top' | 'right' | 'ladder' | 'roof_down' } | null = null;
           if (r.freefalling) {
@@ -3943,19 +3996,20 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         }
       }
 
-      // Smooth 60fps hover & selection elevation on YOUR standing 3D POV tiles!
+      // Snappy frame-rate-independent exponential spring lift on YOUR standing 3D POV tiles!
       const selId = selectedTileIdRef.current;
       const hovId = hoveredTileIdRef.current;
+      const tileHoverDamp = 1 - Math.exp(-20 * dtSec);
       for (const entry of playerTileEntriesRef.current) {
         const isSel = entry.tileId === selId;
         const isHov = entry.tileId === hovId;
-        const targetY = entry.baseY + (isSel ? 0.28 : isHov ? 0.13 : 0);
-        const targetZ = entry.baseZ + (isSel ? 0.08 : isHov ? 0.03 : 0);
-        const targetRotX = entry.baseRotX + (isSel ? 0.16 : isHov ? 0.08 : 0);
+        const targetY = entry.baseY + (isSel ? 0.3 : isHov ? 0.14 : 0);
+        const targetZ = entry.baseZ + (isSel ? 0.09 : isHov ? 0.035 : 0);
+        const targetRotX = entry.baseRotX + (isSel ? 0.17 : isHov ? 0.085 : 0);
 
-        entry.group.position.y += (targetY - entry.group.position.y) * 0.22;
-        entry.group.position.z += (targetZ - entry.group.position.z) * 0.22;
-        entry.group.rotation.x += (targetRotX - entry.group.rotation.x) * 0.22;
+        entry.group.position.y += (targetY - entry.group.position.y) * tileHoverDamp;
+        entry.group.position.z += (targetZ - entry.group.position.z) * tileHoverDamp;
+        entry.group.rotation.x += (targetRotX - entry.group.rotation.x) * tileHoverDamp;
       }
 
       // Advance active 3D Draw & Throw Tile Flight Animations
@@ -3995,8 +4049,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
           continue;
         }
 
-        // Ballistic gravity + wrist-flick pitch-dip curve with exact impact-frame audio sync at rawT = 0.82!
-        const impactFrame = 0.82;
+        // Snappy ballistic gravity + wrist-flick pitch-dip curve with exact impact-frame audio sync at rawT = 0.80!
+        const impactFrame = 0.8;
         if (rawT >= impactFrame && !anim.impactFired) {
           anim.impactFired = true;
           if (anim.impactSound) {
@@ -4012,22 +4066,26 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         }
 
         const flightT = Math.min(1, rawT / impactFrame);
-        const easedXZ = 1 - Math.pow(1 - flightT, 2.4);
+        const easedXZ = 1 - Math.pow(1 - flightT, 2.75);
         scratchAnimPos.lerpVectors(anim.startPos, anim.endPos, easedXZ);
-        // Asymmetric gravity parabola: rapid rise 0->0.34, accelerating dive 0.34->1.0
+        // Crisp asymmetric gravity parabola: fast launch -> snappy dive onto baize
         const gravityArc =
           flightT < 1
-            ? Math.sin(Math.pow(flightT, 0.78) * Math.PI) * anim.arcHeight
+            ? Math.sin(Math.pow(flightT, 0.74) * Math.PI) * anim.arcHeight
             : 0;
+        const settleP = rawT > impactFrame ? (rawT - impactFrame) / (1 - impactFrame) : 0;
         const settleBounce =
           rawT > impactFrame
-            ? Math.sin(((rawT - impactFrame) / (1 - impactFrame)) * Math.PI) * 0.055
+            ? Math.abs(Math.sin(settleP * Math.PI * 1.5)) * 0.062 * (1 - settleP)
             : 0;
         scratchAnimPos.y += gravityArc + settleBounce;
         anim.group.position.copy(scratchAnimPos);
 
-        // Nose-first wrist flick dip before slapping flat onto the baize
-        const pitchDip = flightT < 1 ? Math.sin(flightT * Math.PI) * -0.24 : 0;
+        // Nose-first wrist flick dip + subtle landing micro-clack tilt
+        const pitchDip =
+          flightT < 1
+            ? Math.sin(flightT * Math.PI) * -0.26
+            : Math.sin(settleP * Math.PI) * 0.05 * (1 - settleP);
         anim.group.rotation.set(
           THREE.MathUtils.lerp(anim.startRot.x, anim.endRot.x, easedXZ) + pitchDip,
           THREE.MathUtils.lerp(anim.startRot.y, anim.endRot.y, easedXZ),
@@ -4052,7 +4110,8 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       }
 
       if (isRich) {
-        if (shadowDirtyRef.current || (isSceneBusy && now - lastShadowBakeAt >= 32)) {
+        // Only re-bake shadow map on board layout changes or throttled every 220ms during tile throws (never 30x/sec during slaps/roam!)
+        if (shadowDirtyRef.current || (activeAnimsRef.current.length > 0 && now - lastShadowBakeAt >= 220)) {
           renderer.shadowMap.needsUpdate = true;
           shadowDirtyRef.current = false;
           lastShadowBakeAt = now;
@@ -6663,7 +6722,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     setIsFreeWalking((prev) => {
       const next = typeof force === 'boolean' ? force : !prev;
       if (next) {
-        roamRef.current = { x: 0, y: 0.22, z: 10.6, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: -0.14, crouchBlend: 0, lastStompAt: 0, onRoof: false, freefalling: false };
+        roamRef.current = { x: 0, y: 0.22, z: 10.6, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: -0.14, crouchBlend: 0, lastStompAt: 0, onRoof: false, freefalling: false, coyoteTimer: 0, jumpBuffer: 0, landDip: 0, landDipVel: 0, strafeRoll: 0, climbingDir: 0 };
         onSendPresenceRef.current?.({
           activity: 'roaming',
           detail: 'Walking around room!',
@@ -6690,20 +6749,15 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
     if (!p) return;
     soundEngine.playSelect();
     if (p.kind === 'ladder') {
-      roamRef.current.onRoof = true;
       roamRef.current.freefalling = false;
-      roamRef.current.x = -6.8;
-      roamRef.current.y = 13.85;
-      roamRef.current.z = -12.0;
+      roamRef.current.climbingDir = 1;
       roamRef.current.vy = 0;
-      soundEngine.playYeet();
+      soundEngine.playFootstep();
     } else if (p.kind === 'roof_down') {
-      roamRef.current.onRoof = false;
       roamRef.current.freefalling = false;
-      roamRef.current.x = -6.8;
-      roamRef.current.y = 0.22;
-      roamRef.current.z = -11.5;
+      roamRef.current.climbingDir = -1;
       roamRef.current.vy = 0;
+      soundEngine.playFootstep();
     } else if (p.kind === 'whiteboard') {
       setWhiteboardOpen(true);
     } else if (p.kind === 'switch') {

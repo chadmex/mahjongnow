@@ -1,0 +1,10 @@
+{
+  "name": "MahjongNOW — 3D VR Parlor",
+  "short_name": "MahjongNOW",
+  "start_url": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "background_color": "#0c0907",
+  "theme_color": "#0c0907"
+}

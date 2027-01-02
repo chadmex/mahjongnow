@@ -1516,7 +1516,7 @@ export function createParlorWorld(options?: {
           const isHovered = hoveredPropId === prop.id;
           const targetScale = prop.baseScale * (isHovered ? 1.22 : 1.0);
           const curScale = prop.mesh.scale.x;
-          prop.mesh.scale.setScalar(curScale + (targetScale - curScale) * Math.min(1, dtSec * 12));
+          prop.mesh.scale.setScalar(curScale + (targetScale - curScale) * (1 - Math.exp(-16 * dtSec)));
           const hoverY = isHovered ? 0.34 + Math.sin(t * 7 + i) * 0.09 : Math.sin(t * 2 + i) * 0.025;
           prop.mesh.position.set(prop.homePos.x, prop.homePos.y + hoverY, prop.homePos.z);
           prop.mesh.rotation.y = isHovered ? prop.mesh.rotation.y + dtSec * 2.8 : prop.homeRotY;

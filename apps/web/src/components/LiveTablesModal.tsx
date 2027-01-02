@@ -3,6 +3,7 @@ import { Eye, Plus, RefreshCw, Sparkles, UserPlus, Users, X } from 'lucide-react
 import { SEAT_WINDS, getStakeTier } from '@mahjongnow/engine';
 import type { PublicRoomSummary } from '@mahjongnow/engine';
 import { fetchLiveRooms } from '../lib/api';
+import { fetchLivePokerRooms, type PublicPokerRoomSummary } from '../lib/usePokerRoom';
 import { useLocale } from '../lib/i18n';
 import { soundEngine } from '../lib/sound';
 
@@ -12,12 +13,13 @@ interface LiveTablesModalProps {
   onSpectateRoom: (code: string) => void;
   onJoinLobbyRoom: (code: string) => Promise<void>;
   onTakeBotSeatInRoom: (code: string) => Promise<void>;
+  onJoinPokerRoom?: (code: string) => void;
   onCreatePrivate?: () => Promise<void>;
   onStartCageMatch?: () => Promise<void>;
   onRoomsCountChange?: (count: number) => void;
 }
 
-type LiveFilter = 'all' | 'joinable' | 'playing';
+type LiveFilter = 'all' | 'joinable' | 'playing' | 'poker';
 
 export const LiveTablesModal: React.FC<LiveTablesModalProps> = ({
   open,
@@ -25,12 +27,14 @@ export const LiveTablesModal: React.FC<LiveTablesModalProps> = ({
   onSpectateRoom,
   onJoinLobbyRoom,
   onTakeBotSeatInRoom,
+  onJoinPokerRoom,
   onCreatePrivate,
   onStartCageMatch,
   onRoomsCountChange,
 }) => {
   const { t } = useLocale();
   const [rooms, setRooms] = useState<PublicRoomSummary[]>([]);
+  const [pokerRooms, setPokerRooms] = useState<PublicPokerRoomSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<LiveFilter>('all');
@@ -41,9 +45,15 @@ export const LiveTablesModal: React.FC<LiveTablesModalProps> = ({
       if (!silent) setLoading(true);
       setError(null);
       try {
-        const res = await fetchLiveRooms();
-        setRooms(res.rooms);
-        onRoomsCountChange?.(res.rooms.length);
+        const [mjRes, pkRes] = await Promise.allSettled([fetchLiveRooms(), fetchLivePokerRooms()]);
+        const nextMj = mjRes.status === 'fulfilled' ? mjRes.value.rooms : [];
+        const nextPk = pkRes.status === 'fulfilled' ? pkRes.value.rooms : [];
+        setRooms(nextMj);
+        setPokerRooms(nextPk);
+        onRoomsCountChange?.(nextMj.length + nextPk.length);
+        if (mjRes.status === 'rejected' && pkRes.status === 'rejected') {
+          setError(mjRes.reason instanceof Error ? mjRes.reason.message : 'Unable to load live tables.');
+        }
       } catch (err: unknown) {
         setError(err instanceof Error ? err.message : 'Unable to load live tables.');
       } finally {
@@ -72,6 +82,7 @@ export const LiveTablesModal: React.FC<LiveTablesModalProps> = ({
   }, [open, onClose]);
 
   const filteredRooms = useMemo(() => {
+    if (filter === 'poker') return [];
     if (filter === 'joinable') {
       return rooms.filter((r) => r.canJoinSeat || r.canTakeBotSeat || r.viewerInRoom);
     }
@@ -80,6 +91,13 @@ export const LiveTablesModal: React.FC<LiveTablesModalProps> = ({
     }
     return rooms;
   }, [rooms, filter]);
+
+  const filteredPokerRooms = useMemo(() => {
+    if (filter === 'joinable') {
+      return pokerRooms.filter((r) => r.canTakeBotSeat || r.viewerInRoom);
+    }
+    return pokerRooms;
+  }, [pokerRooms, filter]);
 
   if (!open) return null;
 
@@ -151,16 +169,25 @@ export const LiveTablesModal: React.FC<LiveTablesModalProps> = ({
         <div className="mj-live-modal__filters" role="tablist" aria-label="Filter live tables">
           {(
             [
-              { id: 'all', label: t('All', 'Semua', '全部'), count: rooms.length },
+              { id: 'all', label: t('All', 'Semua', '全部'), count: rooms.length + pokerRooms.length },
+              {
+                id: 'poker',
+                label: t('🃏 Poker', '🃏 Poker', '🃏 德州撲克'),
+                count: pokerRooms.length,
+              },
               {
                 id: 'joinable',
                 label: t('Open Seats', 'Kursi Terbuka', '可加入'),
-                count: rooms.filter((r) => r.canJoinSeat || r.canTakeBotSeat || r.viewerInRoom).length,
+                count:
+                  rooms.filter((r) => r.canJoinSeat || r.canTakeBotSeat || r.viewerInRoom).length +
+                  pokerRooms.filter((r) => r.canTakeBotSeat || r.viewerInRoom).length,
               },
               {
                 id: 'playing',
                 label: t('In Play', 'Sedang Main', '對戰中'),
-                count: rooms.filter((r) => r.status === 'playing' || r.status === 'hand_over').length,
+                count:
+                  rooms.filter((r) => r.status === 'playing' || r.status === 'hand_over').length +
+                  pokerRooms.length,
               },
             ] as const
           ).map((tab) => (
@@ -188,14 +215,14 @@ export const LiveTablesModal: React.FC<LiveTablesModalProps> = ({
         )}
 
         <div className="mj-live-modal__body">
-          {loading && rooms.length === 0 ? (
+          {loading && rooms.length === 0 && pokerRooms.length === 0 ? (
             <div className="mj-live-empty">
               <p>{t('Scanning active tables…', 'Mencari meja aktif…', '正在掃描進行中的牌桌…')}</p>
             </div>
-          ) : filteredRooms.length === 0 ? (
+          ) : filteredRooms.length === 0 && filteredPokerRooms.length === 0 ? (
             <div className="mj-live-empty">
               <strong>
-                {rooms.length === 0
+                {rooms.length === 0 && pokerRooms.length === 0
                   ? t('No live public tables yet', 'Belum ada meja publik aktif', '目前沒有公開牌桌')
                   : t('No tables match this filter', 'Tidak ada meja sesuai filter', '沒有符合篩選的牌桌')}
               </strong>
@@ -237,6 +264,52 @@ export const LiveTablesModal: React.FC<LiveTablesModalProps> = ({
             </div>
           ) : (
             <ul className="mj-live-room-list">
+              {filteredPokerRooms.map((pk) => (
+                <li key={`pk-${pk.code}`} className="mj-live-room-card">
+                  <div className="mj-live-room-card__main">
+                    <div className="mj-live-room-card__top">
+                      <span className="mj-live-room-code mj-tabular">#{pk.code}</span>
+                      <span className="mj-live-status-pill is-live">
+                        🃏 Poker · Hand {Math.max(1, pk.handNumber)}
+                      </span>
+                      <span className="mj-live-meta-pill">
+                        {pk.highRoller ? 'High Roller' : 'Standard'} ({pk.smallBlind}/{pk.bigBlind})
+                      </span>
+                      <span className="mj-live-meta-pill mj-tabular">Pot ${pk.pot}</span>
+                      {pk.spectatorCount > 0 && (
+                        <span className="mj-live-meta-pill mj-tabular">
+                          <Eye size={11} /> {pk.spectatorCount}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mj-live-room-card__seats">
+                      {pk.seats.map((seat) => (
+                        <span
+                          key={seat.seat}
+                          className={`mj-live-seat-chip is-${seat.isBot ? 'bot' : 'human'}`}
+                          title={`Seat ${seat.seat + 1}: ${seat.name}`}
+                        >
+                          <span className="mj-live-seat-chip__wind">S{seat.seat + 1}</span>
+                          <span>{seat.name}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="mj-live-room-card__actions">
+                    <button
+                      type="button"
+                      className="mj-btn mj-btn--primary mj-btn--sm"
+                      onClick={() => {
+                        soundEngine.playSelect();
+                        onJoinPokerRoom?.(pk.code);
+                      }}
+                    >
+                      <UserPlus size={13} />
+                      <span>{pk.viewerInRoom ? t('Rejoin', 'Masuk Lagi', '回到牌桌') : t('Join Poker', 'Gabung Poker', '加入撲克')}</span>
+                    </button>
+                  </div>
+                </li>
+              ))}
               {filteredRooms.map((room) => {
                 const stake = getStakeTier(room.stakeTier);
                 const busy = joiningCode === room.roomCode;

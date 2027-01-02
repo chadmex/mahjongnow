@@ -1357,6 +1357,11 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<{
   // Multiplayer Poker Parlor REST & WebSocket Endpoints
   // =========================================================================
 
+  app.get('/api/poker/rooms/public', async (request, reply) => {
+    const session = resolveSession(request, reply);
+    return reply.send({ rooms: pokerRooms.listPublicRooms(session.guestId) });
+  });
+
   app.post<{ Body: { name?: string; highRoller?: boolean } }>(
     '/api/poker/rooms',
     async (request, reply) => {

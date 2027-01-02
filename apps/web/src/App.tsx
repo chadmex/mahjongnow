@@ -780,6 +780,10 @@ function MahjongNowApp({
             onSpectateRoom={handleSpectateLiveRoom}
             onJoinLobbyRoom={handleJoinLiveLobby}
             onTakeBotSeatInRoom={handleTakeLiveBotSeat}
+            onJoinPokerRoom={(code) => {
+              setLiveTablesOpen(false);
+              navigateToPokerRoom(code);
+            }}
             onCreatePrivate={handleCreatePrivate}
             onStartCageMatch={handleStartCageMatch}
             onRoomsCountChange={setLiveRoomCount}

@@ -3653,15 +3653,15 @@ export class RoomManager {
           : undefined,
       roamX:
         typeof input.roamX === 'number' && Number.isFinite(input.roamX)
-          ? Math.max(-18, Math.min(18, Number(input.roamX.toFixed(2))))
+          ? Math.max(-26, Math.min(26, Number(input.roamX.toFixed(2))))
           : undefined,
       roamY:
         typeof input.roamY === 'number' && Number.isFinite(input.roamY)
-          ? Math.max(0, Math.min(8, Number(input.roamY.toFixed(2))))
+          ? Math.max(-14, Math.min(20, Number(input.roamY.toFixed(2))))
           : undefined,
       roamZ:
         typeof input.roamZ === 'number' && Number.isFinite(input.roamZ)
-          ? Math.max(-15, Math.min(17, Number(input.roamZ.toFixed(2))))
+          ? Math.max(-26, Math.min(26, Number(input.roamZ.toFixed(2))))
           : undefined,
       roamRotY:
         typeof input.roamRotY === 'number' && Number.isFinite(input.roamRotY)

@@ -795,14 +795,12 @@ export function getCachedTileFaceMaterial(options: {
       polygonOffsetFactor: -1,
     });
   } else if (options.standing && quality === 'high') {
-    const physMat = new THREE.MeshPhysicalMaterial({
+    const physMat = new THREE.MeshStandardMaterial({
       map: faceTex,
       color: options.dimmed ? 0x8f877b : 0xffffff,
-      roughness: 0.24,
-      metalness: 0.0,
-      clearcoat: 0.45,
-      clearcoatRoughness: 0.14,
-      envMapIntensity: 0.34,
+      roughness: 0.22,
+      metalness: 0.04,
+      envMapIntensity: 0.45,
       fog: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,

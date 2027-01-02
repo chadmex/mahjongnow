@@ -132,23 +132,38 @@ export function useFullscreen() {
 
     const wantLandscape = options?.preferLandscape ?? isCoarseTouchDevice();
 
-    // Try native fullscreen first; fall back cleanly to immersive theater mode on iOS Safari
+    // Try native fullscreen on documentElement, then document.body (some Android browsers require body)
+    const bodyEl = document.body as FullscreenEl;
     let enteredNative = false;
-    try {
-      if (root.requestFullscreen) {
-        await root.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
-        enteredNative = true;
-      } else if (root.webkitRequestFullscreen) {
-        await root.webkitRequestFullscreen();
-        enteredNative = true;
+    const tryEnter = async (el: FullscreenEl) => {
+      if (el.requestFullscreen) {
+        await el.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
+        return true;
       }
+      if (el.webkitRequestFullscreen) {
+        await el.webkitRequestFullscreen();
+        return true;
+      }
+      return false;
+    };
+    try {
+      enteredNative = await tryEnter(root);
     } catch {
       enteredNative = false;
+    }
+    if (!enteredNative) {
+      try {
+        enteredNative = await tryEnter(bodyEl);
+      } catch {
+        enteredNative = false;
+      }
     }
 
     if (!enteredNative) {
       root.classList.add('is-immersive-fullscreen');
+      // Nudge mobile Safari/Chrome address bar out of view
       window.scrollTo(0, 1);
+      window.setTimeout(() => window.scrollTo(0, 1), 80);
     }
 
     if (wantLandscape) {

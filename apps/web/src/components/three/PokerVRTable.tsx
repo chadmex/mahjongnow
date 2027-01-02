@@ -96,7 +96,12 @@ import {
   getPokerCardFaceTexture,
   getPokerCardRoughnessMap,
 } from './pokerCardTextures';
-import { POKER_FELT_THEMES, type CustomPokerGameConfig, type PokerFeltThemeId } from '../PokerSettingsModal';
+import {
+  PokerSettingsModal,
+  POKER_FELT_THEMES,
+  type CustomPokerGameConfig,
+  type PokerFeltThemeId,
+} from '../PokerSettingsModal';
 import type { PokerLedgerPlayerRow } from '../PokerLedgerModal';
 import { getPokerCoachAdvice } from '../../lib/pokerCoach';
 import '../../styles/poker-vr.css';
@@ -112,9 +117,6 @@ const AvatarVideoBubble = lazy(() =>
 );
 const WhiteboardOverlay = lazy(() =>
   import('../WhiteboardOverlay').then((m) => ({ default: m.WhiteboardOverlay })),
-);
-const PokerSettingsModal = lazy(() =>
-  import('../PokerSettingsModal').then((m) => ({ default: m.PokerSettingsModal })),
 );
 const PokerLedgerModal = lazy(() =>
   import('../PokerLedgerModal').then((m) => ({ default: m.PokerLedgerModal })),
@@ -801,6 +803,12 @@ export function PokerVRTable({
     lastPromptAt: 0,
     onRoof: false,
     freefalling: false,
+    coyoteTimer: 0,
+    jumpBuffer: 0,
+    landDip: 0,
+    landDipVel: 0,
+    strafeRoll: 0,
+    climbingDir: 0 as -1 | 0 | 1,
   });
   const roamKeysRef = useRef<Set<string>>(new Set());
   const [roamPrompt, setRoamPrompt] = useState<{ label: string; kind: 'whiteboard' | 'table' | 'window' | 'opponent' | 'ladder' | 'roof_down' } | null>(null);
@@ -1599,7 +1607,22 @@ export function PokerVRTable({
         showToast(`Room ${created.code} created — share ${inviteUrl}`);
       }
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : 'Unable to create poker room.', true);
+      const msg = err instanceof Error ? err.message : '';
+      const isOfflineBackend =
+        msg.includes('BACKEND_UNAVAILABLE') ||
+        msg.toLowerCase().includes('failed to fetch') ||
+        msg.includes('Unexpected server response');
+      if (isOfflineBackend) {
+        const fallbackUrl = `${window.location.origin}/poker`;
+        try {
+          await navigator.clipboard.writeText(fallbackUrl);
+          showToast('Poker link copied! Set VITE_API_URL on Vercel for live multiplayer rooms.');
+        } catch {
+          showToast(`Share ${fallbackUrl} (set VITE_API_URL on Vercel for live rooms)`);
+        }
+      } else {
+        showToast(msg || 'Unable to create poker room.', true);
+      }
     } finally {
       setInviteBusy(false);
     }
@@ -1972,6 +1995,12 @@ export function PokerVRTable({
           lastPromptAt: 0,
           onRoof: false,
           freefalling: false,
+          coyoteTimer: 0,
+          jumpBuffer: 0,
+          landDip: 0,
+          landDipVel: 0,
+          strafeRoll: 0,
+          climbingDir: 0,
         };
       } else {
         roamKeysRef.current.clear();
@@ -1986,20 +2015,15 @@ export function PokerVRTable({
     if (!p) return;
     soundEngine.playSelect();
     if (p.kind === 'ladder') {
-      roamRef.current.onRoof = true;
       roamRef.current.freefalling = false;
-      roamRef.current.x = -6.8;
-      roamRef.current.y = 13.85;
-      roamRef.current.z = -12.0;
+      roamRef.current.climbingDir = 1;
       roamRef.current.vy = 0;
-      soundEngine.playYeet();
+      soundEngine.playFootstep();
     } else if (p.kind === 'roof_down') {
-      roamRef.current.onRoof = false;
       roamRef.current.freefalling = false;
-      roamRef.current.x = -6.8;
-      roamRef.current.y = 0.22;
-      roamRef.current.z = -11.5;
+      roamRef.current.climbingDir = -1;
       roamRef.current.vy = 0;
+      soundEngine.playFootstep();
     } else if (p.kind === 'whiteboard') {
       setWhiteboardOpen(true);
     } else if (p.kind === 'table') {
@@ -2057,11 +2081,11 @@ export function PokerVRTable({
     const targetDpr = isPotato
       ? Math.min(dprRaw, 1.0)
       : isHigh
-        ? Math.min(dprRaw, 2.0)
-        : Math.min(dprRaw, coarse ? 1.35 : 1.5);
+        ? Math.min(dprRaw, coarse ? 1.35 : 1.5)
+        : Math.min(dprRaw, 1.25);
     renderer.setPixelRatio(targetDpr);
     renderer.shadowMap.enabled = isRich;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = isRich;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -2124,10 +2148,10 @@ export function PokerVRTable({
       keyDirLight.shadow.camera.far = 26;
       const sm = isHigh ? 1024 : 512;
       keyDirLight.shadow.mapSize.set(sm, sm);
-      keyDirLight.shadow.bias = -0.00022;
+      keyDirLight.shadow.bias = -0.00024;
       keyDirLight.shadow.normalBias = 0.018;
-      keyDirLight.shadow.radius = isHigh ? 3.2 : 2.4;
-      keyDirLight.shadow.intensity = 0.85;
+      keyDirLight.shadow.radius = 2.0;
+      keyDirLight.shadow.intensity = 0.82;
     }
     const hemiLight = new THREE.HemisphereLight(
       0xf5e5cf,
@@ -3158,7 +3182,7 @@ export function PokerVRTable({
         return;
       }
       const now = performance.now();
-      if (now - lastHoverCheck < 55) return;
+      if (now - lastHoverCheck < 32) return;
       lastHoverCheck = now;
       const rect = renderer.domElement.getBoundingClientRect();
       ndc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
@@ -3257,7 +3281,7 @@ export function PokerVRTable({
         dealerPuck.position.lerp(dealerTarget, damp);
         anyMotionActive = true;
       }
-      const lerpAlpha = 1 - Math.exp(-12.5 * dtSec);
+      const lerpAlpha = 1 - Math.exp(-17.5 * dtSec);
 
       for (const [key, entry] of cardEntryMap.entries()) {
         if (entry.mucking) {
@@ -3297,8 +3321,8 @@ export function PokerVRTable({
         if (entry.dealActive) {
           anyMotionActive = true;
           const u = Math.min(1, Math.max(0, (nowSec - entry.dealStartSec) / entry.dealDuration));
-          const ease = 1 - Math.pow(1 - u, 3);
-          const dealArcLift = Math.sin(u * Math.PI) * 0.34;
+          const ease = 1 - Math.pow(1 - u, 3.4);
+          const dealArcLift = Math.sin(Math.pow(u, 0.82) * Math.PI) * 0.36;
           entry.mesh.position.lerpVectors(entry.dealFromPos, entry.targetPos, ease);
           entry.mesh.position.y += dealArcLift;
           entry.mesh.rotation.x = entry.targetRot.x * ease;
@@ -3387,14 +3411,15 @@ export function PokerVRTable({
       const cur = tableRef.current;
       // Dramatic high-stakes shading: warm pendant spotlight tightens & brightens on All-In / Showdown!
       const isHighDrama = cur.isAllInRunout || cur.street === 'showdown' || cur.players.some((p) => p.allIn);
+      const lightDamp = 1 - Math.exp(-4.8 * dtSec);
       if (overheadSpot) {
         const targetSpotInt = isHighDrama ? (isHigh ? 28 : 24) : isHigh ? 21 : 18;
         const targetSpotAngle = isHighDrama ? Math.PI / 3.9 : Math.PI / 3.3;
-        overheadSpot.intensity += (targetSpotInt - overheadSpot.intensity) * Math.min(1, dtSec * 3.5);
-        overheadSpot.angle += (targetSpotAngle - overheadSpot.angle) * Math.min(1, dtSec * 3.5);
+        overheadSpot.intensity += (targetSpotInt - overheadSpot.intensity) * lightDamp;
+        overheadSpot.angle += (targetSpotAngle - overheadSpot.angle) * lightDamp;
       }
       const targetHemi = isPotato ? 0.7 : isHighDrama ? 0.28 : isHigh ? 0.36 : 0.38;
-      hemiLight.intensity += (targetHemi - hemiLight.intensity) * Math.min(1, dtSec * 3.5);
+      hemiLight.intensity += (targetHemi - hemiLight.intensity) * lightDamp;
 
       const activeSide: ChaosSide | 'bottom' | null =
         cur.actionSeat === 0
@@ -3415,77 +3440,126 @@ export function PokerVRTable({
         const str = (held.has('KeyD') || held.has('ArrowRight') ? 1 : 0) - (held.has('KeyA') || held.has('ArrowLeft') ? 1 : 0);
         const sprinting = (held.has('ShiftLeft') || held.has('ShiftRight')) && fwd > 0;
         const crouching = held.has('KeyC') || held.has('ControlLeft');
-        const maxSpd = crouching ? 5.6 : sprinting ? 15.8 : 10.4;
-        let dvx = 0;
-        let dvz = 0;
-        if (fwd !== 0 || str !== 0) {
-          const sy = Math.sin(r.yaw);
-          const cy = Math.cos(r.yaw);
-          const mx = -sy * fwd + cy * str;
-          const mz = -cy * fwd - sy * str;
-          const len = Math.hypot(mx, mz) || 1;
-          dvx = (mx / len) * maxSpd;
-          dvz = (mz / len) * maxSpd;
-        }
-        const b = Math.min(1, dtSec * (fwd !== 0 || str !== 0 ? 12.5 : 10.5));
-        r.vx += (dvx - r.vx) * b;
-        r.vz += (dvz - r.vz) * b;
-        if (r.onRoof) {
-          r.x = THREE.MathUtils.clamp(r.x + r.vx * dtSec, -24.5, 24.5);
-          r.z = THREE.MathUtils.clamp(r.z + r.vz * dtSec, -23.5, 24.5);
-        } else {
-          r.x = THREE.MathUtils.clamp(r.x + r.vx * dtSec, -16.4, 16.4);
-          r.z = THREE.MathUtils.clamp(r.z + r.vz * dtSec, -14.0, 16.4);
-        }
-
-        const hSpd = Math.hypot(r.vx, r.vz);
-        if (hSpd > 1.2 && now - r.lastStepAt > (sprinting ? 205 : 285) && r.vy === 0 && !r.freefalling) {
-          r.lastStepAt = now;
-          soundEngine.playFootstep();
-        }
-
-        const overRoofDeck = r.onRoof && Math.abs(r.x) <= 18.2 && r.z >= -15.3 && r.z <= 17.8;
-        if (r.onRoof && !overRoofDeck && !r.freefalling) {
-          r.freefalling = true;
-          soundEngine.playYeet();
-        }
-        const overTable = !r.onRoof && Math.abs(r.x) < 6.4 && Math.abs(r.z) < 4.4;
-        const floorY = r.freefalling ? -12.0 : r.onRoof ? 13.85 : overTable ? 1.85 : 0.22;
-        const prevVy = r.vy;
-        if (held.has('Space') && !r.freefalling && r.y <= floorY + 0.08) {
-          r.vy = sprinting ? 10.4 : 9.4;
-          soundEngine.playYeet();
-        }
-        r.vy -= (r.freefalling ? 16.5 : 25.0) * dtSec;
-        r.y += r.vy * dtSec;
-        if (r.freefalling && r.y <= -8.2) {
-          r.onRoof = false;
-          r.freefalling = false;
-          r.x = 0;
-          r.y = 0.22;
-          r.z = 10.6;
+        let overTable = false;
+        let hSpd = 0;
+        if (r.climbingDir !== 0) {
           r.vx = 0;
-          r.vy = 0;
           r.vz = 0;
-          roamKeysRef.current.clear();
-          setRoamPrompt(null);
-          setIsFreeWalking(false);
-          soundEngine.playSelect();
-          showToast('🪂 Safe parachute landing! Back at your poker seat.');
-        } else if (r.y <= floorY) {
-          if (overTable && prevVy < -4.2 && now - r.lastStompAt > 1200) {
-            r.lastStompAt = now;
-            chaosSys.triggerTableSlam();
-            chaosSys.triggerRant('top', 'OI GET OFF THE POKER TABLE!!');
-            soundEngine.playBonk(1.25);
-          }
-          r.y = floorY;
           r.vy = 0;
+          const climbDamp = 1 - Math.exp(-14 * dtSec);
+          r.x += (-6.8 - r.x) * climbDamp;
+          const targetZ = r.climbingDir > 0 ? -12.0 : -11.5;
+          r.z += (targetZ - r.z) * climbDamp;
+          r.y += r.climbingDir * 9.8 * dtSec;
+          if (now - r.lastStepAt > 195) {
+            r.lastStepAt = now;
+            soundEngine.playFootstep();
+          }
+          if (r.climbingDir > 0 && r.y >= 13.85) {
+            r.y = 13.85;
+            r.onRoof = true;
+            r.climbingDir = 0;
+            r.landDipVel = -2.2;
+            soundEngine.playYeet();
+          } else if (r.climbingDir < 0 && r.y <= 0.22) {
+            r.y = 0.22;
+            r.onRoof = false;
+            r.climbingDir = 0;
+            r.landDipVel = -2.6;
+            soundEngine.playFootstep();
+          }
+        } else {
+          const maxSpd = crouching ? 5.8 : sprinting ? 16.4 : 10.8;
+          let dvx = 0;
+          let dvz = 0;
+          if (fwd !== 0 || str !== 0) {
+            const sy = Math.sin(r.yaw);
+            const cy = Math.cos(r.yaw);
+            const mx = -sy * fwd + cy * str;
+            const mz = -cy * fwd - sy * str;
+            const len = Math.hypot(mx, mz) || 1;
+            dvx = (mx / len) * maxSpd;
+            dvz = (mz / len) * maxSpd;
+          }
+          const isGroundedPre = !r.freefalling && r.vy === 0;
+          const b = 1 - Math.exp(-(isGroundedPre ? (fwd !== 0 || str !== 0 ? 17.5 : 15.0) : 5.5) * dtSec);
+          r.vx += (dvx - r.vx) * b;
+          r.vz += (dvz - r.vz) * b;
+          if (r.onRoof) {
+            r.x = THREE.MathUtils.clamp(r.x + r.vx * dtSec, -24.5, 24.5);
+            r.z = THREE.MathUtils.clamp(r.z + r.vz * dtSec, -23.5, 24.5);
+          } else {
+            r.x = THREE.MathUtils.clamp(r.x + r.vx * dtSec, -16.4, 16.4);
+            r.z = THREE.MathUtils.clamp(r.z + r.vz * dtSec, -14.0, 16.4);
+          }
+
+          hSpd = Math.hypot(r.vx, r.vz);
+          if (hSpd > 1.2 && now - r.lastStepAt > (sprinting ? 195 : 275) && r.vy === 0 && !r.freefalling) {
+            r.lastStepAt = now;
+            soundEngine.playFootstep();
+          }
+
+          const overRoofDeck = r.onRoof && Math.abs(r.x) <= 18.2 && r.z >= -15.3 && r.z <= 17.8;
+          if (r.onRoof && !overRoofDeck && !r.freefalling) {
+            r.freefalling = true;
+            soundEngine.playYeet();
+          }
+          overTable = !r.onRoof && Math.abs(r.x) < 6.4 && Math.abs(r.z) < 4.4;
+          const floorY = r.freefalling ? -12.0 : r.onRoof ? 13.85 : overTable ? 1.85 : 0.22;
+          const prevVy = r.vy;
+          if (!r.freefalling && r.y <= floorY + 0.1) r.coyoteTimer = 0.11;
+          else r.coyoteTimer = Math.max(0, r.coyoteTimer - dtSec);
+          if (held.has('Space')) r.jumpBuffer = 0.12;
+          else r.jumpBuffer = Math.max(0, r.jumpBuffer - dtSec);
+          if (r.jumpBuffer > 0 && r.coyoteTimer > 0 && !r.freefalling) {
+            r.vy = sprinting ? 10.8 : 9.6;
+            r.coyoteTimer = 0;
+            r.jumpBuffer = 0;
+            r.landDipVel = 1.6;
+            soundEngine.playYeet();
+          }
+          r.vy = Math.max(-24.0, r.vy - (r.freefalling ? 17.5 : 26.5) * dtSec);
+          r.y += r.vy * dtSec;
+          if (r.freefalling && r.y <= -8.2) {
+            r.onRoof = false;
+            r.freefalling = false;
+            r.climbingDir = 0;
+            r.x = 0;
+            r.y = 0.22;
+            r.z = 10.6;
+            r.vx = 0;
+            r.vy = 0;
+            r.vz = 0;
+            r.landDip = 0;
+            r.landDipVel = 0;
+            roamKeysRef.current.clear();
+            setRoamPrompt(null);
+            setIsFreeWalking(false);
+            soundEngine.playSelect();
+            showToast('🪂 Safe parachute landing! Back at your poker seat.');
+          } else if (r.y <= floorY) {
+            if (prevVy < -3.0) {
+              r.landDipVel = Math.max(-6.5, prevVy * 0.45);
+              if (overTable && prevVy < -4.2 && now - r.lastStompAt > 1200) {
+                r.lastStompAt = now;
+                chaosSys.triggerTableSlam();
+                chaosSys.triggerRant('top', 'OI GET OFF THE POKER TABLE!!');
+                soundEngine.playBonk(1.25);
+              } else if (prevVy < -5.5) {
+                soundEngine.playFootstep();
+              }
+            }
+            r.y = floorY;
+            r.vy = 0;
+          }
         }
-        r.crouchBlend += ((crouching ? 1 : 0) - r.crouchBlend) * Math.min(1, dtSec * 11);
-        const walkBob = hSpd > 1.0 && r.vy === 0 && !r.freefalling ? Math.sin(now * (sprinting ? 0.021 : 0.015)) * (sprinting ? 0.18 : 0.12) : 0;
-        const eyeY = r.y + THREE.MathUtils.lerp(3.25, 1.72, r.crouchBlend) + walkBob;
-        camera.position.set(r.x + fx.shakeX, eyeY + fx.shakeY, r.z);
+        r.landDipVel += (-120 * r.landDip - 16 * r.landDipVel) * dtSec;
+        r.landDip = THREE.MathUtils.clamp(r.landDip + r.landDipVel * dtSec, -0.45, 0.22);
+        r.crouchBlend += ((crouching ? 1 : 0) - r.crouchBlend) * (1 - Math.exp(-14 * dtSec));
+        const climbBob = r.climbingDir !== 0 ? Math.sin(r.y * 2.8) * 0.08 : 0;
+        const walkBob = r.climbingDir === 0 && hSpd > 1.0 && r.vy === 0 && !r.freefalling ? Math.sin(now * (sprinting ? 0.021 : 0.015)) * (sprinting ? 0.16 : 0.11) : 0;
+        const eyeY = r.y + THREE.MathUtils.lerp(3.25, 1.72, r.crouchBlend) + walkBob + climbBob + r.landDip;
+        camera.position.set(r.x + fx.shakeX + (r.climbingDir !== 0 ? Math.cos(r.y * 2.8) * 0.04 : 0), eyeY + fx.shakeY, r.z);
         const cp = Math.cos(r.pitch);
         camera.lookAt(r.x - Math.sin(r.yaw) * cp * 8, eyeY + Math.sin(r.pitch) * 8, r.z - Math.cos(r.yaw) * cp * 8);
 
@@ -3537,8 +3611,8 @@ export function PokerVRTable({
         isFreeWalking: walkingNow,
       });
 
-      // Keep directional shadows live on motion (throttled to every 2nd frame for 2x GPU speed), then freeze at rest!
-      if (isRich && (anyMotionActive || now < shadowDirtyUntilRef.current) && (Math.floor(now / 32) % 2 === 0)) {
+      // Throttle directional shadow re-bakes to ~5Hz during card/chip motion so GPU stays locked at 60+ FPS!
+      if (isRich && (anyMotionActive || now < shadowDirtyUntilRef.current) && Math.floor(now / 200) !== Math.floor((now - dtSec * 1000) / 200)) {
         renderer.shadowMap.needsUpdate = true;
       }
 

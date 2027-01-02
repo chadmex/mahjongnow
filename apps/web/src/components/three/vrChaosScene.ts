@@ -283,30 +283,45 @@ function makeVrMitten(color = 0xebe2d3, isRich = true): THREE.Group {
   return g;
 }
 
-function makeGiantSlapHand(): THREE.Group {
-  const g = new THREE.Group();
-  const gloveMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.34,
-    metalness: 0.04,
-  });
-  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xe03a2a, roughness: 0.45 });
+let sharedSlapAssets: {
+  gloveMat: THREE.MeshStandardMaterial;
+  stripeMat: THREE.MeshStandardMaterial;
+  palmGeo: THREE.BoxGeometry;
+  fingerGeo: THREE.CapsuleGeometry;
+  thumbGeo: THREE.CapsuleGeometry;
+  cuffGeo: THREE.BoxGeometry;
+} | null = null;
 
-  const palm = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.18, 0.38), gloveMat);
+function makeGiantSlapHand(): THREE.Group {
+  if (!sharedSlapAssets) {
+    sharedSlapAssets = {
+      gloveMat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.34, metalness: 0.04 }),
+      stripeMat: new THREE.MeshStandardMaterial({ color: 0xe03a2a, roughness: 0.45 }),
+      palmGeo: new THREE.BoxGeometry(1.3, 1.18, 0.38),
+      fingerGeo: new THREE.CapsuleGeometry(0.14, 0.58, 4, 8),
+      thumbGeo: new THREE.CapsuleGeometry(0.15, 0.46, 4, 8),
+      cuffGeo: new THREE.BoxGeometry(1.34, 0.26, 0.42),
+    };
+  }
+  const { gloveMat, stripeMat, palmGeo, fingerGeo, thumbGeo, cuffGeo } = sharedSlapAssets;
+  const g = new THREE.Group();
+  g.userData.sharedCached = true;
+
+  const palm = new THREE.Mesh(palmGeo, gloveMat);
   g.add(palm);
 
   for (let i = 0; i < 4; i += 1) {
-    const finger = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.58, 6, 10), gloveMat);
+    const finger = new THREE.Mesh(fingerGeo, gloveMat);
     finger.position.set(-0.44 + i * 0.29, 0.86 + (i === 1 || i === 2 ? 0.09 : 0), 0);
     g.add(finger);
   }
 
-  const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.46, 6, 10), gloveMat);
+  const thumb = new THREE.Mesh(thumbGeo, gloveMat);
   thumb.position.set(-0.82, 0.06, 0.05);
   thumb.rotation.z = 0.75;
   g.add(thumb);
 
-  const cuff = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.26, 0.42), stripeMat);
+  const cuff = new THREE.Mesh(cuffGeo, stripeMat);
   cuff.position.set(0, -0.66, 0);
   g.add(cuff);
 
@@ -2701,10 +2716,12 @@ export function createVrChaosSystem(options?: {
         typeof presence?.roamZ === 'number'
       ) {
         rig.roamActive = true;
+        const syncedY =
+          typeof presence.roamY === 'number' ? presence.roamY - 1.55 : -1.35;
         rig.roamTargetPos.set(
-          THREE.MathUtils.clamp(presence.roamX, -16, 16),
-          THREE.MathUtils.clamp(presence.roamY ?? -1.35, -2.2, 6),
-          THREE.MathUtils.clamp(presence.roamZ, -13.5, 16),
+          THREE.MathUtils.clamp(presence.roamX, -26, 26),
+          THREE.MathUtils.clamp(syncedY, -14, 20),
+          THREE.MathUtils.clamp(presence.roamZ, -26, 26),
         );
         if (typeof presence.roamRotY === 'number') {
           rig.roamTargetRotY = presence.roamRotY;
@@ -2915,7 +2932,7 @@ export function createVrChaosSystem(options?: {
           Math.sin(rouletteTargetYaw - rouletteGunMesh.rotation.y),
           Math.cos(rouletteTargetYaw - rouletteGunMesh.rotation.y),
         );
-        rouletteGunMesh.rotation.y += dYaw * Math.min(1, dtSec * 8.5);
+        rouletteGunMesh.rotation.y += dYaw * (1 - Math.exp(-11.5 * dtSec));
         rouletteGunMesh.rotation.z = Math.sin(t * 2.6) * 0.08;
       } else if (rouletteGunMesh) {
         rouletteGunMesh.visible = false;
@@ -3001,9 +3018,18 @@ export function createVrChaosSystem(options?: {
           rig.chibiTimer = Math.max(0, rig.chibiTimer - dtSec);
         }
         const desiredScale = rig.chibiTimer > 0 ? 0.52 : 1.0;
+        const impactSquash =
+          rig.slapMarkTime > 3.15
+            ? Math.sin(((rig.slapMarkTime - 3.15) / 0.35) * Math.PI) * 0.14
+            : rig.pieSplatTime > 4.65
+              ? Math.sin(((rig.pieSplatTime - 4.65) / 0.35) * Math.PI) * 0.12
+              : 0;
         const curScale = rig.root.scale.x;
-        if (Math.abs(curScale - desiredScale) > 0.004) {
-          rig.root.scale.setScalar(THREE.MathUtils.lerp(curScale, desiredScale, Math.min(1, dtSec * 8.5)));
+        const nextBaseScale = THREE.MathUtils.lerp(curScale, desiredScale, 1 - Math.exp(-11.5 * dtSec));
+        if (impactSquash > 0.002) {
+          rig.root.scale.set(nextBaseScale * (1 + impactSquash), nextBaseScale * (1 - impactSquash * 0.85), nextBaseScale * (1 + impactSquash));
+        } else if (Math.abs(curScale - desiredScale) > 0.003 || Math.abs(rig.root.scale.y - nextBaseScale) > 0.003) {
+          rig.root.scale.setScalar(nextBaseScale);
         }
 
         if (rig.starAuraTimer > 0) {
@@ -3149,29 +3175,52 @@ export function createVrChaosSystem(options?: {
             rig.root.rotation.set(0, rig.baseRotY, 0);
           }
         } else {
-          // Smoothly lerp avatar root between seated chair & live 360° Freeroam coordinates!
+          // Smoothly lerp avatar root between seated chair & live 360° Freeroam / Rooftop / Skydive coordinates!
           const prevX = rig.root.position.x;
           const prevZ = rig.root.position.z;
-          const moveLerp = Math.min(1, dtSec * 10);
+          const moveLerp = 1 - Math.exp(-15 * dtSec);
           rig.root.position.lerp(rig.roamTargetPos, moveLerp);
           const movedDist = Math.hypot(rig.root.position.x - prevX, rig.root.position.z - prevZ);
-          isWalkingWaddle = rig.roamActive && movedDist > 0.015;
+          const isRemoteSkydiving =
+            rig.roamActive &&
+            (rig.roamTargetPos.z < -14.8 ||
+              Math.abs(rig.roamTargetPos.x) > 17.5 ||
+              rig.roamTargetPos.y < -1.9);
+          isWalkingWaddle = rig.roamActive && !isRemoteSkydiving && movedDist > 0.015;
 
-          // Smooth shortest-angle yaw interpolation + Uncle Ah Seng 180° superstitious chair spin!
-          let desiredRotY = rig.roamActive ? rig.roamTargetRotY : rig.baseRotY;
-          if (rig.chairSpinTime > 0) {
-            rig.chairSpinTime = Math.max(0, rig.chairSpinTime - dtSec);
-            const sp = 1 - rig.chairSpinTime / 2.4;
-            const spinRot = sp < 0.25 ? (sp / 0.25) * Math.PI : sp < 0.75 ? Math.PI : ((1 - sp) / 0.25) * Math.PI;
-            desiredRotY += spinRot;
+          if (isRemoteSkydiving) {
+            if (!rig.roofJumpChute) {
+              const chute = new THREE.Mesh(
+                new THREE.SphereGeometry(2.15, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+                new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0x991b1b, emissiveIntensity: 0.35, roughness: 0.4, side: THREE.DoubleSide }),
+              );
+              chute.position.set(0, 3.6, 0);
+              rig.root.add(chute);
+              rig.roofJumpChute = chute;
+            }
+            rig.roofJumpChute.visible = true;
+            rig.roofJumpChute.scale.setScalar(1);
+            rig.root.rotation.y += dtSec * 4.2;
+            rig.root.rotation.x = Math.sin(t * 7.5 + rig.phaseOffset) * 0.32;
+            rig.root.rotation.z = Math.cos(t * 6.0 + rig.phaseOffset) * 0.22;
+          } else {
+            if (rig.roofJumpChute) rig.roofJumpChute.visible = false;
+            // Smooth shortest-angle yaw interpolation + Uncle Ah Seng 180° superstitious chair spin!
+            let desiredRotY = rig.roamActive ? rig.roamTargetRotY : rig.baseRotY;
+            if (rig.chairSpinTime > 0) {
+              rig.chairSpinTime = Math.max(0, rig.chairSpinTime - dtSec);
+              const sp = 1 - rig.chairSpinTime / 2.4;
+              const spinRot = sp < 0.25 ? (sp / 0.25) * Math.PI : sp < 0.75 ? Math.PI : ((1 - sp) / 0.25) * Math.PI;
+              desiredRotY += spinRot;
+            }
+            const deltaYaw = Math.atan2(
+              Math.sin(desiredRotY - rig.root.rotation.y),
+              Math.cos(desiredRotY - rig.root.rotation.y),
+            );
+            rig.root.rotation.y += deltaYaw * (1 - Math.exp(-15.5 * dtSec));
+            rig.root.rotation.x = 0;
+            rig.root.rotation.z = 0;
           }
-          const deltaYaw = Math.atan2(
-            Math.sin(desiredRotY - rig.root.rotation.y),
-            Math.cos(desiredRotY - rig.root.rotation.y),
-          );
-          rig.root.rotation.y += deltaYaw * Math.min(1, dtSec * 12);
-          rig.root.rotation.x = 0;
-          rig.root.rotation.z = 0;
         }
 
         // Decay bleeped megaphone rant & pixel-censor hand gesture timers
@@ -3386,12 +3435,13 @@ export function createVrChaosSystem(options?: {
             targetHeadX = -rig.lookY * 0.18;
           }
 
-          rig.headPivot.rotation.x += (targetHeadX - rig.headPivot.rotation.x) * Math.min(1, dtSec * 8);
+          const headDamp = 1 - Math.exp(-11.5 * dtSec);
+          rig.headPivot.rotation.x += (targetHeadX - rig.headPivot.rotation.x) * headDamp;
           rig.headPivot.rotation.z =
-            rig.headPivot.rotation.z * 0.85 +
+            rig.headPivot.rotation.z * Math.exp(-10 * dtSec) +
             angryShake +
             (act === 'peeking' ? Math.sin(t * 2.5) * 0.18 : 0);
-          rig.headPivot.rotation.y += (targetHeadY - rig.headPivot.rotation.y) * Math.min(1, dtSec * 8);
+          rig.headPivot.rotation.y += (targetHeadY - rig.headPivot.rotation.y) * headDamp;
           rig.hatGroup.position.y = 1.64;
           rig.hatGroup.rotation.set(0, 0, 0);
           rig.starsGroup.visible = false;
