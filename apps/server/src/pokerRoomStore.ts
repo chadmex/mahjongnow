@@ -13,6 +13,7 @@ import {
   applyPokerAction,
   choosePokerBotAction,
   createInitialPokerTable,
+  getLegalPokerActions,
   sanitizePokerTableForViewer,
   startBombPotHand,
   startNextPokerHand,
@@ -30,6 +31,7 @@ export interface PokerRoomSeat {
   name: string;
   isBot: boolean;
   connected: boolean;
+  afkStrikes?: number;
 }
 
 export interface ClientPokerRoomState {
@@ -40,6 +42,8 @@ export interface ClientPokerRoomState {
   highRoller: boolean;
   seats: PokerRoomSeat[];
   table: PokerTableState;
+  turnDeadlineAt: number | null;
+  turnDurationMs: number;
   music: RoomMusicState;
   watch: RoomWatchState;
   voiceParticipants: VoiceParticipant[];
@@ -67,8 +71,21 @@ export interface PokerRoomStoreOptions {
   botDelayMs?: number;
   foldedBotDelayMs?: number;
   runoutDelayMs?: number;
+  humanTurnTimeoutMs?: number;
+  disconnectedTurnTimeoutMs?: number;
   idleTtlMs?: number;
 }
+
+const DEFAULT_POKER_BOT_NAMES = [
+  'Dealer Bot',
+  'Auntie Mei',
+  'Ah Keung',
+  'Boss Wong',
+  'Siu Ling',
+  'Uncle Fat',
+  'Brother Hoi',
+  'Sister Lan',
+];
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -235,6 +252,8 @@ interface PokerRoomRecord {
   highRoller: boolean;
   seats: PokerRoomSeat[];
   table: PokerTableState;
+  turnDeadlineAt: number | null;
+  turnDurationMs: number;
   music: RoomMusicState;
   watch: RoomWatchState;
   voicePeers: Map<string, VoiceParticipant>;
@@ -251,6 +270,8 @@ export class PokerRoomStore {
   private readonly botDelayMs: number;
   private readonly foldedBotDelayMs: number;
   private readonly runoutDelayMs: number;
+  private readonly humanTurnTimeoutMs: number;
+  private readonly disconnectedTurnTimeoutMs: number;
   private readonly idleTtlMs: number;
   private readonly gcTimer: ReturnType<typeof setInterval>;
 
@@ -258,6 +279,8 @@ export class PokerRoomStore {
     this.botDelayMs = options.botDelayMs ?? 650;
     this.foldedBotDelayMs = options.foldedBotDelayMs ?? 240;
     this.runoutDelayMs = options.runoutDelayMs ?? 1050;
+    this.humanTurnTimeoutMs = options.humanTurnTimeoutMs ?? 20_000;
+    this.disconnectedTurnTimeoutMs = options.disconnectedTurnTimeoutMs ?? 6_000;
     this.idleTtlMs = options.idleTtlMs ?? 6 * 60 * 60 * 1000;
 
     this.gcTimer = setInterval(() => {
@@ -304,6 +327,7 @@ export class PokerRoomStore {
       clearTimeout(room.stepTimer);
       room.stepTimer = null;
     }
+    room.turnDeadlineAt = null;
   }
 
   listPublicRooms(viewerGuestId?: string): PublicPokerRoomSummary[] {
@@ -352,6 +376,8 @@ export class PokerRoomStore {
         PokerRoomSeat,
       ],
       table: sanitizePokerTableForViewer(room.table, viewerSeat),
+      turnDeadlineAt: room.turnDeadlineAt,
+      turnDurationMs: room.turnDurationMs,
       music: { ...room.music },
       watch: { ...room.watch },
       voiceParticipants: Array.from(room.voicePeers.values()).map((v) => ({ ...v })),
@@ -406,6 +432,26 @@ export class PokerRoomStore {
     return true;
   }
 
+  private broadcastSystemChat(room: PokerRoomRecord, text: string): void {
+    const payload = JSON.stringify({
+      type: 'chat_message',
+      id: Date.now() + Math.floor(Math.random() * 1000),
+      senderName: 'Table Referee',
+      senderSeat: null,
+      isBot: true,
+      text,
+      timestamp: Date.now(),
+    });
+    for (const ws of room.sockets.keys()) {
+      if (ws.readyState !== 1) continue;
+      try {
+        ws.send(payload);
+      } catch {
+        // ignore closed socket
+      }
+    }
+  }
+
   private broadcastRoom(room: PokerRoomRecord): void {
     for (const [ws, guestId] of room.sockets.entries()) {
       if (ws.readyState !== 1) continue;
@@ -446,8 +492,8 @@ export class PokerRoomStore {
         if (room.table.street === 'showdown' || !room.table.isAllInRunout) return;
         room.table = advancePokerRunoutStreet(room.table);
         room.updatedAt = Date.now();
-        this.broadcastRoom(room);
         this.scheduleStep(room);
+        this.broadcastRoom(room);
       }, this.runoutDelayMs);
       room.stepTimer.unref?.();
       return;
@@ -456,7 +502,71 @@ export class PokerRoomStore {
     const actionSeat = room.table.actionSeat;
     if (actionSeat === null) return;
     const actor = room.table.players[actionSeat];
-    if (!actor || !actor.isBot) return;
+    if (!actor) return;
+
+    // Human turn: enforce server-authoritative 20s shot clock (6s if disconnected) + AFK bot takeover
+    if (!actor.isBot) {
+      const seatMeta = room.seats[actionSeat];
+      const timeoutMs =
+        seatMeta && !seatMeta.connected
+          ? this.disconnectedTurnTimeoutMs
+          : this.humanTurnTimeoutMs;
+      room.turnDurationMs = timeoutMs;
+      room.turnDeadlineAt = Date.now() + timeoutMs;
+
+      room.stepTimer = setTimeout(() => {
+        room.stepTimer = null;
+        room.turnDeadlineAt = null;
+        if (!this.rooms.has(room.code)) return;
+        if (
+          room.table.street === 'showdown' ||
+          room.table.isAllInRunout ||
+          room.table.actionSeat !== actionSeat
+        ) {
+          return;
+        }
+        const currentActor = room.table.players[actionSeat];
+        if (!currentActor || currentActor.isBot) return;
+
+        const legal = getLegalPokerActions(room.table, actionSeat);
+        const afkAction: PokerAction = legal.canCheck ? { kind: 'check' } : { kind: 'fold' };
+        room.table = applyPokerAction(room.table, actionSeat, afkAction, '⏱ AFK auto-action');
+
+        const meta = room.seats[actionSeat];
+        if (meta && !meta.isBot) {
+          meta.afkStrikes = (meta.afkStrikes ?? 0) + 1;
+          if (meta.afkStrikes >= 2 || !meta.connected) {
+            const oldName = meta.name;
+            const botName = DEFAULT_POKER_BOT_NAMES[actionSeat] ?? `Bot ${actionSeat + 1}`;
+            meta.isBot = true;
+            meta.guestId = null;
+            meta.connected = false;
+            meta.afkStrikes = 0;
+            meta.name = botName;
+            const tp = room.table.players[actionSeat];
+            if (tp) {
+              tp.isBot = true;
+              tp.name = botName;
+            }
+            this.broadcastSystemChat(
+              room,
+              `🤖 ${oldName} was AFK and replaced by ${botName} (seat freed!)`,
+            );
+          } else {
+            this.broadcastSystemChat(
+              room,
+              `⏱ ${meta.name} timed out — auto-${afkAction.kind === 'check' ? 'checked' : 'folded'} (1/2 AFK)`,
+            );
+          }
+        }
+
+        room.updatedAt = Date.now();
+        this.scheduleStep(room);
+        this.broadcastRoom(room);
+      }, timeoutMs);
+      room.stepTimer.unref?.();
+      return;
+    }
 
     const humanPlayers = room.table.players.filter((p) => !p.isBot);
     const allHumansFolded = humanPlayers.length > 0 && humanPlayers.every((p) => p.folded);
@@ -478,8 +588,8 @@ export class PokerRoomStore {
       const { action, banter } = choosePokerBotAction(room.table, actionSeat);
       room.table = applyPokerAction(room.table, actionSeat, action, banter);
       room.updatedAt = Date.now();
-      this.broadcastRoom(room);
       this.scheduleStep(room);
+      this.broadcastRoom(room);
     }, delay);
     room.stepTimer.unref?.();
   }
@@ -517,6 +627,8 @@ export class PokerRoomStore {
       highRoller,
       seats,
       table,
+      turnDeadlineAt: null,
+      turnDurationMs: this.humanTurnTimeoutMs,
       music: createEmptyMusicState(),
       watch: createEmptyWatchState(),
       voicePeers: new Map(),
@@ -553,9 +665,13 @@ export class PokerRoomStore {
     const existingSeat = this.findSeatIndex(room, guestId);
     if (existingSeat !== null) {
       room.seats[existingSeat]!.connected = true;
+      room.seats[existingSeat]!.afkStrikes = 0;
       room.seats[existingSeat]!.name = cleanName;
       room.table.players[existingSeat]!.name = cleanName;
       room.updatedAt = Date.now();
+      if (room.table.actionSeat === existingSeat) {
+        this.scheduleStep(room);
+      }
       this.broadcastRoom(room);
       return { ok: true, room: this.projectRoom(room, guestId) };
     }
@@ -567,6 +683,7 @@ export class PokerRoomStore {
       openBotSeat.name = cleanName;
       openBotSeat.isBot = false;
       openBotSeat.connected = true;
+      openBotSeat.afkStrikes = 0;
 
       const tablePlayer = room.table.players[openBotSeat.seat]!;
       tablePlayer.name = cleanName;
@@ -575,9 +692,9 @@ export class PokerRoomStore {
       room.spectators.delete(guestId);
       room.updatedAt = Date.now();
 
-      // If the bot timer was waiting on this exact seat, cancel it now that a human took over
+      // If the bot timer was waiting on this exact seat, replace it with the 20s human shot clock
       if (room.table.actionSeat === openBotSeat.seat) {
-        this.clearStepTimer(room);
+        this.scheduleStep(room);
       }
 
       this.broadcastRoom(room);
@@ -614,11 +731,13 @@ export class PokerRoomStore {
       return { ok: false, error: 'Illegal poker action.' };
     }
 
+    if (room.seats[seat]) {
+      room.seats[seat]!.afkStrikes = 0;
+    }
     room.table = nextTable;
     room.updatedAt = Date.now();
-    this.clearStepTimer(room);
-    this.broadcastRoom(room);
     this.scheduleStep(room);
+    this.broadcastRoom(room);
     return { ok: true, room: this.projectRoom(room, guestId) };
   }
 
@@ -639,9 +758,8 @@ export class PokerRoomStore {
 
     room.table = startNextPokerHand(room.table, undefined, { autoRebuyBots: true });
     room.updatedAt = Date.now();
-    this.clearStepTimer(room);
-    this.broadcastRoom(room);
     this.scheduleStep(room);
+    this.broadcastRoom(room);
     return { ok: true, room: this.projectRoom(room, guestId) };
   }
 
@@ -667,9 +785,8 @@ export class PokerRoomStore {
     player.chips = room.table.startingChips;
     room.table = startNextPokerHand(room.table, undefined, { autoRebuyBots: true });
     room.updatedAt = Date.now();
-    this.clearStepTimer(room);
-    this.broadcastRoom(room);
     this.scheduleStep(room);
+    this.broadcastRoom(room);
     return { ok: true, room: this.projectRoom(room, guestId) };
   }
 
@@ -710,9 +827,8 @@ export class PokerRoomStore {
 
     room.table = nextTable;
     room.updatedAt = Date.now();
-    this.clearStepTimer(room);
-    this.broadcastRoom(room);
     this.scheduleStep(room);
+    this.broadcastRoom(room);
     return { ok: true, room: this.projectRoom(room, guestId) };
   }
 
@@ -754,9 +870,8 @@ export class PokerRoomStore {
     room.seats = nextSeats;
     room.table = nextTable;
     room.updatedAt = Date.now();
-    this.clearStepTimer(room);
-    this.broadcastRoom(room);
     this.scheduleStep(room);
+    this.broadcastRoom(room);
     return { ok: true, room: this.projectRoom(room, guestId) };
   }
 
@@ -772,9 +887,8 @@ export class PokerRoomStore {
     }
     room.table = startBombPotHand(room.table, 5);
     room.updatedAt = Date.now();
-    this.clearStepTimer(room);
-    this.broadcastRoom(room);
     this.scheduleStep(room);
+    this.broadcastRoom(room);
     return { ok: true, room: this.projectRoom(room, guestId) };
   }
 
@@ -832,6 +946,13 @@ export class PokerRoomStore {
       if (seatIdx !== null && room.seats[seatIdx]?.connected) {
         room.seats[seatIdx]!.connected = false;
         changed = true;
+        if (
+          room.table.actionSeat === seatIdx &&
+          room.table.street !== 'showdown' &&
+          !room.table.isAllInRunout
+        ) {
+          this.scheduleStep(room);
+        }
       }
       if (room.voicePeers.delete(guestId)) {
         this.broadcastJson(room, { type: 'voice_peer_left', guestId });

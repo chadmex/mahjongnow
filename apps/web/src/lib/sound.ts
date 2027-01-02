@@ -525,6 +525,135 @@ class MahjongSoundEngine {
     osc.stop(now + 0.14);
   }
 
+  /** Rooftop Skydive / Defenestration: Classic cartoon Doppler falling whistle + optional distant car alarm! */
+  playCartoonFallWhistle(withCarAlarm = false): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.getOutputNode(ctx);
+
+    // Classic descending Looney-Tunes falling slide whistle
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1180, now);
+    osc.frequency.exponentialRampToValueAtTime(720, now + 0.35);
+    osc.frequency.exponentialRampToValueAtTime(185, now + 1.55);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.13, now + 0.08);
+    gain.gain.setValueAtTime(0.11, now + 1.15);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.62);
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(now);
+    osc.stop(now + 1.65);
+
+    if (withCarAlarm) {
+      // Distant thud + hilarious Kowloon taxi car alarm double-honk!
+      const thudAt = now + 1.62;
+      const thud = ctx.createOscillator();
+      const tGain = ctx.createGain();
+      thud.type = 'triangle';
+      thud.frequency.setValueAtTime(110, thudAt);
+      thud.frequency.exponentialRampToValueAtTime(38, thudAt + 0.18);
+      tGain.gain.setValueAtTime(0.24, thudAt);
+      tGain.gain.exponentialRampToValueAtTime(0.001, thudAt + 0.22);
+      thud.connect(tGain);
+      tGain.connect(out);
+      thud.start(thudAt);
+      thud.stop(thudAt + 0.24);
+
+      for (let b = 0; b < 3; b += 1) {
+        const beepAt = thudAt + 0.22 + b * 0.28;
+        const horn1 = ctx.createOscillator();
+        const horn2 = ctx.createOscillator();
+        const hGain = ctx.createGain();
+        horn1.type = 'sawtooth';
+        horn2.type = 'sawtooth';
+        horn1.frequency.setValueAtTime(440, beepAt);
+        horn2.frequency.setValueAtTime(554, beepAt);
+        hGain.gain.setValueAtTime(0.001, beepAt);
+        hGain.gain.linearRampToValueAtTime(0.045, beepAt + 0.015);
+        hGain.gain.setValueAtTime(0.042, beepAt + 0.13);
+        hGain.gain.exponentialRampToValueAtTime(0.001, beepAt + 0.17);
+        horn1.connect(hGain);
+        horn2.connect(hGain);
+        hGain.connect(out);
+        horn1.start(beepAt);
+        horn2.start(beepAt);
+        horn1.stop(beepAt + 0.18);
+        horn2.stop(beepAt + 0.18);
+      }
+    }
+  }
+
+  /** VR Chaos: Shattering panoramic penthouse glass window + tinkling shards + falling whistle! */
+  playWindowShatterYeet(): void {
+    this.haptic([40, 20, 55, 25, 30]);
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.getOutputNode(ctx);
+
+    // 1. Heavy glass-smash impact crash (high-pass + bandpass noise burst)
+    const bufferSize = Math.floor(ctx.sampleRate * 0.42);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i += 1) {
+      const t = i / bufferSize;
+      const env = Math.pow(1 - t, 1.55);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(2100, now);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.55, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    noise.connect(hp);
+    hp.connect(nGain);
+    nGain.connect(out);
+    noise.start(now);
+
+    // 2. Low punchy body-through-glass thump
+    const thump = ctx.createOscillator();
+    const thumpGain = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(160, now);
+    thump.frequency.exponentialRampToValueAtTime(42, now + 0.18);
+    thumpGain.gain.setValueAtTime(0.38, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    thump.connect(thumpGain);
+    thumpGain.connect(out);
+    thump.start(now);
+    thump.stop(now + 0.22);
+
+    // 3. Staggered crystalline glass shard tinkles (10 sparkling high chimes)
+    const shardFreqs = [2480, 3120, 3760, 4280, 5100, 2890, 4620, 5840, 3410, 6120];
+    for (let i = 0; i < shardFreqs.length; i += 1) {
+      const startAt = now + 0.015 + i * 0.032 + Math.random() * 0.025;
+      const osc = ctx.createOscillator();
+      const sGain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(shardFreqs[i]! * (0.94 + Math.random() * 0.12), startAt);
+      sGain.gain.setValueAtTime(0.075, startAt);
+      sGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.14 + Math.random() * 0.1);
+      osc.connect(sGain);
+      sGain.connect(out);
+      osc.start(startAt);
+      osc.stop(startAt + 0.26);
+    }
+
+    // 4. Cartoon Doppler falling whistle + distant Kowloon taxi car alarm!
+    window.setTimeout(() => {
+      this.playCartoonFallWhistle(true);
+    }, 240);
+  }
+
   /** VR Chaos: Wet cartoon tomato/cream-pie SPLAT! */
   playSplat(): void {
     this.haptic([18, 12, 22]);

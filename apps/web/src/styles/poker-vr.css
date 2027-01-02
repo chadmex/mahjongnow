@@ -1665,7 +1665,9 @@
   .pk-topbar {
     padding: 5px max(8px, env(safe-area-inset-right)) 5px max(8px, env(safe-area-inset-left));
     gap: 4px;
-    overflow: hidden;
+    overflow: visible;
+    max-width: 100vw;
+    box-sizing: border-box;
   }
   .pk-topbar__left {
     gap: 4px;
@@ -1718,32 +1720,38 @@
     left: auto !important;
     right: auto !important;
     bottom: auto !important;
-    flex: 1 0 calc(33.33% - 4px);
-    min-width: 108px;
-    max-width: 148px;
+    flex: 0 0 auto;
+    min-width: 142px;
+    max-width: 178px;
     width: auto;
-    padding: 5px 7px;
+    padding: 6px 8px;
     scroll-snap-align: start;
     border-radius: 10px;
   }
   .pk-seat-badge__head {
-    gap: 3px;
+    gap: 4px;
     min-width: 0;
+    flex-wrap: wrap;
   }
   .pk-seat-badge__name {
     font-size: 11px;
-    max-width: 68px;
+    max-width: 88px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .pk-seat-badge__head-right {
+    width: 100%;
+    justify-content: space-between;
+    margin-top: 2px;
+  }
   .pk-seat-badge__chips {
-    font-size: 10px;
+    font-size: 10.5px;
   }
   .pk-seat-badge__slap {
-    width: 19px;
-    height: 19px;
-    font-size: 10px;
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
     flex-shrink: 0;
   }
   .pk-seat-badge__banter {
@@ -1918,9 +1926,22 @@
 
 .pk-chat-dock {
   position: absolute;
-  left: max(56px, calc(env(safe-area-inset-left) + 56px));
+  left: max(14px, env(safe-area-inset-left));
   bottom: calc(var(--pk-dock-h, 196px) + 10px);
   z-index: 42;
+}
+@media (max-width: 780px) {
+  .pk-chat-dock {
+    left: max(58px, calc(env(safe-area-inset-left) + 58px));
+  }
+  .pk-chat-dock .pk-chat-panel {
+    position: fixed;
+    left: max(10px, env(safe-area-inset-left));
+    right: max(10px, env(safe-area-inset-right));
+    bottom: calc(var(--pk-dock-h, 196px) + 56px);
+    width: auto;
+    max-width: 340px;
+  }
 }
 .pk-chat-fab {
   position: relative;

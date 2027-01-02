@@ -39,6 +39,8 @@ export interface ClientPokerRoomState {
   humanCount: number;
   seats: PokerSeatMeta[];
   table: PokerTableState;
+  turnDeadlineAt?: number | null;
+  turnDurationMs?: number;
   music: RoomMusicState;
   watch: RoomWatchState;
   voiceParticipants: VoiceParticipant[];
@@ -509,17 +511,30 @@ export function usePokerRoom({ roomCode, playerName, onChaosEvent }: UsePokerRoo
             setChatMessages((prev) => [...prev.slice(-59), incoming]);
             return;
           }
-          if (type === 'chaos_event' && typeof msg.kind === 'string') {
-            const ev: PokerChaosEvent = {
-              id: typeof msg.id === 'number' ? msg.id : Date.now(),
-              fromGuestId: typeof msg.fromGuestId === 'string' ? msg.fromGuestId : '',
-              fromName: typeof msg.fromName === 'string' ? msg.fromName : 'Player',
-              fromSeat: typeof msg.fromSeat === 'number' ? (msg.fromSeat as PokerSeatIndex) : null,
-              targetSeat: typeof msg.targetSeat === 'number' ? (msg.targetSeat as PokerSeatIndex) : null,
-              kind: msg.kind as ChaosEventKind,
-              timestamp: Date.now(),
-            };
-            onChaosEventRef.current?.(ev);
+          if (type === 'chaos_event') {
+            const inner =
+              msg.event && typeof msg.event === 'object'
+                ? (msg.event as Record<string, unknown>)
+                : msg;
+            const kind = typeof inner.kind === 'string' ? inner.kind : null;
+            if (kind) {
+              const targetSeatRaw =
+                typeof inner.targetSeat === 'number'
+                  ? inner.targetSeat
+                  : typeof msg.targetSeat === 'number'
+                    ? msg.targetSeat
+                    : null;
+              const ev: PokerChaosEvent = {
+                id: typeof msg.id === 'number' ? msg.id : Date.now(),
+                fromGuestId: typeof msg.fromGuestId === 'string' ? msg.fromGuestId : '',
+                fromName: typeof msg.fromName === 'string' ? msg.fromName : 'Player',
+                fromSeat: typeof msg.fromSeat === 'number' ? (msg.fromSeat as PokerSeatIndex) : null,
+                targetSeat: targetSeatRaw !== null ? (targetSeatRaw as PokerSeatIndex) : null,
+                kind: kind as ChaosEventKind,
+                timestamp: Date.now(),
+              };
+              onChaosEventRef.current?.(ev);
+            }
           }
         } catch {
           // ignore malformed frames

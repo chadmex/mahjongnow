@@ -70,6 +70,13 @@ export interface VrAvatarRig {
   roamTargetRotY: number;
   roofJumpAge: number;
   roofJumpChute?: THREE.Mesh;
+  roofJumpWarned?: boolean;
+  windowYeetAge: number;
+  windowYeetShattered: boolean;
+  windowYeetTargetX: number;
+  windowYeetOnShatter?: ((x: number, y: number, z: number) => void) | null;
+  windowYeetMiniChute?: THREE.Group;
+  windowYeetRecovered?: boolean;
   emote: VrEmoteKind | null;
   gunBlastTime: number;
   gunBlastDuration: number;
@@ -171,6 +178,10 @@ export interface VrChaosSystem {
   triggerChibiShrink: (sides: ChaosSide[], durationSec?: number) => void;
   triggerStarShield: (side: ChaosSide, durationSec?: number) => void;
   triggerAvatarRoofJump: (side: ChaosSide) => void;
+  triggerWindowYeet: (
+    side: ChaosSide,
+    onWindowShatter?: (x: number, y: number, z: number) => void,
+  ) => void;
   setBombHolderSide: (side: ChaosSide | 'bottom' | null, urgency?: number) => void;
   triggerBombExplosion: (side: ChaosSide | 'bottom') => void;
   setRouletteAimSide: (side: ChaosSide | 'bottom' | null) => void;
@@ -1825,6 +1836,12 @@ function buildAvatar(side: ChaosSide, shared: SharedAvatarAssets, quality: Resol
     roamTargetPos: cfg.pos.clone(),
     roamTargetRotY: cfg.rotY,
     roofJumpAge: -1,
+    roofJumpWarned: false,
+    windowYeetAge: -1,
+    windowYeetShattered: false,
+    windowYeetTargetX: 8.6,
+    windowYeetOnShatter: null,
+    windowYeetRecovered: false,
     emote: null,
     gunBlastTime: 0,
     gunBlastDuration: 2.2,
@@ -2683,19 +2700,63 @@ export function createVrChaosSystem(options?: {
     triggerAvatarRoofJump(side) {
       const rig = avatars[side];
       if (!rig) return;
+      rig.windowYeetAge = -1;
       rig.roofJumpAge = 0;
+      rig.roofJumpWarned = false;
+      system.triggerRant(side, "I'M DONE!! JUMPING OFF THE ROOF!!");
       if (!rig.roofJumpChute) {
         const chute = new THREE.Mesh(
-          new THREE.SphereGeometry(1.75, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+          new THREE.SphereGeometry(2.05, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.54),
           new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide, fog: false }),
         );
-        chute.position.set(0, 3.1, 0);
+        chute.position.set(0, 3.3, 0);
         chute.visible = false;
         rig.root.add(chute);
         rig.roofJumpChute = chute;
       }
       rig.roofJumpChute.visible = false;
       rig.roofJumpChute.scale.setScalar(0.01);
+    },
+
+    triggerWindowYeet(side, onWindowShatter) {
+      const rig = avatars[side];
+      if (!rig) return;
+      rig.roofJumpAge = -1;
+      if (rig.roofJumpChute) rig.roofJumpChute.visible = false;
+      rig.windowYeetAge = 0;
+      rig.windowYeetShattered = false;
+      rig.windowYeetRecovered = false;
+      rig.windowYeetOnShatter = onWindowShatter ?? null;
+      // Aim straight at an unobstructed panoramic penthouse glass bay!
+      rig.windowYeetTargetX = side === 'left' ? -8.6 : side === 'right' ? 8.6 : Math.random() < 0.5 ? -8.4 : 8.4;
+      const panicLines = [
+        'NOOO!! NOT THE WINDOW!!',
+        'WAIT I FOLD!! I FOLD!!',
+        'WHO PAYS FOR THE GLASS?!',
+        'MY RENT DEPOSIT!!',
+        'TELL MY MOM I HAD 13 ORPHANS!!',
+      ];
+      system.triggerRant(side, panicLines[Math.floor(Math.random() * panicLines.length)]!);
+      if (!rig.windowYeetMiniChute) {
+        const mini = new THREE.Group();
+        const dome = new THREE.Mesh(
+          new THREE.SphereGeometry(0.68, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+          new THREE.MeshBasicMaterial({ color: 0xf43f5e, side: THREE.DoubleSide, fog: false }),
+        );
+        const stick = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.035, 0.035, 1.15, 6),
+          new THREE.MeshBasicMaterial({ color: 0xfef08a, fog: false }),
+        );
+        stick.position.y = -0.35;
+        mini.add(dome, stick);
+        mini.position.set(0, 2.35, 0);
+        mini.visible = false;
+        rig.root.add(mini);
+        rig.windowYeetMiniChute = mini;
+      }
+      rig.windowYeetMiniChute.visible = false;
+      rig.windowYeetMiniChute.scale.setScalar(0.01);
+      rig.windowYeetMiniChute.rotation.set(0, 0, 0);
     },
 
     setAvatarPresence(side, presence) {
@@ -3109,67 +3170,198 @@ export function createVrChaosSystem(options?: {
           }
         }
 
-        // Real Table Avatar Rooftop Climb & Window Skydive Sequence (triggered by [K] key!)
+        // Hilarious 5-Stage DEFENESTRATION (Throw Out The Panoramic Window) + Upgraded Rooftop Skydive!
         let isWalkingWaddle = false;
-        if (rig.roofJumpAge >= 0) {
+        if (rig.windowYeetAge >= 0) {
+          rig.windowYeetAge += dtSec;
+          const a = rig.windowYeetAge;
+          const winX = rig.windowYeetTargetX;
+          const winY = 4.6;
+          const winZ = -15.32;
+
+          // Wide-eyed screaming panic face during wind-up & plunge!
+          if (a < 4.05) {
+            rig.normalMouth.visible = false;
+            rig.shockMouth.visible = true;
+            rig.leftHand.position.set(-1.35, 1.55 + Math.sin(t * 32) * 0.55, 0.2);
+            rig.rightHand.position.set(1.35, 1.55 + Math.cos(t * 32) * 0.55, 0.2);
+          }
+
+          if (a < 0.55) {
+            // Stage 1: Cartoon Bowser-spin wind-up lifted high above their chair!
+            const p = a / 0.55;
+            const orbitR = 0.85 * Math.sin(p * Math.PI);
+            const spinAng = a * 24;
+            rig.root.position.set(
+              rig.basePos.x + Math.cos(spinAng) * orbitR,
+              rig.basePos.y + p * 2.55,
+              rig.basePos.z + Math.sin(spinAng) * orbitR,
+            );
+            rig.root.rotation.y += dtSec * 22;
+            rig.root.rotation.z = Math.sin(a * 30) * 0.42;
+            rig.root.rotation.x = -0.22 * p;
+          } else if (a < 0.90) {
+            // Stage 2: Rocket YEET straight into the panoramic penthouse glass!
+            const p = (a - 0.55) / 0.35;
+            const ease = p * p;
+            const startY = rig.basePos.y + 2.55;
+            rig.root.position.set(
+              THREE.MathUtils.lerp(rig.basePos.x, winX, ease),
+              THREE.MathUtils.lerp(startY, winY, ease) + Math.sin(p * Math.PI) * 1.65,
+              THREE.MathUtils.lerp(rig.basePos.z, winZ, ease),
+            );
+            rig.root.rotation.x = -1.25 * p;
+            rig.root.rotation.y = Math.atan2(winX - rig.basePos.x, winZ - rig.basePos.z);
+            rig.root.rotation.z += dtSec * 14;
+            // Cartoon velocity stretch!
+            rig.root.scale.set(0.86, 1.24, 0.86);
+          } else if (a < 4.05) {
+            // Stage 3 & 4: GLASS SHATTER IMPACT + Ragdoll Skyscraper Plunge outside the window!
+            if (!rig.windowYeetShattered) {
+              rig.windowYeetShattered = true;
+              rig.root.scale.setScalar(1);
+              system.cameraShakeTime = Math.max(system.cameraShakeTime, 0.45);
+              system.cameraShakePower = Math.max(system.cameraShakePower, 0.52);
+              spawnBurst(new THREE.Vector3(winX, winY, winZ), 'bottle_smash');
+              rig.windowYeetOnShatter?.(winX, winY, winZ);
+            }
+            const f = a - 0.90;
+            // Parabolic tumble outward into the Kowloon neon canyon
+            const outwardZ = winZ - f * 5.8 + f * f * 0.65;
+            const driftX = winX + (winX >= 0 ? 1 : -1) * f * 1.35;
+            const fallY = winY + 2.1 * f - 0.5 * 11.8 * f * f;
+            rig.root.position.set(driftX, fallY, outwardZ);
+            // Full cartoon end-over-end ragdoll spin!
+            rig.root.rotation.x += dtSec * 8.4;
+            rig.root.rotation.y += dtSec * 6.2;
+            rig.root.rotation.z += dtSec * 9.5;
+            // Comically tiny umbrella pops open TOO LATE and flips inside-out!
+            if (rig.windowYeetMiniChute && f > 1.25) {
+              rig.windowYeetMiniChute.visible = true;
+              const s = Math.min(1, (f - 1.25) * 6.0);
+              rig.windowYeetMiniChute.scale.setScalar(s);
+              if (f > 1.65) {
+                // Flips inside-out from the wind!
+                rig.windowYeetMiniChute.rotation.x = Math.min(Math.PI, (f - 1.65) * 14);
+              }
+            }
+          } else if (a < 5.05) {
+            // Stage 5: Sheepish boing-drop back into chair with spinning dizzy stars!
+            const p = (a - 4.05) / 1.0;
+            if (!rig.windowYeetRecovered) {
+              rig.windowYeetRecovered = true;
+              if (rig.windowYeetMiniChute) rig.windowYeetMiniChute.visible = false;
+              rig.normalMouth.visible = true;
+              rig.shockMouth.visible = false;
+              rig.hitTime = 2.8;
+              rig.hitDuration = 2.8;
+              const recoverLines = [
+                '…I landed on a Kowloon taxi.',
+                'Who put glass there?!',
+                'Okay I am back. Deal.',
+                'My back hurts…',
+              ];
+              system.triggerRant(side, recoverLines[Math.floor(Math.random() * recoverLines.length)]!);
+            }
+            const dropBounce = p < 0.45 ? (1 - p / 0.45) * 5.2 : Math.abs(Math.sin(((p - 0.45) / 0.55) * Math.PI * 2)) * 0.55 * (1 - p);
+            rig.root.position.set(rig.basePos.x, rig.basePos.y + dropBounce, rig.basePos.z);
+            rig.root.rotation.set(0, rig.baseRotY, Math.sin(p * 18) * 0.14 * (1 - p));
+            rig.root.scale.setScalar(1);
+          } else {
+            rig.windowYeetAge = -1;
+            rig.windowYeetOnShatter = null;
+            if (rig.windowYeetMiniChute) rig.windowYeetMiniChute.visible = false;
+            rig.root.position.copy(rig.basePos);
+            rig.root.rotation.set(0, rig.baseRotY, 0);
+            rig.root.scale.setScalar(1);
+          }
+        } else if (rig.roofJumpAge >= 0) {
           rig.roofJumpAge += dtSec;
           const a = rig.roofJumpAge;
           const ladderX = -6.8;
           const ladderZ = -13.6;
           const ledgeX = -9.6;
           const ledgeZ = -17.6;
-          if (a < 1.8) {
-            // Stage 1: Stand up from chair & walk across parlor to the ladder!
-            const p = a / 1.8;
+          if (a < 1.55) {
+            // Stage 1: Furious stomp-walk across the parlor to the rooftop ladder!
+            const p = a / 1.55;
             rig.root.position.set(
               THREE.MathUtils.lerp(rig.basePos.x, ladderX, p),
-              rig.basePos.y + Math.abs(Math.sin(a * 11)) * 0.24,
+              rig.basePos.y + Math.abs(Math.sin(a * 13)) * 0.28,
               THREE.MathUtils.lerp(rig.basePos.z, ladderZ, p),
             );
             rig.root.rotation.y = Math.atan2(ladderX - rig.basePos.x, ladderZ - rig.basePos.z);
-            rig.root.rotation.x = 0;
-            rig.root.rotation.z = Math.sin(a * 11) * 0.08;
+            rig.root.rotation.x = 0.08;
+            rig.root.rotation.z = Math.sin(a * 13) * 0.11;
             isWalkingWaddle = true;
-          } else if (a < 3.1) {
-            // Stage 2: Climb UP the 3D brass rooftop ladder right in front of the window!
-            const p = (a - 1.8) / 1.3;
+          } else if (a < 2.85) {
+            // Stage 2: Hand-over-hand climb UP the 3D brass rooftop ladder!
+            const p = (a - 1.55) / 1.3;
             rig.root.position.set(ladderX, THREE.MathUtils.lerp(rig.basePos.y, 13.8, p), ladderZ);
             rig.root.rotation.y = Math.PI;
-            rig.root.rotation.z = Math.sin(a * 16) * 0.12;
-          } else if (a < 4.1) {
-            // Stage 3: Walk out onto the rooftop ledge right outside the panoramic glass!
-            const p = (a - 3.1) / 1.0;
+            rig.root.rotation.x = 0;
+            rig.root.rotation.z = Math.sin(a * 18) * 0.14;
+            rig.leftHand.position.set(-0.9, 0.8 + Math.sin(a * 18) * 0.65, 0.6);
+            rig.rightHand.position.set(0.9, 0.8 - Math.sin(a * 18) * 0.65, 0.6);
+          } else if (a < 3.55) {
+            // Stage 3A: Stride out to the rooftop edge outside the panoramic glass!
+            const p = (a - 2.85) / 0.7;
             rig.root.position.set(
               THREE.MathUtils.lerp(ladderX, ledgeX, p),
-              13.8 + Math.abs(Math.sin(a * 12)) * 0.2,
+              13.8 + Math.abs(Math.sin(a * 14)) * 0.22,
               THREE.MathUtils.lerp(ladderZ, ledgeZ, p),
             );
             rig.root.rotation.y = Math.PI;
             rig.root.rotation.z = 0;
             isWalkingWaddle = true;
-          } else if (a < 7.4) {
-            // Stage 4: Leap off roof & freefall/parachute RIGHT PAST the panoramic window!
-            const f = a - 4.1;
+          } else if (a < 4.15) {
+            // Stage 3B: Nervous peek over the edge + dramatic tremble!
+            if (!rig.roofJumpWarned) {
+              rig.roofJumpWarned = true;
+              system.triggerRant(side, "WAIT IT'S SO HIGH!! GERONIMOOO!!");
+            }
+            rig.normalMouth.visible = false;
+            rig.shockMouth.visible = true;
+            rig.root.position.set(ledgeX + Math.sin(t * 45) * 0.08, 13.8, ledgeZ);
+            rig.root.rotation.set(0.45, Math.PI, Math.sin(t * 40) * 0.1);
+          } else if (a < 7.65) {
+            // Stage 4: Giant cannonball arc + freefall + cartoon parachute UPWARD STRAP-YANK!
+            const f = a - 4.15;
             const chuteOpen = f > 1.15;
-            const fallDist = chuteOpen
-              ? 0.5 * 14.5 * 1.15 * 1.15 + (f - 1.15) * 4.6
-              : 0.5 * 14.5 * f * f;
-            rig.root.position.set(ledgeX - f * 0.45, 13.8 - fallDist, ledgeZ - Math.min(f, 1.4) * 0.8);
+            rig.normalMouth.visible = chuteOpen;
+            rig.shockMouth.visible = !chuteOpen;
+            rig.leftHand.position.set(-1.3, 1.5 + Math.sin(t * 28) * 0.45, 0.1);
+            rig.rightHand.position.set(1.3, 1.5 + Math.cos(t * 28) * 0.45, 0.1);
+            const jumpArc = Math.max(0, 6.2 * f - 0.5 * 16.5 * f * f);
+            let curY: number;
+            if (!chuteOpen) {
+              curY = 13.8 + jumpArc - Math.max(0, f - 0.38) * Math.max(0, f - 0.38) * 8.2;
+            } else {
+              const cf = f - 1.15;
+              const yAtPop = 13.8 - (1.15 - 0.38) * (1.15 - 0.38) * 8.2;
+              // Classic cartoon upward jerk when the chute catches wind!
+              const yankUp = Math.sin(Math.min(1, cf / 0.35) * Math.PI) * 1.65;
+              curY = yAtPop + yankUp - cf * 4.2;
+            }
+            rig.root.position.set(ledgeX - f * 0.55, curY, ledgeZ - Math.min(f, 1.5) * 1.1);
             if (chuteOpen) {
               if (rig.roofJumpChute) {
                 rig.roofJumpChute.visible = true;
-                rig.roofJumpChute.scale.setScalar(Math.min(1, (f - 1.15) * 4.5));
+                const s = Math.min(1.12, (f - 1.15) * 5.2);
+                rig.roofJumpChute.scale.setScalar(s);
               }
-              rig.root.rotation.y += dtSec * 1.4;
+              rig.root.rotation.y += dtSec * 1.3;
               rig.root.rotation.x = 0;
-              rig.root.rotation.z = Math.sin(t * 5) * 0.2;
+              rig.root.rotation.z = Math.sin(t * 4.8) * 0.28;
             } else {
-              rig.root.rotation.y += dtSec * 5.2;
-              rig.root.rotation.x = Math.sin(f * 8) * 0.45;
+              rig.root.rotation.y += dtSec * 6.5;
+              rig.root.rotation.x += dtSec * 7.8;
             }
           } else {
-            // Stage 5: Respawn cleanly back in their chair at the table!
+            // Stage 5: Clean bounce-respawn back in their chair at the table!
             rig.roofJumpAge = -1;
+            rig.normalMouth.visible = true;
+            rig.shockMouth.visible = false;
             if (rig.roofJumpChute) rig.roofJumpChute.visible = false;
             rig.root.position.copy(rig.basePos);
             rig.root.rotation.set(0, rig.baseRotY, 0);

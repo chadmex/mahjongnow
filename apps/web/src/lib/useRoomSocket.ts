@@ -100,7 +100,8 @@ export type ChaosEventKind =
   | 'hot_bomb_boom'
   | 'roulette_click'
   | 'roulette_boom'
-  | 'bluff_call';
+  | 'bluff_call'
+  | 'throw_out_window';
 
 export interface IncomingChaosEvent {
   id: number;

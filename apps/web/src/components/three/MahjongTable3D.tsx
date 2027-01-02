@@ -241,6 +241,7 @@ const WEAPON_LABEL: Record<ArmedChaosWeapon, string> = {
   firecracker: 'Firecrackers',
   incense: 'Lucky Incense',
   ricochet_duck: 'Ricochet Duck',
+  throw_out_window: 'Throw Out Window',
 };
 
 const PARLOR_TOY_TIPS: Record<string, { emoji: string; label: string }> = {
@@ -272,7 +273,8 @@ type ArmedChaosWeapon =
   | 'chicken'
   | 'firecracker'
   | 'incense'
-  | 'ricochet_duck';
+  | 'ricochet_duck'
+  | 'throw_out_window';
 
 const WEAPON_EMOJI: Record<ArmedChaosWeapon, string> = {
   slap: '👋',
@@ -292,6 +294,7 @@ const WEAPON_EMOJI: Record<ArmedChaosWeapon, string> = {
   firecracker: '🧨',
   incense: '🪔',
   ricochet_duck: '🪃',
+  throw_out_window: '🪟',
 };
 
 const SCOLD_RANTS: readonly { id: string; short: string; text: string }[] = [
@@ -389,6 +392,7 @@ function playChaosImpactSound(kind: ChaosEventKind, comboCount = 1) {
   else if (kind === 'scold_rant' || kind === 'rude_finger') soundEngine.playCensorScold();
   else if (kind === 'bottle_smash') soundEngine.playBottleSmash();
   else if (kind === 'chair_throw') soundEngine.playChairCrash();
+  else if (kind === 'throw_out_window') soundEngine.playWindowShatterYeet();
   else if (kind === 'slipper') soundEngine.playSlipperWhack();
   else if (kind === 'coffee') soundEngine.playCoffeeSizzle();
   else if (kind === 'boba') soundEngine.playBobaSplash();
@@ -3722,6 +3726,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
           if (r.onRoof && !overRoofDeck && !r.freefalling) {
             r.freefalling = true;
             soundEngine.playYeet();
+            soundEngine.playCartoonFallWhistle(true);
           }
           overTable = !r.onRoof && Math.abs(r.x) < 6.25 && Math.abs(r.z) < 6.25;
           const floorY = r.freefalling ? -12.0 : r.onRoof ? 13.85 : overTable ? 1.85 : 0.22;
@@ -3764,7 +3769,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
             r.landDipVel = 0;
             keysHeldRef.current.clear();
             soundEngine.playSelect();
-            chaosSystemRef.current?.triggerRant('top', 'BACK AT THE DESK! SAFE LANDING 🪂');
+            chaosSystemRef.current?.triggerRant('top', 'LANDED ON A KOWLOON TAXI! BACK AT THE DESK 🪂');
             setIsFreeWalking(false);
           } else if (r.y <= floorY) {
             if (prevVy < -3.0) {
@@ -6205,6 +6210,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
       string[]
     > = {
       slap: ['Backhanded across the table', 'Parlor reprimand', 'Hands off the wall'],
+      throw_out_window: ['Defenestrated from the 48th floor', 'Straight through the Kowloon glass', 'Express checkout via window'],
       chair_throw: ['Folding stool incoming', 'Backroom furniture flying', 'Watch the teak'],
       bottle_smash: ['Glass bottle shattered', 'Backroom tavern brawl', 'Kowloon glassware down'],
       slipper: ['Flying house slipper', 'Direct slipper strike', 'Backroom footwear'],
@@ -6338,7 +6344,20 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         (fromSide === 'bottom' && isFreeWalkingRef.current
           ? new THREE.Vector3(roamRef.current.x, roamRef.current.y + 2.4, roamRef.current.z)
           : null);
-      if (event.kind === 'slap') {
+      if (event.kind === 'throw_out_window') {
+        soundEngine.playYeet();
+        sys.triggerWindowYeet(targetRel, (wx, wy, wz) => {
+          parlorWorldRef.current?.shatterWindowAt(wx, wy, wz);
+          soundEngine.playWindowShatterYeet();
+        });
+        setChaosBanner({
+          id: event.id,
+          text: '🪟 DEFENESTRATED!!',
+          sub: `${event.fromName} threw ${targetName} straight through the 48th-floor window!!`,
+          slappedMe: false,
+          comboLabel: resolvedCombo,
+        });
+      } else if (event.kind === 'slap') {
         sys.launchSlap(
           fromSide,
           targetRel,
@@ -6471,6 +6490,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
         table_slam: 12_000,
         light_switch: 12_000,
         fan_crank: 12_000,
+        throw_out_window: 10_000,
         chair_throw: 10_000,
         bottle_smash: 10_000,
         banana_slip: 10_000,
@@ -7436,6 +7456,7 @@ export const MahjongTable3D = React.memo(function MahjongTable3D({
                         <div className="mj-chaos-props-grid" aria-label="Throwable props">
                           {(
                             [
+                              { id: 'throw_out_window' as const, emoji: '🪟', title: 'Throw Opponent Out the 48th-Floor Window (Shatter Glass!)' },
                               { id: 'chair_throw' as const, emoji: '🪑', title: 'Throw Metal Folding Chair' },
                               { id: 'bottle_smash' as const, emoji: '🍾', title: 'Smash Sugar-Glass Beer Bottle' },
                               { id: 'slipper' as const, emoji: '🩴', title: 'Flying Slipper (拖鞋)' },

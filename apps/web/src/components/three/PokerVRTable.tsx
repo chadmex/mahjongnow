@@ -882,8 +882,13 @@ export function PokerVRTable({
   }, []);
 
   const viewerSeatRef = useRef<PokerSeatIndex>(0);
+  const viewerGuestIdRef = useRef<string>('');
 
   const handleIncomingChaos = useCallback((ev: PokerChaosEvent) => {
+    // Skip re-playing our own echoed chaos event (already played locally on click)
+    if (ev.fromGuestId && viewerGuestIdRef.current && ev.fromGuestId === viewerGuestIdRef.current) {
+      return;
+    }
     const vSeat = viewerSeatRef.current;
     const seatCount = tableRef.current.players.length;
     const fromRel = ev.fromSeat !== null ? rotateSeatToRel(ev.fromSeat, vSeat, seatCount) : null;
@@ -897,6 +902,13 @@ export function PokerVRTable({
       soundEngine.playTableSlam();
       chaosSystemRef.current?.triggerTableSlam();
       burstSystemRef.current?.spawnBurst(new THREE.Vector3(0, 0.25, 0), 0xf6c96e, 20, 'slam');
+    } else if (ev.kind === 'throw_out_window' && targetSide !== 'bottom') {
+      soundEngine.playYeet();
+      chaosSystemRef.current?.triggerWindowYeet(targetSide, (wx, wy, wz) => {
+        parlorWorldRef.current?.shatterWindowAt(wx, wy, wz);
+        soundEngine.playWindowShatterYeet();
+        burstSystemRef.current?.spawnBurst(new THREE.Vector3(wx, wy, wz), 0xbae6fd, 32, 'call');
+      });
     } else if (ev.kind === 'slap') {
       soundEngine.playSlap();
       chaosSystemRef.current?.launchSlap(fromSide, targetSide, () => soundEngine.playBonk());
@@ -916,6 +928,7 @@ export function PokerVRTable({
   const mpRoom = mp.room;
   const viewerSeat: PokerSeatIndex = isMultiplayer ? (mpRoom?.viewerSeat ?? 0) : 0;
   viewerSeatRef.current = viewerSeat;
+  viewerGuestIdRef.current = mpRoom?.viewerGuestId ?? '';
 
   const activeHighRoller = isMultiplayer && mpRoom ? mpRoom.highRoller : highRoller;
   const table: PokerTableState = useMemo(() => {
@@ -1677,29 +1690,49 @@ export function PokerVRTable({
     [chatInput, isMultiplayer, mp, playerName],
   );
 
-  // 20-second Poker action shot-clock countdown + safe auto-Check/Fold on timeout!
+  const handlePlayerActionRef = useRef(handlePlayerAction);
+  handlePlayerActionRef.current = handlePlayerAction;
+
+  // Server-authoritative 20-second Poker action shot-clock countdown + safe auto-Check/Fold on timeout!
+  const mpTurnDeadlineAt = isMultiplayer ? (mpRoom?.turnDeadlineAt ?? null) : null;
+  const mpTurnDurationMs = isMultiplayer ? (mpRoom?.turnDurationMs ?? 20_000) : 20_000;
+
   useEffect(() => {
+    const durationSec = Math.max(1, Math.round(mpTurnDurationMs / 1000));
     if (table.street === 'showdown' || table.isAllInRunout || table.actionSeat === null) {
-      setTurnSecLeft(20);
+      setTurnSecLeft(durationSec);
       return;
     }
-    const turnKey = `${table.handNumber}-${table.street}-${table.actionSeat}`;
-    setTurnSecLeft(20);
-    const startedAt = Date.now();
-    const timer = window.setInterval(() => {
-      const rem = Math.max(0, 20 - Math.floor((Date.now() - startedAt) / 1000));
+    const actingSeat = table.actionSeat;
+    const turnKey = `${table.handNumber}-${table.street}-${actingSeat}-${mpTurnDeadlineAt ?? 'local'}`;
+    const deadlineAt = mpTurnDeadlineAt ?? Date.now() + 20_000;
+
+    const updateRemaining = () => {
+      const rem = Math.max(0, Math.ceil((deadlineAt - Date.now()) / 1000));
       setTurnSecLeft(rem);
-      if (rem === 0 && table.actionSeat === 0 && turnAutoActedRef.current !== turnKey) {
+      // In solo mode, client auto-acts at 0s; in multiplayer, the server enforces timeout authoritatively!
+      if (!isMultiplayer && rem === 0 && actingSeat === 0 && turnAutoActedRef.current !== turnKey) {
         turnAutoActedRef.current = turnKey;
         const meNow = tableRef.current.players[0];
         if (meNow && !meNow.folded && !meNow.allIn) {
           const legalNow = getLegalPokerActions(tableRef.current, 0);
-          handlePlayerAction(legalNow.canCheck ? 'check' : 'fold');
+          handlePlayerActionRef.current(legalNow.canCheck ? 'check' : 'fold');
         }
       }
-    }, 250);
+    };
+
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 200);
     return () => window.clearInterval(timer);
-  }, [table.handNumber, table.street, table.actionSeat, table.isAllInRunout, handlePlayerAction]);
+  }, [
+    table.handNumber,
+    table.street,
+    table.actionSeat,
+    table.isAllInRunout,
+    isMultiplayer,
+    mpTurnDeadlineAt,
+    mpTurnDurationMs,
+  ]);
 
   const handleCopyInviteLink = useCallback(async () => {
     if (!roomCode) return;
@@ -1858,6 +1891,29 @@ export function PokerVRTable({
       }
     },
     [isMultiplayer, mp, pickActiveOpponentSeat],
+  );
+
+  const handleThrowOutWindow = useCallback(
+    (seat?: PokerSeatIndex) => {
+      const n = tableRef.current.players.length;
+      const targetSeat = seat ?? pickActiveOpponentSeat();
+      const side = getSeatOvalPose(targetSeat, n).chaosSide;
+      const targetName = tableRef.current.players[targetSeat]?.name ?? 'Opponent';
+      soundEngine.playYeet();
+      chaosSystemRef.current?.triggerWindowYeet(side, (wx, wy, wz) => {
+        parlorWorldRef.current?.shatterWindowAt(wx, wy, wz);
+        soundEngine.playWindowShatterYeet();
+        burstSystemRef.current?.spawnBurst(new THREE.Vector3(wx, wy, wz), 0xbae6fd, 32, 'call');
+      });
+      showToast(`🪟 YEETED ${targetName} OUT THE 48TH-FLOOR WINDOW!!`);
+      if (isMultiplayer) {
+        mp.sendChaosEvent({
+          kind: 'throw_out_window',
+          targetSeat: relToServerSeat(targetSeat, viewerSeatRef.current, n),
+        });
+      }
+    },
+    [isMultiplayer, mp, pickActiveOpponentSeat, showToast],
   );
 
   const handleThrowProp = useCallback(
@@ -3576,6 +3632,7 @@ export function PokerVRTable({
           if (r.onRoof && !overRoofDeck && !r.freefalling) {
             r.freefalling = true;
             soundEngine.playYeet();
+            soundEngine.playCartoonFallWhistle(true);
           }
           overTable = !r.onRoof && Math.abs(r.x) < 6.4 && Math.abs(r.z) < 4.4;
           const floorY = r.freefalling ? -12.0 : r.onRoof ? 13.85 : overTable ? 1.85 : 0.22;
@@ -3609,7 +3666,7 @@ export function PokerVRTable({
             setRoamPrompt(null);
             setIsFreeWalking(false);
             soundEngine.playSelect();
-            showToast('🪂 Safe parachute landing! Back at your poker seat.');
+            showToast('🪂 Landed on a Kowloon taxi! Back at your poker seat.');
           } else if (r.y <= floorY) {
             if (prevVy < -3.0) {
               r.landDipVel = Math.max(-6.5, prevVy * 0.45);
@@ -4197,15 +4254,18 @@ export function PokerVRTable({
               <button
                 type="button"
                 className="pk-fun-btn pk-fun-btn--flip"
-                onClick={handleTableFlip}
-                title="Dramatic Table Flip shockwave!"
+                onClick={() => handleThrowOutWindow()}
+                title="Throw opponent straight through the 48th-floor glass window!"
               >
-                <span>🪑 Flip!</span>
+                <span>🪟 Yeet!</span>
               </button>
             </div>
             <div className="pk-vr-fun-dock__row">
               <button type="button" className="pk-fun-btn" onClick={handleTableSlam} title="Slam the poker table">
                 <span>💥 Slam</span>
+              </button>
+              <button type="button" className="pk-fun-btn pk-fun-btn--flip" onClick={handleTableFlip} title="Dramatic Table Flip shockwave!">
+                <span>🪑 Flip!</span>
               </button>
               <button type="button" className="pk-fun-btn" onClick={handleChairSpin} title="180° Superstitious Chair Spin">
                 <span>🌀 Spin</span>
@@ -4317,6 +4377,16 @@ export function PokerVRTable({
                 }}
               >
                 🥊 Punch
+              </button>
+              <button
+                type="button"
+                className="pk-fun-btn pk-fun-btn--flip"
+                onClick={() => {
+                  handleThrowOutWindow();
+                  setMobileFunOpen(false);
+                }}
+              >
+                🪟 Yeet!
               </button>
               <button
                 type="button"
@@ -4530,13 +4600,22 @@ export function PokerVRTable({
                     >
                       👋
                     </button>
+                    <button
+                      type="button"
+                      className="pk-seat-badge__slap"
+                      onClick={() => handleThrowOutWindow(seatIdx)}
+                      title={`Throw ${p.name} out the 48th-floor window!`}
+                      aria-label={`Throw ${p.name} out the window`}
+                    >
+                      🪟
+                    </button>
                   </div>
                 </div>
                 <div className="pk-seat-badge__tags">
                   {table.dealerSeat === seatIdx && <span className="pk-tag pk-tag--dealer">D</span>}
                   {table.smallBlindSeat === seatIdx && <span className="pk-tag pk-tag--blind">SB</span>}
                   {table.bigBlindSeat === seatIdx && <span className="pk-tag pk-tag--blind">BB</span>}
-                  {isActing && table.street !== 'showdown' && (
+                  {isActing && table.street !== 'showdown' && !p.isBot && (
                     <span className={`pk-countdown-pill ${turnSecLeft <= 5 ? 'is-urgent' : turnSecLeft <= 8 ? 'is-warn' : ''}`}>
                       ⏱ {turnSecLeft}s
                     </span>
@@ -4694,7 +4773,9 @@ export function PokerVRTable({
                   <div className="pk-countdown-bar" aria-hidden="true">
                     <div
                       className={`pk-countdown-bar__fill ${turnSecLeft <= 5 ? 'is-urgent' : turnSecLeft <= 8 ? 'is-warn' : ''}`}
-                      style={{ width: `${(turnSecLeft / 20) * 100}%` }}
+                      style={{
+                        width: `${Math.min(100, Math.max(0, (turnSecLeft / Math.max(1, Math.round(mpTurnDurationMs / 1000))) * 100))}%`,
+                      }}
                     />
                   </div>
                 )}
@@ -4926,7 +5007,9 @@ export function PokerVRTable({
                 <div className="pk-action-row">
                   <span className="pk-pill">
                     {table.actionSeat !== null
-                      ? `${table.players[table.actionSeat]?.name ?? 'Opponent'} is thinking… (${turnSecLeft}s)`
+                      ? table.players[table.actionSeat]?.isBot
+                        ? `${table.players[table.actionSeat]?.name ?? 'Opponent'} is thinking…`
+                        : `${table.players[table.actionSeat]?.name ?? 'Opponent'} is thinking… (${turnSecLeft}s)`
                       : 'Dealing board…'}
                   </span>
                   {!isMultiplayer && me.folded && (

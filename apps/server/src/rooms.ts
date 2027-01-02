@@ -437,7 +437,8 @@ export type ServerChaosKind =
   | 'hot_bomb_boom'
   | 'roulette_click'
   | 'roulette_boom'
-  | 'bluff_call';
+  | 'bluff_call'
+  | 'throw_out_window';
 
 interface JokerDef {
   id: TableJokerId;
@@ -3308,6 +3309,7 @@ export class RoomManager {
       'roulette_click',
       'roulette_boom',
       'bluff_call',
+      'throw_out_window',
     ]);
     if (!validKinds.has(input.kind)) return false;
 
@@ -3326,6 +3328,7 @@ export class RoomManager {
       const nowMs = Date.now();
       const cooldownByKind: Partial<Record<ServerChaosKind, number>> = {
         table_flip: 20_000,
+        throw_out_window: 10_000,
         blue_shell: 14_000,
         lightning_shrink: 14_000,
         blooper_ink: 14_000,

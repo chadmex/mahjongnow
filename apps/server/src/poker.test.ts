@@ -342,4 +342,58 @@ describe('Multiplayer Poker Parlor API, Privacy Masking & Real-Time Sync', () =>
     expect(chaosMsg.fromSeat).toBe(0);
     expect(chaosMsg.event).toEqual({ kind: 'throw_chip', targetSeat: 1 });
   });
+
+  it('enforces server-authoritative human turn timeout and replaces AFK/disconnected players with bots', async () => {
+    const built = await buildServer({
+      pokerRoomStoreOptions: {
+        botDelayMs: 25,
+        foldedBotDelayMs: 15,
+        runoutDelayMs: 25,
+        humanTurnTimeoutMs: 120,
+        disconnectedTurnTimeoutMs: 80,
+      },
+    });
+    app = built.app;
+    const address = await app.listen({ port: 0, host: '127.0.0.1' });
+    const wsBase = address.replace(/^http/, 'ws');
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/poker/rooms',
+      payload: { name: 'HostPlayer' },
+    });
+    const created = createRes.json<{ code: string; room: ClientPokerRoomState; wsToken: string }>();
+
+    const joinRes = await app.inject({
+      method: 'POST',
+      url: `/api/poker/rooms/${created.code}/join`,
+      payload: { name: 'AfkFriend' },
+    });
+    const joined = joinRes.json<{ code: string; room: ClientPokerRoomState; wsToken: string }>();
+    expect(joined.room.seats[1]!.isBot).toBe(false);
+
+    const wsHost = await openWs(
+      `${wsBase}/ws/poker?room=${created.code}&wsToken=${encodeURIComponent(created.wsToken)}`,
+    );
+    openSockets.push(wsHost);
+    const hostReader = createWsReader(wsHost);
+
+    // Connect AfkFriend then immediately disconnect them so their seat goes offline
+    const wsAfk = await openWs(
+      `${wsBase}/ws/poker?room=${created.code}&wsToken=${encodeURIComponent(joined.wsToken)}`,
+    );
+    wsAfk.close();
+
+    // Without either human acting, the server shot clock must keep advancing the hand
+    // and replace the disconnected AfkFriend (Seat 1) back with a Bot!
+    const convertedState = await hostReader.waitFor((m) => {
+      if (m.type !== 'poker_state') return false;
+      const r = m.room as ClientPokerRoomState;
+      return r.seats[1]?.isBot === true;
+    }, 3000);
+    const roomAfter = convertedState.room as ClientPokerRoomState;
+    expect(roomAfter.seats[1]!.isBot).toBe(true);
+    expect(roomAfter.seats[1]!.guestId).toBeNull();
+    expect(roomAfter.table.players[1]!.isBot).toBe(true);
+  });
 });

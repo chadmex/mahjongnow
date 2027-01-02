@@ -54,6 +54,7 @@ export interface ParlorWorld {
   triggerBossSpill: () => void;
   triggerRiichiExcalibur: (side: ChaosSide | 'bottom') => void;
   triggerBotSkydive: (coatHex?: number) => void;
+  shatterWindowAt: (x: number, y: number, z?: number) => void;
   update: (nowMs: number, dtSec: number, state: ParlorWorldState) => void;
   dispose: () => void;
 }
@@ -634,6 +635,94 @@ export function createParlorWorld(options?: {
   }
   const activeSkydivers: BotSkydiver[] = [];
   let skydiveSideFlip = 0;
+
+  // 3D Shattering Penthouse Glass Window System (shared cached geometry/materials for 60 FPS!)
+  interface GlassShard {
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    rx: number;
+    ry: number;
+    rz: number;
+    age: number;
+    maxAge: number;
+  }
+  interface ShatteredHole {
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    age: number;
+    maxAge: number;
+  }
+  const activeGlassShards: GlassShard[] = [];
+  const activeWindowHoles: ShatteredHole[] = [];
+  let sharedShardGeo: THREE.BufferGeometry | null = null;
+  let sharedShardMat: THREE.MeshBasicMaterial | null = null;
+  let sharedHoleTex: THREE.CanvasTexture | null = null;
+  let sharedHoleGeo: THREE.PlaneGeometry | null = null;
+  const ensureGlassShatterAssets = () => {
+    if (sharedShardGeo && sharedShardMat && sharedHoleTex && sharedHoleGeo) return;
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0.42);
+    shape.lineTo(-0.26, -0.22);
+    shape.lineTo(0.08, -0.34);
+    shape.lineTo(0.32, 0.04);
+    shape.closePath();
+    sharedShardGeo = new THREE.ShapeGeometry(shape);
+    sharedShardMat = new THREE.MeshBasicMaterial({
+      color: 0xd8f8ff,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, 256, 256);
+    // Jagged cartoon spiderweb break hole
+    ctx.strokeStyle = 'rgba(224, 248, 255, 0.92)';
+    ctx.lineWidth = 3;
+    for (let k = 0; k < 14; k += 1) {
+      const ang = (k / 14) * Math.PI * 2 + (k % 2) * 0.14;
+      const innerR = 32 + (k % 3) * 9;
+      const outerR = 96 + (k % 4) * 8;
+      ctx.beginPath();
+      ctx.moveTo(128 + Math.cos(ang) * innerR, 128 + Math.sin(ang) * innerR);
+      ctx.lineTo(128 + Math.cos(ang + 0.06) * ((innerR + outerR) * 0.5), 128 + Math.sin(ang + 0.06) * ((innerR + outerR) * 0.5));
+      ctx.lineTo(128 + Math.cos(ang) * outerR, 128 + Math.sin(ang) * outerR);
+      ctx.stroke();
+    }
+    // Jagged glass teeth around the busted-out center
+    ctx.fillStyle = 'rgba(186, 236, 255, 0.55)';
+    ctx.beginPath();
+    for (let k = 0; k <= 16; k += 1) {
+      const ang = (k / 16) * Math.PI * 2;
+      const r = k % 2 === 0 ? 48 : 74;
+      const px = 128 + Math.cos(ang) * r;
+      const py = 128 + Math.sin(ang) * r;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    // Concentric stress rings
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(128, 128, 62, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(128, 128, 92, 0, Math.PI * 2);
+    ctx.stroke();
+
+    sharedHoleTex = new THREE.CanvasTexture(c);
+    sharedHoleTex.colorSpace = THREE.SRGBColorSpace;
+    disposableTextures.push(sharedHoleTex);
+    sharedHoleGeo = new THREE.PlaneGeometry(4.8, 4.8);
+  };
 
   // 2B. Freeroam-Only South Wall / Exit Sign / No-Flip Poster / Open-Sky Skylight Frame (lazy-built ONLY when walking!)
   let freeroamShellBuilt = false;
@@ -1411,6 +1500,46 @@ export function createParlorWorld(options?: {
       });
     },
 
+    shatterWindowAt(x, y, z = -15.32) {
+      ensureGlassShatterAssets();
+      if (!sharedShardGeo || !sharedShardMat || !sharedHoleTex || !sharedHoleGeo) return;
+      const shardCount = isPotato ? 20 : 42;
+      for (let i = 0; i < shardCount; i += 1) {
+        const mesh = new THREE.Mesh(sharedShardGeo, sharedShardMat);
+        const spreadX = (Math.random() - 0.5) * 2.4;
+        const spreadY = (Math.random() - 0.5) * 2.4;
+        mesh.position.set(x + spreadX, y + spreadY, z - Math.random() * 0.35);
+        const s = 0.45 + Math.random() * 1.15;
+        mesh.scale.set(s, s * (0.7 + Math.random() * 0.8), 1);
+        mesh.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+        group.add(mesh);
+        activeGlassShards.push({
+          mesh,
+          vx: spreadX * 3.8 + (Math.random() - 0.5) * 5.2,
+          vy: spreadY * 2.8 + 1.5 + Math.random() * 5.2,
+          vz: -(7.5 + Math.random() * 12.5),
+          rx: (Math.random() - 0.5) * 18,
+          ry: (Math.random() - 0.5) * 18,
+          rz: (Math.random() - 0.5) * 18,
+          age: 0,
+          maxAge: 1.9 + Math.random() * 1.1,
+        });
+      }
+      const holeMat = new THREE.MeshBasicMaterial({
+        map: sharedHoleTex,
+        transparent: true,
+        opacity: 0.96,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+      });
+      const holeMesh = new THREE.Mesh(sharedHoleGeo, holeMat);
+      holeMesh.position.set(x, y, z + 0.04);
+      holeMesh.rotation.z = Math.random() * Math.PI * 2;
+      group.add(holeMesh);
+      activeWindowHoles.push({ mesh: holeMesh, mat: holeMat, age: 0, maxAge: 7.5 });
+    },
+
     update(nowMs, dtSec, state) {
       const t = nowMs * 0.001;
 
@@ -1560,6 +1689,35 @@ export function createParlorWorld(options?: {
         if (curY < -10.5 || d.age > 6.5) {
           group.remove(d.root);
           activeSkydivers.splice(i, 1);
+        }
+      }
+
+      // Animate exploding 3D glass window shards tumbling into the Kowloon skyline!
+      for (let i = activeGlassShards.length - 1; i >= 0; i -= 1) {
+        const sh = activeGlassShards[i]!;
+        sh.age += dtSec;
+        sh.vy -= 18.5 * dtSec;
+        sh.mesh.position.x += sh.vx * dtSec;
+        sh.mesh.position.y += sh.vy * dtSec;
+        sh.mesh.position.z += sh.vz * dtSec;
+        sh.mesh.rotation.x += sh.rx * dtSec;
+        sh.mesh.rotation.y += sh.ry * dtSec;
+        sh.mesh.rotation.z += sh.rz * dtSec;
+        if (sh.age >= sh.maxAge) {
+          group.remove(sh.mesh);
+          activeGlassShards.splice(i, 1);
+        }
+      }
+      for (let i = activeWindowHoles.length - 1; i >= 0; i -= 1) {
+        const h = activeWindowHoles[i]!;
+        h.age += dtSec;
+        if (h.age > h.maxAge - 1.2) {
+          h.mat.opacity = Math.max(0, (h.maxAge - h.age) / 1.2) * 0.96;
+        }
+        if (h.age >= h.maxAge) {
+          group.remove(h.mesh);
+          h.mat.dispose();
+          activeWindowHoles.splice(i, 1);
         }
       }
 
