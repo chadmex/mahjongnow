@@ -90,7 +90,6 @@ async function pokerRequestJson<T>(path: string, init?: RequestInit): Promise<T>
   const token = getCrossOriginSessionToken();
   if (token) {
     headers[SESSION_HEADER] = token;
-    headers['X-Session-Id'] = token;
   }
   const base = getApiBaseUrl();
   const url = base ? `${base}${path}` : path;
